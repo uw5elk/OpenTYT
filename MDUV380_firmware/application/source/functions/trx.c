@@ -1372,6 +1372,17 @@ void trxSelectVoiceChannel(uint8_t channel)
 	radioSelectVoiceChannel(channel, &trxSaveVoiceGainTx, &trxSaveDeviation);
 }
 
+#if defined(ENABLE_TONE_DEV_FIX)
+// R114-STOCKDEV: після вибору TONE1 записати збережену девіацію каналу (trxSaveDeviation) замість жорсткої 0x40. 0xFF -- не збережено (читання не вдалося): нічого не пишемо.
+void trxToneApplyChannelDeviation(void)
+{
+	if (trxSaveDeviation != 0xFF)
+	{
+		AT1846sToneDevRestore(trxSaveDeviation);
+	}
+}
+#endif
+
 void trxRxAndTxOff(bool critical)
 {
 	UNUSED_PARAMETER(critical);

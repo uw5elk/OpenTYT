@@ -517,6 +517,9 @@ void radioSetTone1(int tonefreq)
 	if(tonefreq > 0)
 	{
 		trxSelectVoiceChannel(AT1846_VOICE_CHANNEL_TONE1);	//configure AT1846S for tone
+#if defined(ENABLE_TONE_DEV_FIX)
+		trxToneApplyChannelDeviation();						//R114: 1750 Гц/CW ID -- девіація каналу замість 0x40 (маяк APRS викликає SelectVoiceChannel напряму -- 0x40)
+#endif
 		HRC6000SetMic(false);								//mute the microphone while sending tone.
 	}
 	else

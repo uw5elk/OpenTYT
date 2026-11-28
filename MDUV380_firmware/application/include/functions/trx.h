@@ -157,6 +157,9 @@ void trxReadRSSIAndNoise(bool force);
 uint8_t trxGetCalibrationVoiceGainTx(void);
 void trxSelectVoiceChannel(uint8_t channel);
 void trxSetTone1(int toneFreq);
+#if defined(ENABLE_TONE_DEV_FIX)
+void trxToneApplyChannelDeviation(void);   /* R114-STOCKDEV */
+#endif
 void trxSetTone2(int toneFreq);
 void trxSetDTMF(int code);
 void trxDTMFoff(bool enableMic);

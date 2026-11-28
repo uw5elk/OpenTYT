@@ -224,6 +224,12 @@ ifeq ($(ENABLE_TONE_REPLY),1)
 DEFS += -DENABLE_TONE_REPLY
 endif
 
+# R114-STOCKDEV: після тону (1750 Гц, CW ID, маяк APRS, «Тон-відгук») девіація голосу 0x59[15:6] повертається до значення таблиці смуги (стокова
+# вада: лишалась 0x40), а 1750 Гц і CW ID -- з девіацією каналу. Типова збірка без прапорця -- байт-у-байт без змін. У CI -- у build-ukrainian.
+ifeq ($(ENABLE_TONE_DEV_FIX),1)
+DEFS += -DENABLE_TONE_DEV_FIX
+endif
+
 # R106-SMSSTORE: сховище SMS DMR у власному кільці секторів SPI-флешу (0x48000..0x4FFFF) замість custom-data блока 7. Діє лише разом з
 # ENABLE_AES і ENABLE_DMR_DATA (functions/sms_flash_store.h). У CI ввімкнено в основній українській збірці. Без прапорця -- байт-у-байт без змін.
 ifeq ($(ENABLE_SMS_STORE_FLASH),1)

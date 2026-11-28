@@ -464,7 +464,7 @@ void I2C_AT1846_set_register_with_mask(uint8_t reg, uint16_t mask, uint16_t valu
 	taskEXIT_CRITICAL();
 }
 
-#if defined(ENABLE_TONE_REPLY)
+#if defined(ENABLE_TONE_REPLY) || defined(ENABLE_TONE_DEV_FIX)
 bool AT1846sToneDevSave(uint16_t *dev)
 {
 	uint8_t valh;
@@ -698,12 +698,23 @@ void AT1846sSelectVoiceChannel(uint8_t channel, uint8_t *voiceGainTx, uint16_t *
 			radioReadReg2byte(0x41, &valh, voiceGainTx);
 			*voiceGainTx &= 0x7f;
 
+#if defined(ENABLE_TONE_DEV_FIX)
+			/* R114-STOCKDEV: зберегти СПРАВЖНЄ значення 0x59[15:6] (девіація каналу з таблиці смуги) -- лише якщо ще не збережено (*deviation == 0xFF):
+			 * повторний TONE1 без MIC не повинен «зберегти» вже виставлені 0x40. У регістр, як і раніше, пишемо 0x40 (тон/AFSK -- стокова поведінка).
+			 * Читання не вдалося -- нічого не зберігаємо (гілка MIC тоді нічого не поверне). Гілка MIC нижче без змін. */
+			if ((*deviation == 0xFF) && radioReadReg2byte(0x59, &valh, &vall))
+			{
+				*deviation = (uint16_t)(((valh << 8) | vall) >> 6);
+			}
+			I2C_AT1846_set_register_with_mask(0x59, 0x003f, 0x40, 6);
+#else
 			radioReadReg2byte(0x59, &valh, &vall);
 #warning REASON FOR HARDCODED VALUE ??
 			*deviation = (vall + (valh << 8)) >> 6;
 			*deviation = 0x40;
 
 			I2C_AT1846_set_register_with_mask(0x59, 0x003f, *deviation, 6);
+#endif
 			//radioSetClearReg2byteWithMask(0x41, 0xFF,0x80, 0x00, 0);// 0x0E is Tone deviation value from the normal GD77 calibration data
 			break;
 
