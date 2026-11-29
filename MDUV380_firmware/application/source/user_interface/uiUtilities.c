@@ -2234,6 +2234,43 @@ static int16_t headerEnvelopeX(unsigned count)
 }
 #endif
 
+#if defined(TONE_REPLY_ENABLED)
+// R115-UI: значок «Тон-відгук увімкнено» -- «ехо»: точка і дві дуги праворуч, «•))», поле 12x8 px, центр -- cx (місце CC у шапці), верх -- DISPLAY_Y_POS_HEADER.
+// Малюється пікселями (const-рядки лежать у флеші, не в RAM). Під час тону -- інверсно: заливка кольором переднього плану, значок кольором фону (як було з текстом «ТВ»).
+#define TR_ICON_W 12
+#define TR_ICON_H 8
+static void drawToneReplyIcon(int16_t cx, bool inverted)
+{
+	static const char *const rows[TR_ICON_H] = {
+		".......##...",
+		"........##..",
+		"....#....##.",
+		".##..#...##.",
+		".##..#...##.",
+		"....#....##.",
+		"........##..",
+		".......##...",
+	};
+	int16_t x0 = (int16_t)(cx - (TR_ICON_W / 2));
+
+	if (inverted)
+	{
+		displayFillRect((x0 - 1), (DISPLAY_Y_POS_HEADER - 1), (TR_ICON_W + 1), 9, false);
+	}
+
+	for (int16_t r = 0; r < TR_ICON_H; r++)
+	{
+		for (int16_t c = 0; (c < TR_ICON_W) && (rows[r][c] != 0); c++)
+		{
+			if (rows[r][c] == '#')
+			{
+				displaySetPixel((int16_t)(x0 + c), (int16_t)(DISPLAY_Y_POS_HEADER + r), (inverted == false));
+			}
+		}
+	}
+}
+#endif
+
 #if defined(DUAL_CHANNEL_ENABLED)
 // kind: 'D' -- непрочитані SMS DMR, 'A' -- APRS; без відповідної збірки -- 0.
 unsigned uiUnreadCount(char kind)
@@ -2709,15 +2746,8 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 #if defined(TONE_REPLY_ENABLED)
 	else if ((radioMode == RADIO_MODE_ANALOG) && toneReplyIsEnabled() && (isVFODualWatchScanning == false) && (isVFOSweepScanning == false))
 	{
-		// R99-TONE: «Тон-відгук» увімкнено -- «ТВ» на місці CC (в FM CC не показується, місце вільне); під час тону -- інверсно
-		bool trTx = toneReplyIsTransmitting();
-		int16_t trXPos = (int16_t)((COLOR_CODE_X_CENTER + (itemOffset * 3)) - ((int16_t)(strlen(TONEREPLY_HDR) * 6) >> 1));
-
-		if (trTx)
-		{
-			displayFillRect((trXPos - 1), DISPLAY_Y_POS_HEADER - 1, (int16_t)((strlen(TONEREPLY_HDR) * 6) + 1), 9, false);
-		}
-		displayPrintCore(trXPos, DISPLAY_Y_POS_HEADER, TONEREPLY_HDR, FONT_SIZE_1, TEXT_ALIGN_LEFT, trTx);
+		// R99-TONE / R115-UI: «Тон-відгук» увімкнено -- значок «ехо» «•))» на місці CC (в FM CC не показується, місце вільне); під час тону -- інверсно
+		drawToneReplyIcon((int16_t)(COLOR_CODE_X_CENTER + (itemOffset * 3)), toneReplyIsTransmitting());
 	}
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)

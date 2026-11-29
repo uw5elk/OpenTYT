@@ -631,6 +631,7 @@ ROW_SIGS = ["static Channel_t dualChanOf(const CodeplugChannel_t *ch)", "static 
             "static void dualFmToneLine(char *l3, size_t size, uint16_t rxTone, uint16_t txTone, _Bool bw25)",
             "static void dualRow4Text(char *l4, size_t size, const CodeplugChannel_t *rec, _Bool callerHere, uint16_t *bearing, _Bool *bearingKnown)",
             "static const CodeplugChannel_t *dualCardMem(_Bool isB, const CodeplugChannel_t *tmp)", "static int16_t dualCardTgIdx(_Bool isB, uint8_t vfoType)",
+            "static void dwOffsetText(char *out, size_t sz, uint32_t rx, uint32_t tx)", "static size_t dwFreqOffsetText(char *out, size_t sz, uint32_t rx, uint32_t tx)",
             "static void dualRenderRow(int16_t y, _Bool isB, uint16_t ch, uint8_t vfoType, _Bool selected, _Bool active, _Bool callerHere)"]
 
 

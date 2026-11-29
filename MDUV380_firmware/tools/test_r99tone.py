@@ -189,7 +189,7 @@ def main():
     mtr = rd(os.path.join(APP, "source", "user_interface", "menuToneReply.c"))
     check("toneReplySave();" in mtr and "toneReplyMenuCancel();" in mtr, "Г10: R100 -- підменю головного меню: GREEN -- запис блоку 19, RED/вихід -- скасування")
     uu = rd(os.path.join(APP, "source", "user_interface", "uiUtilities.c"))
-    check("TONEREPLY_HDR" in uu and "toneReplyIsEnabled()" in uu and "(radioMode == RADIO_MODE_ANALOG) && toneReplyIsEnabled()" in uu, "Г11: індикатор «ТВ» у шапці FM (місце CC)")
+    check("drawToneReplyIcon(" in uu and "toneReplyIsEnabled()" in uu and "(radioMode == RADIO_MODE_ANALOG) && toneReplyIsEnabled()" in uu, "Г11: індикатор Тон-відгуку (R115-UI: значок «•))» замість «ТВ») у шапці FM (місце CC)")
     mk = rd(os.path.join(FW, "Makefile"))
     check("ifeq ($(ENABLE_TONE_REPLY),1)\nDEFS += -DENABLE_TONE_REPLY" in mk, "Г12: прапорець у Makefile")
     yml = rd(os.path.join(os.path.dirname(FW), ".github", "workflows", "build.yml"))

@@ -5374,6 +5374,8 @@ bool uiChannelModeDualPrepareTx(void)
 #define DW_L4_CHARS      13                                // «RX 171.17500-»: мітка + пробіл (3) + частота (9) + знак (1)
 #define DW_L4_END        (DW_IN_L + (DW_L4_CHARS * 6))     // 85: перший стовпчик після лівої частини рядка 4 (найдовшої)
 #define DW_MP_MIN_X      (DW_L4_END + DW_ICON_GAP)         // 87: ліворуч від цього стовпчика блок «режим + потужність» не заходить
+#define DW_F4_MAX        14                                // R115-UI: найдовша частина «частота + зсув» неактивної картки DMR («145.60000 -0.6»); довша -- частота з 4 знаками, потім лише знак (див. dwFreqOffsetText)
+#define DW_F4_BUF        20                                // буфер частини «частота + зсув» (найдовша спроба: «145.60000 +10.0125» + NUL)
 #define DW_R3_SIZE       24                                // буфер правої частини рядка 3 (= LC_DIST_LABEL_SIZE 16 + 8)
 #define DW_METER_H       DW_ROW4_H
 #define DW_TAG_W         18                                // R98-FIX12 А: мітка «RX »/«TX » -- звичайний текст 6x8 без заливки (3 символи, x=7..24), далі частота (9 символів, x=25..78) або S-метр
@@ -5392,6 +5394,56 @@ typedef char dwTagFitsBeforeMeter[((DW_TAG_W == (3 * 6)) && (DW_METER_END - DW_M
 // R98-FIX12 Б: рівність видимих проміжків -- перевірка під час збірки: усі п'ять (1-2, 2-3, 3-4, поле зверху, поле знизу) -- 4 або 5 px; 1-2 -- не менше 5 (запас виносних латиниці)
 typedef char dwGapsEven[((DW_GAP_12 == 5) && (DW_GAP_23 == 4) && (DW_GAP_34 == 4) && (DW_GAP_TOP == 4) && (DW_GAP_BOT == 4)) ? 1 : -1];
 typedef char dwRow4Band[(((DW_ROW4_DY + DW_ROW4_H) <= (DW_CARD_H - 3)) && (DW_ROW4_TXT_DY == 1) && (DW_ROW4_H == 9)) ? 1 : -1];   // текст по центру смуги 9 px; під смугою >= 3 px до рамки
+
+// R115-UI: зсув TX-RX у МГц зі знаком для рядка 4 неактивної картки DMR («-0.6», «+7.6», «-10», «+0.0125»). Частоти -- у одиницях 10 Гц (як rxFreq/txFreq кодплага; 1 МГц = 100000).
+// Округлення до 4 знаків після крапки (100 Гц, половина -- вгору), кінцеві нулі й крапка без дробу прибираються. Викликати лише при rx != tx.
+static void dwOffsetText(char *out, size_t sz, uint32_t rx, uint32_t tx)
+{
+	bool plus = (tx > rx);
+	uint32_t d = (plus ? (tx - rx) : (rx - tx));
+	uint32_t d4 = ((d + 5U) / 10U);   // у одиницях 100 Гц
+	uint32_t mhz = (d4 / 10000U);
+	uint32_t fr = (d4 % 10000U);
+	char frac[5];
+
+	if (fr == 0U)
+	{
+		snprintf(out, sz, "%c%u", (plus ? '+' : '-'), (unsigned)mhz);
+		return;
+	}
+
+	snprintf(frac, sizeof(frac), "%04u", (unsigned)fr);
+
+	for (int i = 3; (i > 0) && (frac[i] == '0'); i--)
+	{
+		frac[i] = 0;
+	}
+
+	snprintf(out, sz, "%c%u.%s", (plus ? '+' : '-'), (unsigned)mhz, frac);
+}
+
+// R115-UI: «частота зсув» для рядка 4 неактивної картки DMR. Спершу 5 знаків частоти і пробіл, якщо довше DW_F4_MAX -- 4 знаки (округлення), якщо й так довше -- 4 знаки
+// і лише знак зсуву («145.6000+», як до R115). Тег «RX » не входить. Повертає довжину.
+static size_t dwFreqOffsetText(char *out, size_t sz, uint32_t rx, uint32_t tx)
+{
+	char off[12];
+	uint32_t r4 = ((rx + 5U) / 10U);   // частота у одиницях 100 Гц (4 знаки МГц), округлена
+
+	dwOffsetText(off, sizeof(off), rx, tx);
+	snprintf(out, sz, "%u.%05u %s", (unsigned)(rx / 100000U), (unsigned)(rx % 100000U), off);
+
+	if (strlen(out) > DW_F4_MAX)
+	{
+		snprintf(out, sz, "%u.%04u %s", (unsigned)(r4 / 10000U), (unsigned)(r4 % 10000U), off);
+	}
+
+	if (strlen(out) > DW_F4_MAX)
+	{
+		snprintf(out, sz, "%u.%04u%c", (unsigned)(r4 / 10000U), (unsigned)(r4 % 10000U), off[0]);
+	}
+
+	return strlen(out);
+}
 
 // Текст абонента за тим самим правилом, що «останній абонент» звичайного екрана (contactDisplayPriority).
 static void dualCallerText(char *text17)
@@ -5769,7 +5821,7 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 	char name[17];
 	char l1[24];
 	char l2[17];
-	char f4[12];
+	char f4[DW_F4_BUF];
 	char mp[16];     // R98-FIX13 Є: «режим потужність» -- праворуч у рядку 4
 	char l3[DW_ROW3_BUF];   // R98-FIX15: увесь текст виклику (25) -- для стрічки; без стрічки обрізається до DW_ROW3_MAX
 	char r3[DW_R3_SIZE];
@@ -5781,7 +5833,7 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 	size_t nn = 0U;   // довжина префікса «номер » у l3 (R98-FIX9 Б1)
 	uint32_t f4Freq = 0U;
 	const char *f4Tag = NULL;
-	char f4Sign = 0;   // R98-FIX13 Д: «+»/«-» одразу за частотою RX у DMR-каналі, якщо TX вище/нижче
+	bool f4Off = false;   // R98-FIX13 Д / R115-UI: у DMR-каналі TX != RX -- після частоти RX показується зсув TX-RX числом зі знаком (dwFreqOffsetText)
 	uint8_t l3Ts = 0U;   // R98-FIX15: TS рядка 3 -- для стрічки
 	dwMarquee_t *mq = (isB ? &dwMqB : &dwMqA);
 
@@ -5845,8 +5897,8 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 			dualFmToneLine((l3 + nn), (sizeof(l3) - nn), rec->rxTone, rec->txTone, (codeplugChannelGetFlag((CodeplugChannel_t *)rec, CHANNEL_FLAG_BW_25K) != 0));   // R98-FIX2 К2
 		}
 
-		// R98-FIX13 Д: рядок 4 неактивної картки без повторів того, що вже є вище. DMR-канал (рядок 2 -- ТГ): «RX» і частота прийому; якщо TX вищий -- «+» одразу за останньою
-		// цифрою (без пробілу), нижчий -- «-»; TX дорівнює RX або не задано (0) -- без знака. FM-канал і VFO (RX уже в рядку 1 або 2): «TX» і частота передачі ЛИШЕ коли TX != RX,
+		// R98-FIX13 Д: рядок 4 неактивної картки без повторів того, що вже є вище. DMR-канал (рядок 2 -- ТГ): «RX» і частота прийому; R115-UI: якщо TX != RX -- після частоти зсув числом
+		// зі знаком («145.60000 -0.6»; не вміщується -- «145.6000+», див. dwFreqOffsetText); TX дорівнює RX або не задано (0) -- без зсуву. FM-канал і VFO (RX уже в рядку 1 або 2): «TX» і частота передачі ЛИШЕ коли TX != RX,
 		// інакше ліва частина порожня; знака немає. Дані -- ті, що картка показує (rec: кодплаг + незбережені правки).
 		if ((isVfo == false) && (rec->chMode == RADIO_MODE_DIGITAL))
 		{
@@ -5855,7 +5907,7 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 
 			if ((rec->txFreq != 0U) && (rec->txFreq != rec->rxFreq))
 			{
-				f4Sign = ((rec->txFreq > rec->rxFreq) ? '+' : '-');
+				f4Off = true;
 			}
 		}
 		else if ((rec->txFreq != 0U) && (rec->txFreq != rec->rxFreq))
@@ -5866,12 +5918,13 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 
 		if (f4Tag != NULL)
 		{
-			size_t fn = (size_t)snprintf(f4, sizeof(f4), "%d.%05d", (int)(f4Freq / 100000U), (int)(f4Freq % 100000U));
-
-			if ((f4Sign != 0) && (fn < (sizeof(f4) - 1U)))
+			if (f4Off)
 			{
-				f4[fn] = f4Sign;
-				f4[fn + 1U] = 0;
+				(void)dwFreqOffsetText(f4, sizeof(f4), rec->rxFreq, rec->txFreq);   // R115-UI: «145.60000 -0.6»
+			}
+			else
+			{
+				snprintf(f4, sizeof(f4), "%d.%05d", (int)(f4Freq / 100000U), (int)(f4Freq % 100000U));
 			}
 		}
 
@@ -5954,7 +6007,15 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 
 	if (mp[0] != 0)
 	{
-		size_t mpMax = (size_t)((right4 - DW_MP_MIN_X) / 6);
+		// R115-UI: у неактивної картки ліва частина рядка 4 має змінну довжину (зсув числом) -- блок «режим потужність» починається правіше її кінця + зазор; пріоритет: замок > ліва частина > блок
+		int16_t mpMinX = DW_MP_MIN_X;
+
+		if ((active == false) && (f4Tag != NULL) && (strlen(f4) > (size_t)(DW_L4_CHARS - 3)))
+		{
+			mpMinX = (int16_t)(DW_IN_L + ((3 + (int)strlen(f4)) * 6) + DW_ICON_GAP);
+		}
+
+		size_t mpMax = ((right4 > mpMinX) ? (size_t)((right4 - mpMinX) / 6) : 0U);
 		const char *mpTxt = mp;
 
 		if ((strlen(mpTxt) > mpMax) && (strchr(mp, ' ') != NULL))
