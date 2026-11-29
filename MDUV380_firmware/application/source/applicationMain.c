@@ -1314,6 +1314,9 @@ void applicationMainTask(void)
 					{
 						if (currentMenu == UI_VFO_MODE)
 						{
+#if defined(ENABLE_FAST_SCAN)
+							uiVFOModeSweepAdoptListenFreq();   // R120-SPECTRUM: слухали частоту в спектрі -- VFO на неї (без передачі)
+#endif
 							uiVFOModeStopScanning();
 						}
 						else

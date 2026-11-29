@@ -85,6 +85,10 @@ static void clearNuisance(void);
 #if defined(ENABLE_FAST_SCAN)
 static void vfoSweepStopListening(void);
 static void vfoSweepDrawPeakMarker(void);
+static void vfoSweepThresholdStep(bool up);
+static void vfoSweepDrawLastFound(bool render);
+static void vfoSweepBlockAdd(uint32_t f);
+static void vfoSweepBlockClear(void);
 #endif
 
 static vfoSelectedFrequencyInput_t selectedFreq = VFO_SELECTED_FREQUENCY_INPUT_RX;
@@ -216,22 +220,36 @@ static bool    vfoSweepPassComplete = false; // set when a pass wraps; drives th
 // something is there but not what frequency it is on, which was the whole complaint.
 #define VFO_SWEEP_LABEL_BAND_H   8
 
-// ---- listen on peak ----
-// fagci's UV-K5 mod does not just show you a signal, it parks on it and lets you hear it,
-// which is what turns a spectrum display into a scanner you would actually use. Same here:
-// at the end of a pass, if the peak is strong enough, tune to it and open the audio.
+// ---- R120-SPECTRUM: зупинка на сигналі «як у RT-4D» ----
+// Замість «слухати пік у кінці проходу» (R119 і раніше): кожен вимір порівнюється з ПОРОГОМ (горизонтальна лінія на
+// графіку). Вимір >= порогу -> повторний вимір на тій самій частоті (підтвердження: одиночний сплеск не зупиняє) ->
+// прослуховування саме цієї частоти (на широкому огляді -- частота підвиміру, не стовпчика). Звук відкриває й тримає
+// власний поріг спектра (RSSI >= поріг), незалежно від шумодава, субтону й затримки шумодава VFO: стан огляду лишається
+// SCAN_STATE_SCANNING, тож trxCheckAnalogSquelch() не втручається (див. uiVFOModeSweepScanning). VFO у DMR -- на час
+// прослуховування радіо перемикається у FM 12,5 кГц і повертається в DMR. Слухаємо, поки рівень >= порогу, + хвіст
+// VFO_SWEEP_LISTEN_HANG_MS, без обмеження часу; далі огляд іде з тієї самої точки.
 //
-// The mechanism is the existing pause state, not a new one. sweepScanStep() already
-// returns early unless Scan.state == SCAN_STATE_SCANNING, and -- the part that makes this
-// cheap -- trxCheckAnalogSquelch() bails out early on uiVFOModeSweepScanning(false), which
-// tests for exactly that same SCANNING state. So moving to SCAN_STATE_PAUSED both stops
-// the sweep and re-enables the normal squelch and audio path, with no change to either.
-//
-// Trigger margin is higher than the marker's: a signal worth interrupting the sweep for is
-// a stronger claim than one worth pointing at.
-#define VFO_SWEEP_LISTEN_MARGIN    10
-#define VFO_SWEEP_LISTEN_MIN_MS  1200   // park at least this long, even if nothing opens
-#define VFO_SWEEP_LISTEN_HANG_MS  800   // and this long after the audio last closed
+// Поріг: автоматично = шум того самого трасування, що малюється (vfoSweepSamples, середнє нижньої половини), +
+// VFO_SWEEP_THRESH_MARGIN. Запас 8 відліків -- той самий, що в scanreject.h (SCAN_REJECT_DEFAULT_MARGIN: виміряно, на
+// 4,8 СКВ вище розкиду шуму без несучої), а підтвердження другим виміром робить хибну зупинку на шумі ще рідшою.
+// Оскільки стовпчик трасування -- максимум своїх вимірів, «трасування перетнуло лінію» == «якийсь вимір >= порогу»:
+// що оператор бачить на екрані, на те й зупиняється. ◄/► -- поріг вручну (на сеанс, не зберігається).
+#define VFO_SWEEP_THRESH_MARGIN    8
+#define VFO_SWEEP_THRESH_STEP      2
+#define VFO_SWEEP_PRIME_COLUMNS   32     // після стількох стовпчиків першого проходу -- масштаб і поріг (не чекати кінця проходу)
+#define VFO_SWEEP_LISTEN_HANG_MS  800    // хвіст прослуховування після того, як рівень упав нижче порогу
+#define VFO_SWEEP_BLOCK_NUM       16     // список блокування (*), кільцем; очищується при вході й виході
+#define VFO_SWEEP_BLOCK_MIN_HALF  625    // мінімальна половина вікна блокування, 10 Гц (6,25 кГц: півканалу 12,5)
+
+static uint8_t       vfoSweepThreshold = 255;           // 255 -- поріг ще не визначено (до VFO_SWEEP_PRIME_COLUMNS), зупинок нема
+static bool          vfoSweepThresholdManual = false;
+static bool          vfoSweepConfirmPending = false;
+static bool          vfoSweepListenModeSwitched = false; // VFO у DMR: на час прослуховування -- FM
+static bool          vfoSweepListenCssOff = false;       // FM VFO з RX-субтоном: субтон вимкнено на час прослуховування
+static uint32_t      vfoSweepLastFoundFreq = 0;
+static uint32_t      vfoSweepBlocked[VFO_SWEEP_BLOCK_NUM];
+static uint8_t       vfoSweepBlockedNext = 0;
+static uint8_t       vfoSweepBlockedCount = 0;
 
 static bool          vfoSweepListening = false;
 static ticksTimer_t  vfoSweepListenTimer = { 0, 0 };
@@ -280,7 +298,7 @@ static uint8_t vfoSweepHold[VFO_SWEEP_NUM_SAMPLES];
 // them, because they do not fit: vfoSweepSettings stores the floor in 5 bits and the gain
 // in 7, and the persisted format is shared with CHIRP and the stock firmware.
 #define VFO_SWEEP_AUTO_FLOOR_MARGIN  4    // leave this much noise visible, not clipped flat
-#define VFO_SWEEP_AUTO_MIN_SPAN     20    // never magnify a flat band into a wall of noise
+#define VFO_SWEEP_AUTO_MIN_SPAN     40    // R120: було 20 -- порожній діапазон розтягувався на всю висоту (шум «високо», Д1); 40 -- шум унизу, лінія порогу ~чверть висоти
 #define VFO_SWEEP_AUTO_HEADROOM_PCT 85    // put the strongest sample at this % of height
 #define VFO_SWEEP_AUTO_SLEW          4    // IIR weight; higher = steadier, slower
 
@@ -348,34 +366,10 @@ static uint8_t vfoSweepAutoGain = VFO_SWEEP_GAIN_DEFAULT;
 static bool    vfoSweepWide = false;
 static uint8_t vfoSweepSubIndex = 0;       // which measurement within the current column
 static uint8_t vfoSweepColumnPeak = 0;     // running max over that column's measurements
-static uint16_t vfoSweepColumnSum = 0;     // and their running sum, for the average
 
-/* ---- the average detector ----
- *
- * ★ MEASURED, and it is the price of the wide span: peak-detecting N sub-samples per
- * column raises the NOISE FLOOR while leaving signals exactly where they are. A carrier
- * is already its own maximum; the max of N noise samples is not. Same centre, same
- * spectrum, only N changing:
- *
- *                        min   p25  median   max
- *   narrow 2 MHz  N=1     48    54     56     84
- *   wide 20 MHz   N=10    47    68     75     84
- *
- * The peak is identical and the floor climbs 14 counts -- about 12 dB at the measured
- * 1.11 counts/dB. So a carrier standing a comfortable 28 counts above the floor at 2 MHz
- * stands only ~19 at 20 MHz, and the auto scale, the peak marker and listen-on-peak all
- * lose that much because every one of them compares against a floor derived from the
- * PEAK trace. Dwelling makes it worse, not better: more passes means the max is taken
- * over more noise samples still.
- *
- * The fix is to stop estimating the floor from a peak-detected trace. The MEAN of the
- * same N sub-samples is unbiased -- averaging noise does not walk upward with N the way
- * maximising it does -- so the peak stays the signal detector and the average becomes the
- * floor. Costs one byte per column and nothing in time.
- *
- * With N == 1 the average and the peak are the same number, so the narrow span behaves
- * exactly as it always has. */
-static uint8_t vfoSweepAvg[VFO_SWEEP_NUM_SAMPLES];
+/* R120-SPECTRUM: vfoSweepAvg[160] (середнє підвимірів) прибрано. Поріг і нижня межа масштабу тепер рахуються з того
+ * самого трасування, що малюється (vfoSweepSamples, пік-детектор), -- інакше на широкому огляді шум малювався на ~14
+ * відліків вище нижньої межі (Д1), а поріг «слухати пік» лежав нижче піків шуму (Д2). Звільняє 160 Б RAM. */
 
 // ---- auto scroll ----
 // A 20 MHz window still only covers a sixth of UHF. Advancing the centre by exactly one span
@@ -410,19 +404,8 @@ static bool vfoSweepScrollPending = false;   // pass ended parked; advance once 
 static uint8_t vfoSweepDwellPasses = 1;      // 1 = advance every pass
 static uint8_t vfoSweepPassesDone = 0;
 
-/* Longest the auto scroll will let a single park last.
- *
- * ★ MEASURED, not guessed: without this the survey stops permanently. The listen hold is
- * "as long as the audio is open, plus a hang" -- deliberately, so a transmission is never
- * cut off mid-sentence -- but a carrier that simply stays up holds the audio open for
- * ever. On the bench the sweep parked at 490 MHz and was still sitting there 190 seconds
- * later, having surveyed nothing.
- *
- * A plain sweep should keep that behaviour: you asked it to listen. A SURVEY must not,
- * because the whole point is to get all the way round the band. Long enough to identify
- * what you have found, short enough that one open repeater cannot eat the run. */
-#define VFO_SWEEP_SCROLL_MAX_PARK_MS  6000
-static ticksTimer_t vfoSweepParkLimitTimer = { 0, 0 };
+/* R120-SPECTRUM: ліміт стоянки в автопрокручуванні (6 с) прибрано за рішенням власника: стоянка триває, поки сигнал
+ * вище порогу; довгу несучу пропускає * (і додає до списку блокування). */
 
 static int vfoSweepStepTime(void)
 {
@@ -455,7 +438,9 @@ static uint32_t vfoSweepSpan(void)
 			/ VFO_SWEEP_PIXELS_PER_STEP;
 }
 
-#define VFO_SWEEP_FLOOR_ACTIVE  (vfoSweepAutoScale ? vfoSweepAutoFloor : vfoSweepRssiNoiseFloor)
+// R120-SPECTRUM: нижня межа -- завжди автоматична (із трасування; ручна межа з налаштувань -- до 24 відліків, нижче шуму цієї
+// рації ~36-43, тож вона малювала шум високо, Д1); вручну (SK2 + ◄/►) -- лише підсилення.
+#define VFO_SWEEP_FLOOR_ACTIVE  vfoSweepAutoFloor
 // MAX(1, ...) because this is a divisor and VFO_SWEEP_GAIN_MIN is 0.
 #define VFO_SWEEP_GAIN_ACTIVE   MAX(1, (vfoSweepAutoScale ? vfoSweepAutoGain : vfoSweepGain))
 #else
@@ -988,6 +973,12 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 								false, (selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_RX),
 								(uiDataGlobal.reverseRepeaterVFO ? currentChannelData->txFreq : currentChannelData->rxFreq), true,
 								(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SCAN), 0);
+#if defined(ENABLE_FAST_SCAN)
+						if (screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP)
+						{
+							vfoSweepDrawLastFound(false);   // R120-SPECTRUM: остання знайдена частота -- під частотою VFO
+						}
+#endif
 					}
 					else
 					{
@@ -1173,6 +1164,7 @@ void uiVFOModeStopScanning(void)
 	// enabled behind us -- nothing calls trxCheckAnalogSquelch() to close it once
 	// Scan.active goes false.
 	vfoSweepStopListening();
+	vfoSweepBlockClear();   // R120-SPECTRUM: список блокування -- лише на сеанс спектра
 #endif
 
 #if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
@@ -1611,9 +1603,10 @@ static void handleEvent(uiEvent_t *ev)
 
 			if (vfoSweepListening && (ev->keys.key == KEY_STAR))
 			{
+				// R120-SPECTRUM: пропустити і більше не зупинятися на цій частоті до виходу зі спектра
+				vfoSweepBlockAdd(vfoSweepListenFreq);
 				vfoSweepStopListening();
-				vfoSweepDrawPeakMarker();
-				displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
+				vfoSweepDrawLastFound(true);
 				keyboardReset();
 				return;
 			}
@@ -2056,6 +2049,7 @@ static void handleEvent(uiEvent_t *ev)
 				memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
 				vfoSweepAutoScale = true;
 				vfoSweepAutoPrimed = false;
+				vfoSweepThresholdManual = false;   // R120: і поріг -- знову автоматичний
 #endif
 				settingsSet(nonVolatileSettings.vfoSweepSettings,
 						VFO_SWEEP_SETTINGS_WORD(uiDataGlobal.Scan.sweepStepSizeIndex,
@@ -2360,6 +2354,18 @@ static void handleEvent(uiEvent_t *ev)
 				{
 					if (BUTTONCHECK_DOWN(ev, BUTTON_SK2))
 #if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380)
+#if defined(ENABLE_FAST_SCAN)
+					// R120-SPECTRUM: SK2 + ► -- підсилення графіка (ручний масштаб); ► -- поріг вгору
+					{
+						setSweepIncDecSetting(SWEEP_SETTING_GAIN, true);
+						return;
+					}
+					else
+					{
+						vfoSweepThresholdStep(true);
+						return;
+					}
+#else
 					// In Sweep scan, Right increase RSSI or GAIN
 					{
 						setSweepIncDecSetting(SWEEP_SETTING_RSSI, true);
@@ -2370,6 +2376,7 @@ static void handleEvent(uiEvent_t *ev)
 						setSweepIncDecSetting(SWEEP_SETTING_GAIN, true);
 						return;
 					}
+#endif
 #else
 					// In Sweep scan, Right increase RX freq
 					{
@@ -2463,6 +2470,17 @@ static void handleEvent(uiEvent_t *ev)
 				{
 					if (BUTTONCHECK_DOWN(ev, BUTTON_SK2))
 #if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380)
+#if defined(ENABLE_FAST_SCAN)
+					// R120-SPECTRUM: SK2 + ◄ -- підсилення графіка (ручний масштаб); ◄ -- поріг вниз
+					{
+						setSweepIncDecSetting(SWEEP_SETTING_GAIN, false);
+					}
+					else
+					{
+						vfoSweepThresholdStep(false);
+					}
+					return;
+#else
 					// In Sweep scan, Right decrease RSSI or GAIN
 					{
 						setSweepIncDecSetting(SWEEP_SETTING_RSSI, false);
@@ -2472,6 +2490,7 @@ static void handleEvent(uiEvent_t *ev)
 						setSweepIncDecSetting(SWEEP_SETTING_GAIN, false);
 					}
 					return;
+#endif
 #else
 					// In Sweep scan, Left decrease RX freq
 					{
@@ -2958,7 +2977,6 @@ static void vfoSweepAdvanceWindow(void)
 	// hold especially: showing a held peak against the new window would be a claim about
 	// a frequency it was never measured at.
 	memset(vfoSweepSamples, 0x00, sizeof(vfoSweepSamples));
-		memset(vfoSweepAvg, 0x00, sizeof(vfoSweepAvg));
 	memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
 	vfoSweepShownPeakLevel = 0;
 	vfoSweepShownPeakIndex = -1;
@@ -2990,59 +3008,73 @@ static uint32_t vfoSweepFreqForSample(int16_t index)
 	return vfoSweepFreqForOrdinal(((int32_t)index * n) + (n / 2));
 }
 
-/* Re-derive the display scaling from the pass just finished.
+/* R120-SPECTRUM: масштаб і поріг із перших `count` стовпчиків трасування, що МАЛЮЄТЬСЯ (vfoSweepSamples).
  *
- * The floor estimate is the mean of the samples at or below the overall mean. That is a
- * one-extra-loop way to get something robust without a sort or a histogram -- neither of
- * which fits in the RAM this build has left -- and it is far steadier than the raw
- * minimum, which a single glitched sample drags down and takes the whole trace with it.
- * A handful of strong signals cannot move it much either, since they all land above the
- * mean and are excluded by construction. */
-static void vfoSweepUpdateAutoScale(void)
+ * Шум -- середнє значень не вище загального середнього (без сортування й гістограми, на які нема RAM); сильні сигнали
+ * лежать вище середнього і в оцінку не потрапляють. Раніше (R119) шум брався з vfoSweepAvg, а висота -- з пікового
+ * трасування; на широкому огляді (10 вимірів у стовпчику) пікове трасування шуму на ~14 відліків вище середнього, тож шум
+ * малювався високо (Д1), а поріг «слухати пік» = межа + 10 лежав нижче піків шуму -- зупинка в кінці КОЖНОГО проходу (Д2).
+ *
+ * Нижня межа -- завжди (VFO_SWEEP_FLOOR_ACTIVE); підсилення -- лише в автоматичному масштабі; поріг -- лише поки його не
+ * змінили стрілками. Перший виклик за сеанс (vfoSweepAutoPrimed == false) бере значення одразу, далі -- плавно. */
+static uint8_t vfoSweepNoiseOf(int count)
 {
 	uint32_t sum = 0;
 	uint32_t lowSum = 0;
+	uint16_t n = 0;
 	uint16_t lowCount = 0;
+	uint8_t mean;
+
+	// 0 -- ще не виміряний стовпчик (після входу, прокручування чи зміни кроку масив частково обнулено): не рахувати,
+	// інакше оцінка шуму, а з нею й поріг, падає нижче справжнього шуму.
+	for (int i = 0; i < count; i++)
+	{
+		if (vfoSweepSamples[i] != 0)
+		{
+			sum += vfoSweepSamples[i];
+			n++;
+		}
+	}
+
+	if (n == 0)
+	{
+		return 0;
+	}
+	mean = (uint8_t)(sum / n);
+
+	for (int i = 0; i < count; i++)
+	{
+		if ((vfoSweepSamples[i] != 0) && (vfoSweepSamples[i] <= mean))
+		{
+			lowSum += vfoSweepSamples[i];
+			lowCount++;
+		}
+	}
+
+	return (lowCount ? (uint8_t)(lowSum / lowCount) : mean);
+}
+
+static void vfoSweepUpdateAutoScale(int count)
+{
 	uint8_t highest = 0;
-	uint8_t mean, noise, floorTarget;
+	uint8_t noise = vfoSweepNoiseOf(count);
+	uint8_t floorTarget;
 	int32_t span;
 
-	// ★ The FLOOR comes from the averaged trace and the HEIGHT from the peak trace. They
-	// are different statistics of the same measurements and each is right for its job: a
-	// peak-detected floor walks upward with the number of sub-samples (measured, +14
-	// counts at N=10) and drags the threshold up with it, while a peak is what a signal
-	// actually reaches. With N == 1 the two arrays are identical and this is exactly the
-	// old behaviour.
-	for (int i = 0; i < VFO_SWEEP_NUM_SAMPLES; i++)
+	for (int i = 0; i < count; i++)
 	{
-		sum += vfoSweepAvg[i];
 		if (vfoSweepSamples[i] > highest)
 		{
 			highest = vfoSweepSamples[i];
 		}
 	}
-	mean = (uint8_t)(sum / VFO_SWEEP_NUM_SAMPLES);
 
-	for (int i = 0; i < VFO_SWEEP_NUM_SAMPLES; i++)
-	{
-		if (vfoSweepAvg[i] <= mean)
-		{
-			lowSum += vfoSweepAvg[i];
-			lowCount++;
-		}
-	}
-	noise = (lowCount ? (uint8_t)(lowSum / lowCount) : mean);
-
-	// Sit just under the noise rather than on it, so the noise still has some texture
-	// instead of being clipped flat against the baseline.
+	// Трохи нижче шуму, щоб шум мав «фактуру», а не лежав пласкою лінією.
 	floorTarget = ((noise > VFO_SWEEP_AUTO_FLOOR_MARGIN) ? (noise - VFO_SWEEP_AUTO_FLOOR_MARGIN) : 0);
 
-	// Span that puts the strongest sample at VFO_SWEEP_AUTO_HEADROOM_PCT of full height.
 	span = ((int32_t)highest - (int32_t)floorTarget);
 	if (span < VFO_SWEEP_AUTO_MIN_SPAN)
 	{
-		// An empty band is all noise, and stretching it to full height turns a quiet
-		// display into a wall of grass that looks like signal everywhere.
 		span = VFO_SWEEP_AUTO_MIN_SPAN;
 	}
 	span = ((span * 100) / VFO_SWEEP_AUTO_HEADROOM_PCT);
@@ -3053,14 +3085,14 @@ static void vfoSweepUpdateAutoScale(void)
 
 	if (vfoSweepAutoPrimed)
 	{
-		// Slew, or the whole trace jumps every pass as the peak comes and goes.
 		vfoSweepAutoFloor = (uint8_t)(((vfoSweepAutoFloor * (VFO_SWEEP_AUTO_SLEW - 1)) + floorTarget) / VFO_SWEEP_AUTO_SLEW);
-		vfoSweepAutoGain = (uint8_t)(((vfoSweepAutoGain * (VFO_SWEEP_AUTO_SLEW - 1)) + span) / VFO_SWEEP_AUTO_SLEW);
+		if (vfoSweepAutoScale)
+		{
+			vfoSweepAutoGain = (uint8_t)(((vfoSweepAutoGain * (VFO_SWEEP_AUTO_SLEW - 1)) + span) / VFO_SWEEP_AUTO_SLEW);
+		}
 	}
 	else
 	{
-		// First pass after entering the sweep: take it outright. Slewing from the manual
-		// defaults would spend several seconds visibly settling every single time.
 		vfoSweepAutoFloor = floorTarget;
 		vfoSweepAutoGain = (uint8_t)span;
 		vfoSweepAutoPrimed = true;
@@ -3068,24 +3100,182 @@ static void vfoSweepUpdateAutoScale(void)
 
 	if (vfoSweepAutoGain == 0)
 	{
-		vfoSweepAutoGain = 1;   // it is a divisor
+		vfoSweepAutoGain = 1;   // дільник
+	}
+
+	if ((vfoSweepThresholdManual == false) && (noise != 0))
+	{
+		int16_t t = (int16_t)noise + VFO_SWEEP_THRESH_MARGIN;
+
+		if (t > 250)
+		{
+			t = 250;
+		}
+		// Перше визначення -- одразу; далі плавно (як нижня межа), щоб лінія не «стрибала» від проходу до проходу.
+		vfoSweepThreshold = (uint8_t)((vfoSweepThreshold == 255) ? t : (((vfoSweepThreshold * (VFO_SWEEP_AUTO_SLEW - 1)) + t) / VFO_SWEEP_AUTO_SLEW));
 	}
 }
 
-/* Leave the parked-on signal and carry on sweeping.
- *
- * Shutting the audio explicitly matters: trxCheckAnalogSquelch() stops being called the
- * moment the state goes back to SCANNING, so whatever it last left enabled would stay
- * enabled and the sweep would run with the amplifier open on noise. */
+/* R120-SPECTRUM: список блокування (* під час прослуховування). Частота заблокована, якщо вона ближче половини кроку
+ * виміру (не менше VFO_SWEEP_BLOCK_MIN_HALF) до будь-якої з останніх VFO_SWEEP_BLOCK_NUM пропущених. */
+static uint32_t vfoSweepMeasureStep(void)
+{
+	return (uint32_t)(vfoSweepSubStep() / VFO_SWEEP_PIXELS_PER_STEP);   // 10 Гц на один вимір
+}
+
+static bool vfoSweepIsBlocked(uint32_t f)
+{
+	uint32_t half = (vfoSweepMeasureStep() / 2);
+
+	if (half < VFO_SWEEP_BLOCK_MIN_HALF)
+	{
+		half = VFO_SWEEP_BLOCK_MIN_HALF;
+	}
+
+	for (uint8_t i = 0; i < vfoSweepBlockedCount; i++)
+	{
+		uint32_t b = vfoSweepBlocked[i];
+
+		if (((f >= b) ? (f - b) : (b - f)) <= half)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void vfoSweepBlockAdd(uint32_t f)
+{
+	vfoSweepBlocked[vfoSweepBlockedNext] = f;
+	vfoSweepBlockedNext = (uint8_t)((vfoSweepBlockedNext + 1) % VFO_SWEEP_BLOCK_NUM);
+
+	if (vfoSweepBlockedCount < VFO_SWEEP_BLOCK_NUM)
+	{
+		vfoSweepBlockedCount++;
+	}
+}
+
+static void vfoSweepBlockClear(void)
+{
+	vfoSweepBlockedCount = 0;
+	vfoSweepBlockedNext = 0;
+}
+
+/* R120-SPECTRUM: остання знайдена частота -- внизу екрана спектра (під частотою VFO), «>» -- поки слухаємо. */
+static void vfoSweepDrawLastFound(bool render)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	displayFillRect(0, (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT)), true);
+
+	if (vfoSweepLastFoundFreq != 0)
+	{
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%u.%05u", (vfoSweepListening ? ">" : " "),
+				(unsigned)(vfoSweepLastFoundFreq / 100000), (unsigned)(vfoSweepLastFoundFreq % 100000));
+		displayThemeApply((vfoSweepListening ? THEME_ITEM_FG_RX_FREQ : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG);
+		displayPrintCentered((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), buffer, FONT_SIZE_3);
+		displayThemeResetToDefault();
+	}
+
+	if (render)
+	{
+		displayRenderRows(((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT) / 8), (DISPLAY_SIZE_Y / 8));
+	}
+}
+
+/* R120-SPECTRUM: почати прослуховування частоти `f` (на ній радіо вже стоїть: це частота поточного виміру). */
+static void vfoSweepStartListening(uint32_t f)
+{
+	vfoSweepListening = true;
+	vfoSweepListenFreq = f;
+	vfoSweepLastFoundFreq = f;
+
+	if (trxGetMode() == RADIO_MODE_DIGITAL)
+	{
+		// Слухаємо FM 12,5 кГц; повернення -- у vfoSweepStopListening().
+		trxSetModeAndBandwidth(RADIO_MODE_ANALOG, false);
+		trxSetFrequency(f, currentChannelData->txFreq, DMR_MODE_AUTO);
+		vfoSweepListenModeSwitched = true;
+	}
+	else if (codeplugGetCSSType(currentChannelData->rxTone) != CSS_TYPE_NONE)
+	{
+		// Субтон VFO не має глушити спектр: на час прослуховування -- без субтону.
+		trxSetRxCSS(RADIO_DEVICE_PRIMARY, CODEPLUG_CSS_TONE_NONE);
+		vfoSweepListenCssOff = true;
+	}
+
+	radioSetAudioPath(true);   // FM-шлях звуку (як trxCheckAnalogSquelch)
+	audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
+	LedWrite(LED_GREEN, 1);
+	ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_LISTEN_HANG_MS);
+	vfoSweepDrawLastFound(true);
+}
+
+/* R120-SPECTRUM: вимір на поточній частоті огляду. true -- цей тік використано (чекаємо підтвердження або почали слухати),
+ * огляд НЕ просувається. Частота -- саме цього виміру (uiDataGlobal.Scan.scanSweepCurrentFreq; на широкому -- підвиміру). */
+static bool vfoSweepDetect(uint8_t level)
+{
+	uint32_t f = uiDataGlobal.Scan.scanSweepCurrentFreq;
+
+	if ((vfoSweepThreshold != 255) && (level >= vfoSweepThreshold) && (vfoSweepIsBlocked(f) == false))
+	{
+		if (vfoSweepConfirmPending == false)
+		{
+			vfoSweepConfirmPending = true;   // повторний вимір на тій самій частоті наступним тіком
+			return true;
+		}
+
+		vfoSweepConfirmPending = false;
+		vfoSweepStartListening(f);
+		return true;
+	}
+
+	vfoSweepConfirmPending = false;
+	return false;
+}
+
+/* R120-SPECTRUM: тік прослуховування (раз на VFO_SWEEP_STEP_TIME): рівень >= порогу -- хвіст заново; хвіст минув -- кінець. */
+static void vfoSweepListenTick(uint8_t level)
+{
+	if (level >= vfoSweepThreshold)
+	{
+		ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_LISTEN_HANG_MS);
+	}
+	else if (ticksTimerHasExpired(&vfoSweepListenTimer))
+	{
+		vfoSweepStopListening();
+		vfoSweepDrawLastFound(true);
+	}
+}
+
+/* R120-SPECTRUM: кінець прослуховування -- звук вимкнено, режим (DMR) і субтон VFO повернено, огляд іде далі з тієї самої
+ * точки (стан і так SCAN_STATE_SCANNING; наступний тік перечитає поточну частоту). */
 static void vfoSweepStopListening(void)
 {
+	vfoSweepConfirmPending = false;
+
 	if (vfoSweepListening)
 	{
 		vfoSweepListening = false;
-		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);
-		uiDataGlobal.Scan.state = SCAN_STATE_SCANNING;
-		// No retune needed here: the next sweepScanStep() recomputes scanSweepCurrentFreq
-		// from sweepSampleIndex and tunes there itself.
+		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
+		LedWrite(LED_GREEN, 0);
+
+		if (vfoSweepListenModeSwitched)
+		{
+			vfoSweepListenModeSwitched = false;
+			trxSetModeAndBandwidth(RADIO_MODE_DIGITAL, false);
+			trxSetFrequency(uiDataGlobal.Scan.scanSweepCurrentFreq, currentChannelData->txFreq,
+					(codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO) ? DMR_MODE_DMO : DMR_MODE_AUTO));
+		}
+
+		if (vfoSweepListenCssOff)
+		{
+			vfoSweepListenCssOff = false;
+			trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
+		}
+
+		ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME_ACTIVE);   // дати приймачу встояти перед наступним виміром
 	}
 }
 
@@ -3137,15 +3327,8 @@ static void vfoSweepDrawPeakMarker(void)
 
 	f = vfoSweepFreqForSample(vfoSweepShownPeakIndex);
 
-	// While parked on the signal, say so. Otherwise a stopped trace looks like a crash.
-	if (vfoSweepListening)
-	{
-		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, ">%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
-	}
-	else
-	{
-		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
-	}
+	// R120-SPECTRUM: прослуховування позначається внизу екрана (vfoSweepDrawLastFound), тут -- лише пік проходу
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
 
 	// 8 px per character in FONT_SIZE_1; keep the label clear of the marker.
 	if (x < (DISPLAY_SIZE_X / 2))
@@ -3196,6 +3379,18 @@ static void vfoSweepDrawSample(int offset)
 			displaySetPixel(offset, ((VFO_SWEEP_TRACE_START_Y + VFO_SWEEP_TRACE_HEIGHT_Y) - holdHeight), true);
 		}
 	}
+
+	// R120-SPECTRUM: лінія порогу -- пунктир (кожен другий стовпчик) у межах трасування; малюється разом зі стовпчиком,
+	// тож потрапляє в ту саму смугу блітту. Поріг ще не визначено (255) -- лінії нема.
+	if ((vfoSweepThreshold != 255) && ((offset & 1) == 0))
+	{
+		int16_t thrHeight = MAX((int16_t)vfoSweepThreshold - (int16_t)VFO_SWEEP_FLOOR_ACTIVE, 0);
+		thrHeight = ((thrHeight * VFO_SWEEP_TRACE_HEIGHT_Y) / VFO_SWEEP_GAIN_ACTIVE);
+		thrHeight = MIN((VFO_SWEEP_TRACE_HEIGHT_Y - 1), thrHeight);
+
+		displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
+		displaySetPixel(offset, ((VFO_SWEEP_TRACE_START_Y + VFO_SWEEP_TRACE_HEIGHT_Y) - 1 - thrHeight), (thrHeight >= graphHeight));
+	}
 #endif
 
 	// center freq marker
@@ -3228,6 +3423,7 @@ static void vfoSweepUpdateSamples(int offset, bool forceRedraw, int bandwidthRes
 	if ((offset != 0) || (bandwidthRescale != 0))
 	{
 		memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
+		vfoSweepStopListening();   // R120: вікно зсунулось -- прослуховування старої частоти не має сенсу
 	}
 #endif
 
@@ -3294,13 +3490,46 @@ static void vfoSweepUpdateSamples(int offset, bool forceRedraw, int bandwidthRes
 		displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
 	}
 
+#if defined(ENABLE_FAST_SCAN)
+	// R120-SPECTRUM: під час прослуховування огляд стоїть у SCAN_STATE_SCANNING -- не перебудовувати приймач, поки слухаємо
+	if ((uiDataGlobal.Scan.state == SCAN_STATE_SCANNING) && (vfoSweepListening == false))
+#else
 	if (uiDataGlobal.Scan.state == SCAN_STATE_SCANNING)
+#endif
 	{
 		uiDataGlobal.Scan.scanSweepCurrentFreq = currentChannelData->rxFreq + (VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE[uiDataGlobal.Scan.sweepStepSizeIndex] * (uiDataGlobal.Scan.sweepSampleIndex - (VFO_SWEEP_NUM_SAMPLES / 2))) / VFO_SWEEP_PIXELS_PER_STEP;
 		trxSetFrequency(uiDataGlobal.Scan.scanSweepCurrentFreq, currentChannelData->txFreq, (((currentChannelData->chMode == RADIO_MODE_DIGITAL) && codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO)) ? DMR_MODE_DMO : DMR_MODE_AUTO));
 		ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME_ACTIVE);
 	}
 }
+
+#if defined(ENABLE_FAST_SCAN)
+/* R120-SPECTRUM: ◄/► -- поріг зупинки вниз/вгору на VFO_SWEEP_THRESH_STEP відліків (на сеанс; далі не автоматичний). */
+static void vfoSweepThresholdStep(bool up)
+{
+	int16_t t = ((vfoSweepThreshold == 255) ? ((int16_t)VFO_SWEEP_FLOOR_ACTIVE + VFO_SWEEP_THRESH_MARGIN) : (int16_t)vfoSweepThreshold);
+
+	t += (up ? VFO_SWEEP_THRESH_STEP : -VFO_SWEEP_THRESH_STEP);
+	if (t < ((int16_t)VFO_SWEEP_FLOOR_ACTIVE + 1))
+	{
+		t = ((int16_t)VFO_SWEEP_FLOOR_ACTIVE + 1);
+	}
+	if (t > 250)
+	{
+		t = 250;
+	}
+
+	vfoSweepThreshold = (uint8_t)t;
+	vfoSweepThresholdManual = true;
+	vfoSweepConfirmPending = false;
+
+	for (int i = 0; i < VFO_SWEEP_NUM_SAMPLES; i++)
+	{
+		vfoSweepDrawSample(i);   // перемалювати лінію порогу (без перебудови приймача)
+	}
+	displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
+}
+#endif
 
 static void setSweepIncDecSetting(sweepSetting_t type, bool increment)
 {
@@ -3360,7 +3589,6 @@ static void setSweepIncDecSetting(sweepSetting_t type, bool increment)
 						// Entering or leaving the wide span changes what every bin covers,
 						// so nothing measured carries over -- same reasoning as a scroll.
 						memset(vfoSweepSamples, 0x00, sizeof(vfoSweepSamples));
-		memset(vfoSweepAvg, 0x00, sizeof(vfoSweepAvg));
 						memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
 						vfoSweepShownPeakLevel = 0;
 						vfoSweepShownPeakIndex = -1;
@@ -3413,6 +3641,11 @@ static void setSweepIncDecSetting(sweepSetting_t type, bool increment)
 		case SWEEP_SETTING_GAIN:
 			{
 #if defined(ENABLE_FAST_SCAN)
+				if (vfoSweepAutoScale)
+				{
+					// R120-SPECTRUM: перехід на ручне підсилення -- з поточного автоматичного значення (без стрибка картинки)
+					vfoSweepGain = (uint8_t)SAFE_MIN(VFO_SWEEP_GAIN_MAX, SAFE_MAX(VFO_SWEEP_GAIN_STEP, (int)vfoSweepAutoGain));
+				}
 				vfoSweepAutoScale = false;   // see SWEEP_SETTING_RSSI
 #endif
 				if (increment)
@@ -4357,6 +4590,21 @@ bool uiVFOModeDualWatchIsScanning(void)
 }
 #endif
 
+#if defined(ENABLE_FAST_SCAN)
+/* R120-SPECTRUM: PTT під час прослуховування -- VFO переходить на частоту, яку слухали (RX = TX = частота, решта VFO без змін).
+ * Викликається з applicationMain перед uiVFOModeStopScanning(); саме натискання PTT не передає (wasScanning). */
+void uiVFOModeSweepAdoptListenFreq(void)
+{
+	if (vfoSweepListening && (screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) &&
+			(trxGetBandFromFrequency(vfoSweepListenFreq) != FREQUENCY_OUT_OF_BAND))
+	{
+		currentChannelData->rxFreq = vfoSweepListenFreq;
+		currentChannelData->txFreq = vfoSweepListenFreq;
+		settingsSetVFODirty();
+	}
+}
+#endif
+
 bool uiVFOModeSweepScanning(bool includePaused)
 {
 	return ((menuSystemGetCurrentMenuNumber() == UI_VFO_MODE) &&
@@ -4423,7 +4671,6 @@ void uiVFOModeSweepSetModes(bool wide, bool autoScroll, uint8_t stepIndex, bool 
 
 		// Same invalidation the SK2 path does: every bin covers a different frequency now.
 		memset(vfoSweepSamples, 0x00, sizeof(vfoSweepSamples));
-		memset(vfoSweepAvg, 0x00, sizeof(vfoSweepAvg));
 		memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
 		vfoSweepShownPeakLevel = 0;
 		vfoSweepShownPeakIndex = -1;
@@ -4610,7 +4857,6 @@ static void sweepScanInit(void)
 
 	memset(vfoSweepSamples, 0x00, VFO_SWEEP_NUM_SAMPLES * sizeof(uint8_t));
 #if defined(ENABLE_FAST_SCAN)
-	memset(vfoSweepAvg, 0x00, sizeof(vfoSweepAvg));
 #endif
 
 #if defined(ENABLE_FAST_SCAN)
@@ -4621,6 +4867,14 @@ static void sweepScanInit(void)
 	// Start clean: a stale peak from a previous visit would be marked, and worse, listened
 	// to, before this sweep has measured anything.
 	vfoSweepListening = false;
+	// R120-SPECTRUM: поріг -- автоматичний, визначиться після VFO_SWEEP_PRIME_COLUMNS стовпчиків; список блокування порожній
+	vfoSweepThreshold = 255;
+	vfoSweepThresholdManual = false;
+	vfoSweepConfirmPending = false;
+	vfoSweepListenModeSwitched = false;
+	vfoSweepListenCssOff = false;
+	vfoSweepLastFoundFreq = 0;
+	vfoSweepBlockClear();
 	vfoSweepPeakLevel = 0;
 	vfoSweepPeakIndex = -1;
 	vfoSweepShownPeakLevel = 0;
@@ -4652,43 +4906,17 @@ static void sweepScanStep(void)
 #if defined(ENABLE_FAST_SCAN)
 	if (vfoSweepListening)
 	{
-		// The pass that triggered this ended before the render below could run, so the
-		// marker and its ">" listening prefix are still unpainted. Do it here.
-		if (vfoSweepPassComplete)
+		// R120-SPECTRUM: слухаємо -- огляд стоїть; рівень раз на VFO_SWEEP_STEP_TIME (вимір і хвіст -- vfoSweepListenTick)
+		if (ticksTimerHasExpired(&uiDataGlobal.Scan.timer))
 		{
-			vfoSweepPassComplete = false;
-			vfoSweepDrawPeakMarker();
-			displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
+			ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME);
+#if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
+			radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
+#else
+			radioReadRSSIAndNoise();
+#endif
+			vfoSweepListenTick(radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal);
 		}
-
-		// Hold for as long as the audio is actually open, so a transmission is not cut off
-		// mid-sentence, then give up HANG ms after it closes. The MIN timer started at
-		// entry covers the case where nothing ever opens -- a peak strong enough to stop
-		// the sweep but not to break squelch, which is common on a noisy band edge.
-		if (audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF)
-		{
-			ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_LISTEN_HANG_MS);
-		}
-
-		// While surveying, a park is bounded regardless of the audio -- see
-		// VFO_SWEEP_SCROLL_MAX_PARK_MS. The hold above renews itself for as long as the
-		// squelch is open, so a carrier that just stays up stops the survey dead.
-		if (vfoSweepAutoScroll && ticksTimerHasExpired(&vfoSweepParkLimitTimer))
-		{
-			vfoSweepStopListening();
-			vfoSweepScrollPending = true;   // this window is done; move on
-			vfoSweepDrawPeakMarker();
-			displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
-			return;
-		}
-
-		if (ticksTimerHasExpired(&vfoSweepListenTimer))
-		{
-			vfoSweepStopListening();
-			vfoSweepDrawPeakMarker();   // repaint without the ">"
-			displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
-		}
-
 		return;
 	}
 #endif
@@ -4721,6 +4949,12 @@ static void sweepScanStep(void)
 #endif
 
 #if defined(ENABLE_FAST_SCAN)
+			// R120-SPECTRUM: вимір >= порогу -- підтвердження на тій самій частоті, потім зупинка й звук (vfoSweepDetect)
+			if (vfoSweepDetect(radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal))
+			{
+				return;
+			}
+
 			// One column may be several measurements (see VFO_SWEEP_WIDE_SUBSAMPLES). Keep
 			// the loudest and only commit the column once the last of them is in: peak
 			// detect, so a narrow signal anywhere inside the column still shows at full
@@ -4734,7 +4968,6 @@ static void sweepScanStep(void)
 			{
 				vfoSweepColumnPeak = radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal;
 			}
-			vfoSweepColumnSum += radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal;
 
 			vfoSweepSubIndex++;
 
@@ -4754,13 +4987,18 @@ static void sweepScanStep(void)
 
 			vfoSweepSubIndex = 0;
 			vfoSweepSamples[uiDataGlobal.Scan.sweepSampleIndex] = vfoSweepColumnPeak;
-			// The unbiased half of the pair -- see vfoSweepAvg. Integer division is fine:
-			// this is a floor estimate in whole counts and the bias it is correcting is
-			// fourteen of them.
-			vfoSweepAvg[uiDataGlobal.Scan.sweepSampleIndex] =
-					(uint8_t)(vfoSweepColumnSum / vfoSweepSubSamples());
 			vfoSweepColumnPeak = 0;
-			vfoSweepColumnSum = 0;
+
+			// R120-SPECTRUM: перший прохід -- масштаб і поріг уже після VFO_SWEEP_PRIME_COLUMNS стовпчиків (не чекати кінця проходу:
+			// інакше до кінця першого проходу шум малюється з типовою межею, тобто високо, і зупинок нема)
+			if ((vfoSweepAutoPrimed == false) && ((uiDataGlobal.Scan.sweepSampleIndex + 1) == VFO_SWEEP_PRIME_COLUMNS))
+			{
+				vfoSweepUpdateAutoScale(VFO_SWEEP_PRIME_COLUMNS);
+				for (int i = 0; i < VFO_SWEEP_PRIME_COLUMNS; i++)
+				{
+					vfoSweepDrawSample(i);
+				}
+			}
 #else
 			vfoSweepSamples[uiDataGlobal.Scan.sweepSampleIndex] = radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal;// Need to save the samples so for when the freq is changed and we need to scroll the display
 #endif
@@ -4846,10 +5084,7 @@ static void sweepScanStep(void)
 			vfoSweepPeakIndex = -1;
 			vfoSweepPassComplete = true;
 
-			if (vfoSweepAutoScale)
-			{
-				vfoSweepUpdateAutoScale();
-			}
+			vfoSweepUpdateAutoScale(VFO_SWEEP_NUM_SAMPLES);   // R120: нижня межа й поріг -- завжди; підсилення -- лише в автоматичному масштабі
 
 #if (VFO_SWEEP_HOLD_DECAY > 0)
 			// Fade the hold one step per pass. Bins below their live level are raised
@@ -4871,24 +5106,7 @@ static void sweepScanStep(void)
 			}
 #endif
 
-			// Strong enough to be worth interrupting the sweep for? Park on it.
-			if ((vfoSweepShownPeakIndex >= 0) &&
-					(vfoSweepShownPeakLevel > (VFO_SWEEP_FLOOR_ACTIVE + VFO_SWEEP_LISTEN_MARGIN)))
-			{
-				vfoSweepListenFreq = vfoSweepFreqForSample(vfoSweepShownPeakIndex);
-				vfoSweepListening = true;
-				ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_LISTEN_MIN_MS);
-				ticksTimerStart(&vfoSweepParkLimitTimer, VFO_SWEEP_SCROLL_MAX_PARK_MS);
-
-				trxSetFrequency(vfoSweepListenFreq, currentChannelData->txFreq,
-						(((currentChannelData->chMode == RADIO_MODE_DIGITAL) &&
-								codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO))
-										? DMR_MODE_DMO : DMR_MODE_AUTO));
-
-				// Last, and only after the retune: this is what re-enables the squelch and
-				// audio path, and it must not do so while still tuned to the old sample.
-				uiDataGlobal.Scan.state = SCAN_STATE_PAUSED;
-			}
+			// R120-SPECTRUM: «слухати пік у кінці проходу» прибрано -- зупинка тепер одразу на вимірі (vfoSweepDetect).
 #endif
 #if defined(ENABLE_FAST_SCAN)
 			// Auto scroll: step the centre on by exactly one span so consecutive passes
@@ -4897,6 +5115,8 @@ static void sweepScanStep(void)
 			// Not while parked on a signal: moving the centre out from under a listen
 			// would retune away mid-transmission and leave the ">" label pointing at a
 			// frequency the receiver is no longer on.
+			// R120-SPECTRUM: огляд більше не паркується в кінці проходу (зупинка -- посеред проходу, у стані SCANNING), тож
+			// гілка vfoSweepScrollPending нижче лишилась лише як запобіжник; опис нижче -- історія R119.
 			// ★ Deferred when the pass ended by parking on a signal, NOT skipped.
 			//
 			// The listen-on-peak block immediately above has already set SCAN_STATE_PAUSED

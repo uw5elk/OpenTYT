@@ -237,6 +237,8 @@ bool uiVFOModeSweepScanning(bool includePaused);
 uint32_t uiVFOModeSweepSpan(void);
 bool uiVFOModeSweepIsAutoScrolling(void);
 uint8_t uiVFOModeSweepDwellPasses(void);
+/* R120-SPECTRUM: PTT під час прослуховування в спектрі -- VFO на цю частоту (перед uiVFOModeStopScanning). */
+void uiVFOModeSweepAdoptListenFreq(void);
 #endif
 #if defined(ENABLE_SPECTRUM) && defined(ENABLE_FAST_SCAN)
 /* DEV only, CPS 0xB1 -- the wide span is behind SK2, which is a button and therefore
