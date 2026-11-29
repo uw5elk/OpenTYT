@@ -25,7 +25,7 @@ def pp(incs, defs, rel):
 def texts_ok(ua):
     f = fields(ua); o = []
     if f.get("talkaround_menu") != "Без репітера": o.append("talkaround_menu")
-    if [n for n in f if not n.startswith(("talker_beep", "contact_lines", "contact_order_"))][-1] != "talkaround_menu": o.append("talkaround_menu не останнє (після нього лише поля R95)")
+    if [n for n in f if not n.startswith(("talker_beep", "contact_lines", "contact_order_", "scan_reject"))][-1] != "talkaround_menu": o.append("talkaround_menu не останнє (після нього лише поля R95)")
     if f.get("talkaround") != "Talkaround": o.append("спільне talkaround змінено")
     if f.get("roaming") != "Roaming": o.append(".roaming змінено")
     if f.get("aes_keys") != "Ключі AES": o.append("aes_keys")

@@ -432,6 +432,9 @@ const stringsTable_t englishLanguage =
 .dual_rx_on                              = "Receive", // MaxLen: 16
 .dual_wait                               = "Waiting", // MaxLen: 16
 #endif
+#if defined(ENABLE_FAST_SCAN)
+.scan_reject                             = "Scan reject", // MaxLen: 12 (з ":" + .on/.off вкладається в 16) R119
+#endif
 #endif
 };
 /********************************************************************

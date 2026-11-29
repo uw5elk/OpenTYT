@@ -115,6 +115,18 @@ static const int VFO_SWEEP_STEP_TIME  = 25;// 25ms
 // MEASURED, carrier height 22.2 counts at stock vs 34.9 at ct=1 for a 2.9 ms sample.
 // 1600 x 6 ms = ~9.6 s per 20 MHz pass.
 #define VFO_SWEEP_WIDE_STEP_TIME  6
+#endif
+
+#if defined(ENABLE_SPECTRUM)
+// Розробницька збірка: відсів керується лише scanRejectTicks (CPS), як до R119.
+#define SCAN_REJECT_ACTIVE()  (scanRejectTicks != 0)
+#elif defined(ENABLE_FAST_SCAN)
+// R119-FASTSCAN: «Відсів шуму» (scanreject) -- лише якщо увімкнено в «Опціях рації» (BIT_SCAN_REJECT, типово 0 = вимкнено):
+// без нього звичайний аналоговий скан VFO поводиться так само, як без прапорця (і rssi_ct_u не чіпається).
+#define SCAN_REJECT_ACTIVE()  ((scanRejectTicks != 0) && settingsIsOptionBitSet(BIT_SCAN_REJECT))
+#endif
+
+#if defined(ENABLE_FAST_SCAN)
 static int vfoSweepStepTime(void);
 #define VFO_SWEEP_STEP_TIME_BASE  vfoSweepStepTime()
 #else
@@ -3128,11 +3140,11 @@ static void vfoSweepDrawPeakMarker(void)
 	// While parked on the signal, say so. Otherwise a stopped trace looks like a crash.
 	if (vfoSweepListening)
 	{
-		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, ">%u.%04u", (f / 100000), ((f % 100000) / 10));
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, ">%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
 	}
 	else
 	{
-		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%04u", (f / 100000), ((f % 100000) / 10));
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
 	}
 
 	// 8 px per character in FONT_SIZE_1; keep the label clear of the marker.
@@ -4984,7 +4996,7 @@ static void scanInit(void)
 		 * non-stock state when the thing that needs it is actually running: analog only
 		 * (this branch), and not when the reject is switched off. Dual Watch is already
 		 * excluded -- scanInit() returns before this for DUAL_SCAN. */
-		if (scanRejectTicks != 0)
+		if (SCAN_REJECT_ACTIVE())
 		{
 			radioSetRssiCount(SCAN_REJECT_RSSI_COUNT);
 		}
@@ -5068,7 +5080,7 @@ static void scanning(void)
 	 * Once per step: rejectDone is cleared at the step boundary below. Testing on `<=`
 	 * rather than `==` so a skipped main-loop tick cannot make the test miss its slot and
 	 * silently disable the feature for that step. */
-	if ((scanRejectTicks != 0) && (rejectDone == false) &&
+	if (SCAN_REJECT_ACTIVE() && (rejectDone == false) &&
 			(uiDataGlobal.Scan.state == SCAN_STATE_SCANNING) &&
 			(trxGetMode() == RADIO_MODE_ANALOG) &&
 			(screenOperationMode[nonVolatileSettings.currentVFONumber] !=

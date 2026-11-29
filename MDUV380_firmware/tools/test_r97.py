@@ -361,14 +361,14 @@ def strip_dual(fn):
 
 
 # ------------------------------------------------------------------------------------------------ 5
-def fields(t): return [m.group(1) for m in re.finditer(r"^\.(\w+)\s*=", t, re.M)]
+def fields(t): return [m.group(1) for m in re.finditer(r"^\.(\w+)\s*=", t, re.M) if m.group(1) != "scan_reject"]   # R119-FASTSCAN: «Відсів шуму» -- пізніше
 
 
 def test_lang():
     ua = rd(os.path.join(LANG, "ukrainian.h"), "cp1251"); en = rd(os.path.join(LANG, "english.h"), "cp1251")
     st = rd(os.path.join(LANG, "uiLanguage.h"))
     check(fields(ua)[-len(DUAL_FIELDS):] == DUAL_FIELDS and fields(en)[-len(DUAL_FIELDS):] == DUAL_FIELDS, "мовні поля R97 -- останні в ukrainian.h і english.h")
-    m = re.search(r"#if defined\(ENABLE_DUAL_CHANNEL\)\n((?:.*\n)*?)#endif\n#endif\n\} stringsTable_t;", st)
+    m = re.search(r"#if defined\(ENABLE_DUAL_CHANNEL\)\n((?:.*\n)*?)#endif\n(?:#if defined\(ENABLE_FAST_SCAN\)\n(?:.*\n)*?#endif\n)?#endif\n\} stringsTable_t;", st)
     check(m is not None and re.findall(r"const char (\w+)\[", m.group(1)) == DUAL_FIELDS, "uiLanguage.h: поля R97 останні, під ENABLE_DUAL_CHANNEL усередині блоку UA")
     vals = dict(re.findall(r'^\.(dual_\w+)\s*=\s*"([^"]*)"', ua, re.M))
     check(all(len(v) <= 16 for v in vals.values()) and len(vals["dual_rx"] + ":Off") <= 16, "ширина: усі <= 16, «Подв. прийом:Off» <= 16: %r" % vals)

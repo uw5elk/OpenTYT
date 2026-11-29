@@ -140,6 +140,11 @@ void radioPowerOff(bool invalidateFrequency, bool includeMic)
 		// 12.5 kHz settings
 		radioWriteReg2byte(0x30, 0x40, 0x06); // RX off
 	}
+#if defined(ENABLE_FAST_SCAN)
+	// R119-FASTSCAN: RX і біт смуги в 0x30 вимкнено -- пробудження (trxPowerUpDownRxAndC6000: radioPowerOn() -> radioSetBandwidth())
+	// має переписати таблицю й 0x30, як стоково, а не пропустити їх через кеш смуги.
+	AT1846sBandwidthCacheInvalidate();
+#endif
 
 	if (invalidateFrequency)
 	{

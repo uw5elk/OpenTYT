@@ -434,6 +434,9 @@ const stringsTable_t ukrainianLanguage =
 .dual_rx_on                              = "Прийом на", // MaxLen: 16 (R97-FIX5: нижній рядок екрана режиму)
 .dual_wait                               = "Очікування", // MaxLen: 16 (R97-FIX5: нижній рядок без активності)
 #endif
+#if defined(ENABLE_FAST_SCAN)
+.scan_reject                             = "Відсів шуму", // MaxLen: 12 (з ":" + .on/.off вкладається в 16) R119
+#endif
 #endif
 };
 /********************************************************************

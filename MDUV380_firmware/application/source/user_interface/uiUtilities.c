@@ -2495,7 +2495,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 		// from the step table here any more -- ask the sweep itself. Printed in MHz once it
 		// runs to whole megahertz, because "+/-10000kHz" is not a legible way to say 20 MHz.
 		uint32_t half = uiVFOModeSweepSpan() / 2;   // 10 Hz units
-		char scrollMark[6] = "";
+		char scrollMark[6] = "";   // R119-FASTSCAN: « >>99» + NUL (dwell 1..32)
 
 		// ">>" surveying a window per pass, ">>4" dwelling four passes on each. The dwell
 		// count is worth the three characters: it is the difference between a display and
@@ -2506,22 +2506,22 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 
 			if (passes > 1)
 			{
-				sprintf(scrollMark, " >>%u", (unsigned)passes);
+				snprintf(scrollMark, sizeof(scrollMark), " >>%u", (unsigned)(passes % 100U));
 			}
 			else
 			{
-				sprintf(scrollMark, " >>");
+				snprintf(scrollMark, sizeof(scrollMark), " >>");
 			}
 		}
 
 		if (half >= 100000)
 		{
-			sprintf(buffer, "+/-%u.%02uMHz%s", (unsigned)(half / 100000),
-					(unsigned)((half % 100000) / 1000), scrollMark);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "+/-%u.%02uMHz%s", (unsigned)((half / 100000) % 100U),
+					(unsigned)((half % 100000) / 1000), scrollMark);   // R119: snprintf у межах буфера; половина огляду < 100 МГц (найбільше 10)
 		}
 		else
 		{
-			sprintf(buffer, "+/-%ukHz%s", (unsigned)(half / 100), scrollMark);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "+/-%ukHz%s", (unsigned)((half / 100) % 1000U), scrollMark);   // R119: тут half < 100000 -- кГц < 1000
 		}
 #else
 		int span = (VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE[uiDataGlobal.Scan.sweepStepSizeIndex] * VFO_SWEEP_NUM_SAMPLES) / (VFO_SWEEP_PIXELS_PER_STEP * 100);

@@ -471,6 +471,11 @@ typedef struct
    const char dual_rx_on[LANGUAGE_TEXTS_LENGTH];     // R97-FIX5: у коді не використовується з R97-FIX6 (нижній рядок прибрано); поле лишено
    const char dual_wait[LANGUAGE_TEXTS_LENGTH];      // R97-FIX5: у коді не використовується з R97-FIX6 (нижній рядок прибрано); поле лишено
 #endif
+#if defined(ENABLE_FAST_SCAN)
+   // R119-FASTSCAN: пункт «Відсів шуму» в «Опціях рації» (scanreject). ОСТАННІМ полем українського блоку; код -- під
+   // ENABLE_FAST_SCAN && LANGUAGE_BUILD_UKRAINIAN (menuRadioOptions.c).
+   const char scan_reject[LANGUAGE_TEXTS_LENGTH];
+#endif
 #endif
 } stringsTable_t;
 

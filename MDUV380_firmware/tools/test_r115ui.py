@@ -66,14 +66,12 @@ for k, v in WANT.items():
     check(got == v, "С1: %s = %r, очікується %r" % (k, got, v))
     check(got is not None and len(got) <= 16, "С1: %s довше MaxLen 16" % k)
 
-# інші мови (окрім ukrainian.h і tonereply_ua.h) не змінені відносно HEAD
-try:
-    out = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", LANG], cwd=FW,
-                         capture_output=True, text=True, timeout=60).stdout.split()
-    others = [x for x in out if not x.endswith("ukrainian.h")]
-    check(others == [], "С2: змінено інші мовні файли: %s" % others)
-except Exception as e:  # git може бути недоступний у вилученому дереві
-    print("УВАГА: git diff недоступний (%s) -- С2 пропущено" % e)
+# інші мови: у english.h ці три поля -- англійські (R115 змінював лише ukrainian.h). Раніше -- через git diff проти HEAD,
+# що залежало від незакомічених змін (R119 додає власні поля в english.h/uiLanguage.h).
+en = open(os.path.join(LANG, "english.h"), "rb").read().decode("cp1251")
+for k in WANT:
+    m = re.search(r"^\." + k + r"\s*=\s*\"([^\"]*)\"", en, re.M)
+    check(m is not None and all(ord(c) < 128 for c in m.group(1)), "С2: english.h .%s -- англійською: %r" % (k, m.group(1) if m else None))
 
 # ---------------------------------------------------------------- 2. значок
 uu = rd(os.path.join(SRC, "uiUtilities.c"))

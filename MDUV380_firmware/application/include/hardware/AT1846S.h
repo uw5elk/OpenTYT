@@ -55,6 +55,12 @@ bool AT1846sToneDevSave(uint16_t *dev);
 void AT1846sToneDevRestore(uint16_t dev);
 #endif
 
+#if defined(ENABLE_FAST_SCAN)
+/* R119-FASTSCAN: скинути кеш смуги -- наступний AT1846sSetBandWidth() перепише таблицю і біти смуги/RX у 0x30, як стоково
+ * (radioPowerOff() вимикає RX і біт смуги в 0x30, а пробудження ECO покладається саме на radioSetBandwidth()). */
+void AT1846sBandwidthCacheInvalidate(void);
+#endif
+
 #if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
 /* Register 0x5A is a power-of-two averager, one field per detection quantity. Bits
  * [11:9] are rssi_ct_u, which sets the tracking bandwidth of the RSSI byte in 0x1B to

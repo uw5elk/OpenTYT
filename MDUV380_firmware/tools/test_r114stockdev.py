@@ -202,7 +202,7 @@ def main():
     runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_TONE_DEV_FIX=1" in l]
     check(len(runs) == 1 and "ENABLE_TONE_REPLY=1" in runs[0] and "LANGUAGE_UKRAINIAN=1" in runs[0], "проводка: ENABLE_TONE_DEV_FIX=1 лише в build-ukrainian: %d" % len(runs))
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
-    check(re.search(r" TONEDEV TONEDEVEN TONEDEVBARE\)", sc) is not None, "проводка: конфігурації TONEDEV* у syntax_check")
+    check(re.search(r" TONEDEV TONEDEVEN TONEDEVBARE[ )]", sc) is not None, "проводка: конфігурації TONEDEV* у syntax_check")
     # мутанти
     muts = (("без перевірки 0xFF", "AT1846S.c", at, "if ((*deviation == 0xFF) && radioReadReg2byte(0x59, &valh, &vall))", "if (radioReadReg2byte(0x59, &valh, &vall))"),
             ("без запису в radioSetTone1", "radioHardwareInterface.c", rhi, "\t\ttrxToneApplyChannelDeviation();", "\t\t;"))

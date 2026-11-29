@@ -658,6 +658,10 @@ int settingsGetScanStepTimeMilliseconds(void)
 	}
 #endif
 #if defined(ENABLE_FAST_SCAN)
+	if (nonVolatileSettings.scanStepTime > SCAN_STEP_TIME_MAX_INDEX)
+	{
+		return TIMESLOT_DURATION;   // R119-FASTSCAN: значення поза 0..19 (зіпсовані налаштування) -- як 0 (30 мс), без читання за межі SCAN_STEP_FAST_MS
+	}
 	if (nonVolatileSettings.scanStepTime > SCAN_STEP_TIME_SLOWEST_INDEX)
 	{
 		return SCAN_STEP_FAST_MS[nonVolatileSettings.scanStepTime - (SCAN_STEP_TIME_SLOWEST_INDEX + 1)];

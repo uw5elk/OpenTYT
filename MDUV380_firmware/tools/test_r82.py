@@ -72,7 +72,7 @@ def check_texts(ua, msgs_ua, gen, sv):
     for k, v in WANT.items():
         if f.get(k) != v:
             out.append("ukrainian.h: %s = %r, очікувано %r" % (k, f.get(k), v))
-    names = list(f)
+    names = [n for n in f if n != "scan_reject"]   # R119-FASTSCAN: поле «Відсів шуму» -- пізніше
     if not ([n for n in names if n not in ("talkaround_menu", "talker_beep", "contact_lines", "contact_order_0", "contact_order_1", "contact_order_2", "contact_order_3")][-2:] == ["channels_protect", "satellite_mode"]):
         out.append("нові поля не останні в ukrainian.h: %r" % names[-3:])
     if f.get("locked") != "Ch. blocked" or f.get("satellite_short") != "SAT":

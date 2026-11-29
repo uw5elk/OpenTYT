@@ -70,6 +70,9 @@ enum
 #if defined(PLATFORM_MDUV380) && !defined(PLATFORM_VARIANT_UV380_PLUS_10W)
 	RADIO_OPTIONS_MENU_FORCE_10W,
 #endif
+#if defined(ENABLE_FAST_SCAN) && defined(LANGUAGE_BUILD_UKRAINIAN)
+	RADIO_OPTIONS_MENU_SCAN_REJECT,      /* R119-FASTSCAN: «Відсів шуму» скану -- після всіх стокових пунктів, номери швидких клавіш не зсуваються */
+#endif
 #if defined(VOLUME_PROBE)
 	RADIO_OPTIONS_MENU_VOL_PROBE,        /* R77A: діагностика -- найостаннішим */
 #endif
@@ -265,6 +268,12 @@ static void updateScreen(bool isFirstRun)
 					snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%s", (settingsIsOptionBitSet(BIT_FORCE_10W_RADIO) ? "10" : "5"));
 					rightSideUnitsPrompt = PROMPT_WATTS;
 					rightSideUnitsStr = "W";
+					break;
+#endif
+#if defined(ENABLE_FAST_SCAN) && defined(LANGUAGE_BUILD_UKRAINIAN)
+				case RADIO_OPTIONS_MENU_SCAN_REJECT:
+					leftSide = currentLanguage->scan_reject;
+					rightSideConst = (settingsIsOptionBitSet(BIT_SCAN_REJECT) ? currentLanguage->on : currentLanguage->off);
 					break;
 #endif
 #if defined(TA_DIAG)
@@ -556,6 +565,14 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 #endif
+#if defined(ENABLE_FAST_SCAN) && defined(LANGUAGE_BUILD_UKRAINIAN)
+				case RADIO_OPTIONS_MENU_SCAN_REJECT:
+					if (settingsIsOptionBitSet(BIT_SCAN_REJECT) == false)
+					{
+						settingsSetOptionBit(BIT_SCAN_REJECT, true);
+					}
+					break;
+#endif
 #if defined(TA_DIAG)
 				case RADIO_OPTIONS_MENU_TA_DIAG:
 					menuTaDiagEnter();   /* R88: вправо -- відкрити екран; він сам малює й веде клавіші */
@@ -685,6 +702,14 @@ static void handleEvent(uiEvent_t *ev)
 					if (settingsIsOptionBitSet(BIT_FORCE_10W_RADIO))
 					{
 						settingsSetOptionBit(BIT_FORCE_10W_RADIO, false);
+					}
+					break;
+#endif
+#if defined(ENABLE_FAST_SCAN) && defined(LANGUAGE_BUILD_UKRAINIAN)
+				case RADIO_OPTIONS_MENU_SCAN_REJECT:
+					if (settingsIsOptionBitSet(BIT_SCAN_REJECT))
+					{
+						settingsSetOptionBit(BIT_SCAN_REJECT, false);
 					}
 					break;
 #endif

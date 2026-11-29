@@ -1356,23 +1356,25 @@ void displayRenderRows(int16_t startRow, int16_t endRow)
  * 160-pixel-wide graph area: 25600 bytes for 480 bytes of actual change, and at ~7.8 ms
  * that is most of the 10.75 ms/sample floor the sweep saturates at.
  *
- * The controller can address a column window (CASET), but the frame buffer is row-major,
- * so a strip is not contiguous and cannot be DMA'd in place. It is gathered into a small
- * staging buffer first; at a few hundred bytes that costs microseconds against the
- * milliseconds of bus time it saves.
+ * The controller can address a column window (CASET). The frame buffer is row-major, so a
+ * strip is not contiguous: R119-FASTSCAN -- рядок за рядком, кожен рядок смуги (nCols
+ * пікселів, 2 байти на піксель) лежить у screenBuf суцільно, тож байти йдуть просто в
+ * FSMC процесором, без проміжного буфера (раніше stripBuf[4 * 128] uint16 = 1024 Б RAM).
+ * Порядок байтів той самий, що в DMA memtomem (джерело інкрементується побайтно, як у
+ * displayRenderRows() та її запасному циклі `#if false`). Час -- той самий, що й у DMA:
+ * обидва обмежені шиною FSMC (~306 нс на байт, див. вище): 4 x 88 x 2 = 704 байти ~ 0,2 мс;
+ * зникає лише копіювання в stripBuf (мікросекунди).
  *
  * CASET is restored to full width on the way out. Leaving it narrowed would silently
  * corrupt every later displayRenderRows(), which does not set CASET itself. */
 // 4 is what the sweep needs (a sample column plus a two-column cursor, worst case four
-// wide) and RAM is tight on this target -- 8 columns overflowed the linker's RAM region.
+// wide). Ширша смуга -- displayRenderRows() (повільніше, але правильно).
 #define DISPLAY_STRIP_MAX_COLS  4
-static uint16_t stripBuf[DISPLAY_STRIP_MAX_COLS * DISPLAY_SIZE_Y];
 
 void displayRenderColumns(int16_t startCol, int16_t endCol, int16_t startRow, int16_t endRow)
 {
 	GPIO_InitTypeDef GPIO_InitStruct = {0};
 	int16_t nCols, y0, y1, nRows;
-	uint16_t *dst;
 	SCANPROF_START(tRender);
 
 	if (startCol < 0)
@@ -1396,17 +1398,6 @@ void displayRenderColumns(int16_t startCol, int16_t endCol, int16_t startRow, in
 		// picture, which would be a silently wrong display instead of a slow one.
 		displayRenderRows(startRow, endRow);
 		return;
-	}
-
-	dst = stripBuf;
-	for (int16_t y = y0; y < y1; y++)
-	{
-		const uint16_t *src = &screenBuf[(y * DISPLAY_SIZE_X) + startCol];
-
-		for (int16_t x = 0; x < nCols; x++)
-		{
-			*dst++ = *src++;
-		}
 	}
 
 	// Display shares its pins with the keypad, so they need to be in alternate mode for the FSMC
@@ -1436,13 +1427,15 @@ void displayRenderColumns(int16_t startCol, int16_t endCol, int16_t startRow, in
 
 	displayWriteCmd(HX8583_CMD_RAMWR);
 
+	// R119-FASTSCAN: без stripBuf -- кожен рядок смуги (суцільний у screenBuf) байт за байтом у FSMC, у тому самому порядку, що DMA
+	for (int16_t y = y0; y < y1; y++)
 	{
-		HAL_StatusTypeDef status = HAL_DMA_Start(&hdma_memtomem_dma2_stream0,
-				(uint32_t)stripBuf, LCD_FSMC_ADDR_DATA,
-				(uint32_t)(nCols * nRows * sizeof(uint16_t)));
-		if (status == HAL_OK)
+		const uint8_t *src = (const uint8_t *)&screenBuf[(y * DISPLAY_SIZE_X) + startCol];
+		const uint8_t *end = (src + (nCols * sizeof(uint16_t)));
+
+		while (src < end)
 		{
-			HAL_DMA_PollForTransfer(&hdma_memtomem_dma2_stream0, HAL_DMA_FULL_TRANSFER, HAL_MAX_DELAY);
+			*((volatile uint8_t*) LCD_FSMC_ADDR_DATA) = *src++;
 		}
 	}
 

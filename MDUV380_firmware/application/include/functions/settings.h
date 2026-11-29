@@ -168,6 +168,13 @@ typedef enum
 	// tools/custom_data.py вже вміє писати БЕЗПЕЧНО (сектор-safe, не займає сусідні блоки).
 	// Лишається вільним для майбутнього використання.
 	BIT_UNUSED_1                    = (SETTINGS_BITS_BANK_0 | (1 << 10)),
+#if defined(ENABLE_FAST_SCAN)
+	// R119-FASTSCAN: «Відсів шуму» скану (scanreject) -- той самий біт 10, що BIT_UNUSED_1: у коді прошивки його ніхто не читає й
+	// не пише (grep), settingsRestoreDefaultSettings() обнуляє всі bitfieldOptions, тож 0 (типово) = ВИМКНЕНО. На MDUV380 CPS
+	// налаштувань не пише (запис EEPROM у usb_com.c -- no-op, див. коментар вище), тож біт не затирається. Читається лише під
+	// ENABLE_FAST_SCAN; без прапорця біт ігнорується (як і раніше).
+	BIT_SCAN_REJECT                 = (SETTINGS_BITS_BANK_0 | (1 << 10)),
+#endif
 #if defined(PLATFORM_MD9600)
 	BIT_SPEAKER_CLICK_SUPPRESS      = (SETTINGS_BITS_BANK_0 | (1 << 11)),
 #endif

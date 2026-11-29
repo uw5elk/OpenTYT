@@ -72,6 +72,31 @@ static RegCache_t registerCache[RADIO_DEVICE_MAX][127];// all values will be ini
 // a bandwidth write the other chip has never had.
 static bool bandwidthCached[RADIO_DEVICE_MAX];
 static bool cachedIs25K[RADIO_DEVICE_MAX];
+// R119-FASTSCAN: true, поки AT1846sSetBandWidth() пише таблицю смуги. Будь-який ІНШИЙ запис, що змінює регістр із таблиць смуги
+// (режим FM/DMR, вибір голосового каналу/тону, CSS, девіація Тон-відгуку/R114 ...), скидає кеш у radioWriteReg2byte() --
+// тоді наступний AT1846sSetBandWidth() перепише таблицю, як стоково. Так кеш пропускає лише ті перезаписи, після яких регістри
+// таблиці й так мають табличні значення (доведено test_r119fastscan.py: стан регістрів з кешем == без кешу).
+static bool bandwidthTableWriting = false;
+
+// Регістри, які пишуть таблиці AT1846FM12P5kHzSettings / AT1846FM25kHzSettings (сторінка 0 і сторінка 1 після 0x7F = 1).
+// 0x30 сюди не входить: його пишуть повністю radioSetFrequency()/radioSetRx()/radioSetTx() з бітами смуги за
+// currentBandWidthIs25kHz на кожному кроці, а AT1846sSetBandWidth() лише повторює ті самі біти.
+static bool at1846sIsBandwidthTableReg(uint8_t reg, uint8_t bank)
+{
+	if (bank == 0U)
+	{
+		switch (reg)
+		{
+			case 0x15: case 0x32: case 0x3A: case 0x3C: case 0x3F: case 0x48:
+			case 0x59: case 0x60: case 0x62: case 0x65: case 0x66:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	return (((reg >= 0x06) && (reg <= 0x0F)) || (reg == 0x12));
+}
 #endif
 static uint8_t currentRegisterBank[RADIO_DEVICE_MAX] = { 0 }; // offset in cached page array
 
@@ -259,8 +284,20 @@ void AT1846sPostInit(void)
 	I2C_AT1846S_send_Settings(AT1846PostinitSettings, sizeof(AT1846PostinitSettings) / AT1846_BYTES_PER_COMMAND);
 }
 
+#if defined(ENABLE_FAST_SCAN)
+void AT1846sBandwidthCacheInvalidate(void)
+{
+	bandwidthCached[currentRadioDeviceId] = false;
+}
+#endif
+
 void AT1846sSetMode(int mode)
 {
+#if defined(ENABLE_FAST_SCAN)
+	// R119-FASTSCAN: таблиці режиму пишуть ті самі регістри, що таблиці смуги (0x15, 0x32, 0x3A, 0x3C, 0x3F, 0x48) -- після зміни
+	// режиму таблиця смуги має писатися, як стоково (trxSetModeAndBandwidth: radioSetMode() -> radioSetIF()).
+	bandwidthCached[currentRadioDeviceId] = false;
+#endif
 	if (mode == RADIO_MODE_ANALOG)
 	{
 		I2C_AT1846S_send_Settings(AT1846FMSettings, sizeof(AT1846FMSettings) / AT1846_BYTES_PER_COMMAND);
@@ -324,6 +361,10 @@ void AT1846sSetBandWidth(bool Is25K)
 	cachedIs25K[currentRadioDeviceId] = Is25K;
 #endif
 
+#if defined(ENABLE_FAST_SCAN)
+	taskENTER_CRITICAL();   // R119-FASTSCAN: прапорець і вся таблиця -- без перемикання задач (вкладені критичні секції FreeRTOS рахуються)
+	bandwidthTableWriting = true;   // записи таблиці смуги не скидають кеш (див. radioWriteReg2byte)
+#endif
 	if (Is25K)
 	{
 		// 25 kHz settings
@@ -340,9 +381,15 @@ void AT1846sSetBandWidth(bool Is25K)
 		taskENTER_CRITICAL();
 		radioSetClearReg2byteWithMask(0x30, 0xCF, 0x9F, 0x20, 0x00); // Clear the 25Khz Bit and turn off the Rx and Tx
 	}
+#if defined(ENABLE_FAST_SCAN)
+	bandwidthTableWriting = false;
+#endif
 
 	radioSetClearReg2byteWithMask(0x30, 0xFF, 0x9F, 0x00, 0x20); // Turn the Rx On
 	taskEXIT_CRITICAL();
+#if defined(ENABLE_FAST_SCAN)
+	taskEXIT_CRITICAL();
+#endif
 }
 
 bool radioWriteReg2byte(uint8_t reg, uint8_t val1, uint8_t val2)
@@ -382,6 +429,14 @@ bool radioWriteReg2byte(uint8_t reg, uint8_t val1, uint8_t val2)
 
 	if (ret)
 	{
+#if defined(ENABLE_FAST_SCAN)
+		// R119-FASTSCAN: регістр таблиці смуги змінено не таблицею смуги -- кеш смуги недійсний (запис того самого значення сюди не доходить:
+		// його відкидає кеш значень вище, а регістр і так не змінився).
+		if ((bandwidthTableWriting == false) && (reg != 0x7F) && at1846sIsBandwidthTableReg(reg, currentRegisterBank[currentRadioDeviceId]))
+		{
+			bandwidthCached[currentRadioDeviceId] = false;
+		}
+#endif
 		if (reg != 0x7F)
 		{
 			registerCache[currentRadioDeviceId][reg].cached[currentRegisterBank[currentRadioDeviceId]] = true;

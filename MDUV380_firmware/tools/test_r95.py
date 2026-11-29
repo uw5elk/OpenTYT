@@ -38,7 +38,7 @@ def texts_ok(ua):
         if f.get(k) == v: o.append("старий текст %r лишився в %s" % (v, k))
     for k, v in SHARED.items():
         if f.get(k) != v: o.append("спільне поле %s змінено: %r" % (k, f.get(k)))
-    names = list(f)
+    names = [n for n in f if n != "scan_reject"]   # R119-FASTSCAN
     if [n for n in names if n != "talkaround_menu"][-6:] != NEW_TAIL: o.append("нові поля не останні в блоці UA")
     return o
 def main():

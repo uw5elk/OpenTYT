@@ -255,6 +255,7 @@ def main():
           "Д7: GREEN -- запис блоку 19 і вихід; RED і будь-який інший вихід -- повернення збереженого")
     mro = rd(os.path.join(APP, "source", "user_interface", "menuRadioOptions.c"))
     cur = mro[mro.index("enum\n{\n\tRADIO_OPTIONS_MENU_TX_FREQ_LIMITS"):mro.index("NUM_RADIO_OPTIONS_MENU_ITEMS\n};")]
+    cur = re.sub(r"#if defined\(ENABLE_FAST_SCAN\) && defined\(LANGUAGE_BUILD_UKRAINIAN\)\n\tRADIO_OPTIONS_MENU_SCAN_REJECT,[^\n]*\n#endif\n", "", cur)   # R119-FASTSCAN: пункт після стокових -- номери інших не зсуваються
     check(cur == PRE_R99_RADIO_ENUM, "Д8: enum «Опцій рації» -- як до R99 (номери інших пунктів не змінились)")
     check("toneReply" not in mro and "TONEREPLY" not in mro, "Д8: у «Опціях рації» про «Тон-відгук» нічого")
 
