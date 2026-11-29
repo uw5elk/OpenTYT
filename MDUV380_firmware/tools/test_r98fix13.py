@@ -231,14 +231,15 @@ def test_row4_left(D, o, src_cm, H, env, mutants=True):
         "n30": ("RX", "171.17500 +0.2"), "n31": ("RX", "171.17500 -0.2"), "n32": ("RX", "430.12500"), "n33": ("RX", "430.12500"),
         "n34": (None, None), "n34s": (None, None), "n35": ("TX", "146.00000"), "n36": ("TX", "145.60000"),
         "nv1": ("TX", "146.10000"), "nv2": (None, None), "nv3": ("TX", "430.62500"), "nv4": (None, None), "n37": (None, None),
-        "ned": ("RX", "171.17500 +0.2"), "w7b": ("RX", "171.17500 -0.2"), "w7p": ("RX", "171.17500 +0.2"), "w7c": ("TX", "146.00000"),
+        "ned": ("RX", "171.175 +0.2"), "w7b": ("RX", "171.175 -0.2"), "w7p": ("RX", "171.175 +0.2"),   # R116: замок/750mW не лишають місця для 5 знаків -- без кінцевих нулів
+        "w7c": ("TX", "146.00000"),
     }
     for k, e in exp.items():
         check(left4(o, k, D) == e, "Д: рядок 4 (%s) = %s, очікувано %s" % (k, left4(o, k, D), e))
     # R115-UI: зсув TX-RX числом у МГц зі знаком через пробіл після частоти («171.17500 +0.2»), а не один знак вплотну (R98-FIX13)
     for k in ("n30", "n31", "w7b", "w7p"):
         f = tx(o, k, D, "4f")
-        check(re.fullmatch(r"\d{3}\.\d{5} [+-]\d+(\.\d{1,4})?", f or "") is not None and len(f) <= D["DW_F4_MAX"], "Д: зсув (%s) -- число зі знаком через пробіл, <= %d символів: %r" % (k, D["DW_F4_MAX"], f))
+        check(re.fullmatch(r"\d{3}\.\d{3,5} [+-]\d+(\.\d{1,4})?", f or "") is not None, "Д: зсув (%s) -- число зі знаком через пробіл (R116: частота 3..5 знаків): %r" % (k, f))
     check(tx(o, "n30", D, "4f").endswith("+0.2") and tx(o, "n31", D, "4f").endswith("-0.2"), "Д: TX вище RX -- «+0.2», нижче -- «-0.2»")
     for k in ("n32", "n33"):
         check(re.fullmatch(r"\d{3}\.\d{5}", tx(o, k, D, "4f") or "") is not None, "Д: DMR simplex / TX не задано (%s) -- без знака: %r" % (k, tx(o, k, D, "4f")))
@@ -251,16 +252,16 @@ def test_row4_left(D, o, src_cm, H, env, mutants=True):
     # канал видалено: рядок 4 порожній (і режиму нема), лишається номер у рядку 3
     check(row_text(o, "n37", D, "4mp") is None and tx(o, "n37", D, "3L") == "37", "Д: видалений канал -- рядок 4 порожній, у рядку 3 лише номер: %r" % tx(o, "n37", D, "3L"))
     # дані з урахуванням незбережених правок картки: режим/потужність -- з копії в пам'яті
-    check(tx(o, "ned", D, "4mp") == "750mW" and tx(o, "n30", D, "4mp") == "DMR 3W", "Д: незбережена правка (потужність 750 мВт у буфері) -- видно на картці (ned: %r; R115: слово «DMR» відкинуте, бо зсув числом довший), без неї -- «DMR 3W» (%r)" % (tx(o, "ned", D, "4mp"), tx(o, "n30", D, "4mp")))
+    check(tx(o, "ned", D, "4mp") == "DMR 750mW" and tx(o, "n30", D, "4mp") == "DMR 3W", "Д: незбережена правка (потужність 750 мВт у буфері) -- видно на картці (ned: %r; R116: «171.175 +0.2» вміщується з повним блоком), без неї -- «DMR 3W» (%r)" % (tx(o, "ned", D, "4mp"), tx(o, "n30", D, "4mp")))
     # активна картка -- без змін: «RX» + S-метр, без частоти
     for k in ("w7a", "s2a", "s3b"):
         ps = prims(o, k)
         check(tx(o, k, D, "4tag") == "RX" and tx(o, k, D, "4f") is None and any(p["k"] in "fr" and p["x"] >= D["DW_METER_X"] and p["y"] >= D["DW_ROW4_DY"] for p in ps),
               "Д: активна картка (%s) без змін -- «RX» + S-метр, без частоти" % k)
-    # R115-UI: найгірший випадок «RX 171.17500 -0.2» + «750mW»: ліва частина закінчується не далі x=DW_IN_L+(3+DW_F4_MAX)*6-1, блок режиму -- не ближче DW_ICON_GAP до неї
+    # R115-UI/R116-UIFIX: найгірший випадок «RX 171.175 -0.2» + «750mW» + замок: ліва частина і блок режиму не перетинаються, зазор >= DW_ICON_GAP
     f = row_text(o, "w7b", D, "4f"); mp = row_text(o, "w7b", D, "4mp")
-    check(f is not None and mp is not None and f["x"] + len(f["t"]) * 6 + D["DW_ICON_GAP"] <= mp["x"] and f["x"] + len(f["t"]) * 6 <= D["DW_IN_L"] + (3 + D["DW_F4_MAX"]) * 6,
-          "Д/Є: «RX 171.17500 -0.2» (до x=%d) + «750mW» (з x=%d) -- без перетину, зазор >= %d" % (f["x"] + len(f["t"]) * 6 - 1, mp["x"], D["DW_ICON_GAP"]))
+    check(f is not None and mp is not None and f["x"] + len(f["t"]) * 6 + D["DW_ICON_GAP"] <= mp["x"],
+          "Д/Є: «RX 171.175 -0.2» (до x=%d) + «750mW» (з x=%d) -- без перетину, зазор >= %d" % (f["x"] + len(f["t"]) * 6 - 1, mp["x"], D["DW_ICON_GAP"]))
     if not mutants:
         return
     def mut(name, a, b, want):
@@ -381,8 +382,8 @@ def test_lock(D, o, H, env, src_cm):
     if ol is not None:
         lm = row_text(ol, "w7b", D, "4mp")     # з замком
         nm = row_text(ol, "w7c", D, "4mp")     # FM, з замком
-        check(lm is not None and lm["t"] == "12345678mW"[:5] and lm["x"] + 5 * 6 == D["DW_IN_R"] + 1 - D["DW_LOCK_W"] - D["DW_ICON_GAP"],
-              "Є: замок > режим: «DMR 12345678mW» (14) -> слово відкинуто -> обрізано до 5 (R115: ліва частина довша): %r, права межа x=%d" % (None if lm is None else lm["t"], (lm["x"] + len(lm["t"]) * 6 - 1) if lm else -1))
+        check(lm is not None and lm["t"] == "12345678mW"[:9] and lm["x"] + 9 * 6 == D["DW_IN_R"] + 1 - D["DW_LOCK_W"] - D["DW_ICON_GAP"],
+              "Є: замок > режим: «DMR 12345678mW» (14) -> зсув до «171.175-» (R116, крок г), слово відкинуто -> обрізано до 9: %r, права межа x=%d" % (None if lm is None else lm["t"], (lm["x"] + len(lm["t"]) * 6 - 1) if lm else -1))
         ln = row_text(ol, "w1a", D, "4mp")     # з замком (канал 1024)
         check(ln is not None and ln["x"] >= D["DW_MP_MIN_X"] and ln["x"] + len(ln["t"]) * 6 <= D["DW_IN_R"] + 1 - D["DW_LOCK_W"] - D["DW_ICON_GAP"],
               "Є: з довгою потужністю блок не виходить за зазор до замка й не заходить на ліву частину (w1a): %r" % ((None if ln is None else (ln["x"], ln["t"])),))
@@ -391,7 +392,7 @@ def test_lock(D, o, H, env, src_cm):
         check(g >= D["DW_ICON_GAP"], "Є: з довгою потужністю замок усе одно >= %d px від тексту ліворуч: %d" % (D["DW_ICON_GAP"], g))
         # без замка слово лишається, якщо вміщується: «DMR 12345678mW» = 14 символів > 11 -> слово відкидається («12345678mW» = 10 <= 11)
         nl = row_text(ol, "ned", D, "4mp")
-        check(nl is not None and nl["t"] == "1234567" and nl["x"] + 42 == D["DW_IN_R"] + 1, "Є: без замка (R115: ліва частина довша -- 7 символів) слово відкидається, потужність обрізається: %r" % (None if nl is None else nl["t"]))
+        check(nl is not None and nl["t"] == "12345678mW" and nl["x"] + 60 == D["DW_IN_R"] + 1, "Є: без замка (R116: ліва частина «171.175+») слово відкидається, потужність 10 символів вміщується: %r" % (None if nl is None else nl["t"]))
     # typedef-перевірки збірки
     blk = F12.typedef_block(src_cm)
     check(F12.compiles(blk), "Є: typedef-перевірки (dwMeterClearOfIcons, dwRow4Fits, dwCardsOneLine, ...) -- gcc -fsyntax-only")
