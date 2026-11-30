@@ -10,7 +10,7 @@ import opengd77_stm32_firmware_loader as loader
 import dmr_reboot_dfu as reboot
 import gui_theme as gt
 
-from .common import CONFIG_FILENAME, ZADIG_URL, find_bundled_firmware, load_usb_backend
+from .common import CONFIG_FILENAME, ZADIG_URL, find_bundled_firmware, load_usb_backend, read_config
 from .panel import Panel
 
 try:
@@ -69,7 +69,7 @@ class FlashPanel(Panel):
         """Читаємо той самий ini-файл, яким користується CLI-прошивальник (~/.gd77firmwareloader.ini) -- обраний тут донор одразу
         бачить і CLI, і навпаки."""
         cfg = configparser.ConfigParser()
-        cfg.read(CONFIG_FILENAME)
+        read_config(cfg)
         loader.config = cfg  # patch_and_download_firmware() читає саме цю глобальну змінну
         try:
             path = cfg["GLOBAL"]["SourceSTM32Firmware"]
@@ -79,11 +79,11 @@ class FlashPanel(Panel):
 
     def _save_donor(self, path):
         cfg = getattr(loader, "config", None) or configparser.ConfigParser()
-        cfg.read(CONFIG_FILENAME)
+        read_config(cfg)
         if "GLOBAL" not in cfg:
             cfg["GLOBAL"] = {}
         cfg["GLOBAL"]["SourceSTM32Firmware"] = path
-        with open(CONFIG_FILENAME, "w") as f:
+        with open(CONFIG_FILENAME, "w", encoding="utf-8") as f:   # R121-AUDIT: шлях донора з кирилицею на Windows (cp1252) падав
             cfg.write(f)
         loader.config = cfg
 

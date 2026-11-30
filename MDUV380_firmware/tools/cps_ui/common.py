@@ -7,6 +7,22 @@ from pathlib import Path
 
 CONFIG_FILENAME = str(Path.home() / ".gd77firmwareloader.ini")
 ZADIG_URL = "https://zadig.akeo.ie/"
+
+
+def read_config(cfg, path=None):
+    """R121-AUDIT: ini прошивальника читається в UTF-8 (так його пише p_flash.py). Стоковий CLI opengd77_stm32_firmware_loader.py (main) і
+    старі версії CPS пишуть його в кодуванні системи (cp1251/cp1252 на Windows) -- тому запасне читання: кодування системи, потім latin-1."""
+    import locale
+    path = path or CONFIG_FILENAME
+    for enc in ("utf-8", locale.getpreferredencoding(False), "latin-1"):   # latin-1 читає будь-які байти -- останній запасний варіант
+        try:
+            cfg.read(path, encoding=enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    return cfg
+
+
 APP_TITLE = "TYT MD-UV390UKR"
 
 
