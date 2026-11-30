@@ -43,6 +43,7 @@ def harness_code(src):
     defs = "\n".join(re.findall(r"^#define (?:MSG_ENV_\w+|UI_AES_PADLOCK_\w+|UI_ICON_GAP)[^\n]*$", src, re.M))
     w = pick(src, "static int16_t msgEnvelopeWidth(unsigned count)\n{", "\n}\n")
     hx = pick(src, "static int16_t headerEnvelopeX(unsigned count)\n{", "\n}\n")
+    lk = pick(src, "bool uiAesLockShown(void)\n{", "\n}\n") or ""   # R121-AUDIT: спільна умова замка й конверта (справжня функція)
     if not (w and hx):
         return None
     return r'''
@@ -51,12 +52,14 @@ def harness_code(src):
 #include <stdbool.h>
 #define DISPLAY_SIZE_X 160
 #define DISPLAY_Y_POS_BAR 10
-enum { UI_CHANNEL_MODE = 7, UI_VFO_MODE = 8 };
+enum { UI_CHANNEL_MODE = 7, UI_VFO_MODE = 8, UI_TX_SCREEN = 9, MENU_SATELLITE = 10 };
 ''' + defs + r'''
 static int g_aes;
 static int menuSystemGetCurrentMenuNumber(void) { return UI_CHANNEL_MODE; }
+static int menuSystemGetPreviousMenuNumber(void) { return UI_VFO_MODE; }
+static bool uiVFOModeSweepScanning(bool p) { (void)p; return false; }
 static int uiChannelHasAesEnabled(void) { return g_aes; }
-''' + w + "\n" + hx + r'''
+''' + lk + "\n" + w + "\n" + hx + r'''
 int main(void)
 {
 	for (int a = 0; a < 2; a++)

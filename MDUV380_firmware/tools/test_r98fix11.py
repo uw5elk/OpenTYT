@@ -80,9 +80,11 @@ ENV_HARNESS = r'''
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
-enum { FONT_SIZE_1 = 1 }; enum { TEXT_ALIGN_LEFT = 0 }; enum { UI_CHANNEL_MODE = 7, UI_VFO_MODE = 8, MENU_SATELLITE = 9 };
+enum { FONT_SIZE_1 = 1 }; enum { TEXT_ALIGN_LEFT = 0 }; enum { UI_CHANNEL_MODE = 7, UI_VFO_MODE = 8, MENU_SATELLITE = 9, UI_TX_SCREEN = 10 };
 static int menu = UI_CHANNEL_MODE, aes = 0, first = 1;
 int menuSystemGetCurrentMenuNumber(void) { return menu; }
+int menuSystemGetPreviousMenuNumber(void) { return UI_CHANNEL_MODE; }   /* R121-AUDIT: для справжньої uiAesLockShown() */
+bool uiVFOModeSweepScanning(bool p) { (void)p; return false; }
 int uiChannelHasAesEnabled(void) { return aes; }
 static void out(char k, int x, int y, int w, int h, const char *t) { printf("%s%c:%d:%d:%d:%d:%s", first ? "" : ";", k, x, y, w, h, t ? t : ""); first = 0; }
 int displayPrintCore(int x, int y, const char *t, int f, int al, bool inv) { (void)f; (void)al; (void)inv; out('T', x, y, (int)strlen(t) * 6, 8, t); return 0; }
@@ -103,7 +105,8 @@ int main(void)
 	return 0;
 }
 '''
-ENV_SIGS = ["static int16_t msgEnvelopeWidth(unsigned count)", "static void drawMsgEnvelope(int16_t x, int16_t y, char letter, unsigned count)",
+# R121-AUDIT: перша -- спільна умова замка й конверта (справжня uiAesLockShown)
+ENV_SIGS = ["_Bool uiAesLockShown(void)", "static int16_t msgEnvelopeWidth(unsigned count)", "static void drawMsgEnvelope(int16_t x, int16_t y, char letter, unsigned count)",
             "static int16_t headerEnvelopeX(unsigned count)"]
 
 
@@ -113,7 +116,7 @@ def env_run(tu):
         return None, "функції конверта не знайдено: %s" % [s for s, f in zip(ENV_SIGS, fns) if not f]
     m = re.search(r"drawMsgEnvelope\(headerEnvelopeX\(\(unsigned\)unread\), ([^,]+), 'D'", tu)
     ma = re.search(r"drawMsgEnvelope\(2, ([^,]+), 'A', aun\)", tu)
-    lk = re.search(r"void uiDrawAesEnabledIcon\(void\)\s*\{\s*if \(uiChannelHasAesEnabled\(\)\)\s*\{\s*displayDrawXBitmap\(([^,]+), ([^,]+), uiAesPadlockBitmap", tu)
+    lk = re.search(r"void uiDrawAesEnabledIcon\(void\)\s*\{\s*if \((?:uiChannelHasAesEnabled|uiAesLockShown)\(\)\)\s*\{\s*displayDrawXBitmap\(([^,]+), ([^,]+), uiAesPadlockBitmap", tu)
     if not (m and ma and lk):
         return None, "виклики конверта/замка в шапці не знайдено (D=%s A=%s замок=%s)" % (bool(m), bool(ma), bool(lk))
     ey, ay = int(eval(m.group(1))), int(eval(ma.group(1)))
@@ -192,7 +195,7 @@ def test_normal(tu, src_uu, mutant=None):
     pa = env_prims(r["res"]["aprs"])
     want([p for p in pa if p["k"] == "r"][0]["y"] == ly, "А2: конверт APRS «A» на тій самій висоті, що «D ✉ N» і замок")
     # А3: лічильник 0 -- конверта нема, замок на місці (у коді шапки: unread > 0)
-    hdr = tu[tu.find("int unread = dmrSmsUnreadCount();"):]
+    hdr = tu[tu.find("int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());"):]   # R121-AUDIT: у спектрі лічильник 0
     hdr = hdr[:hdr.find("drawMsgEnvelope(2,")]
     want("if (unread > 0)" in hdr, "А3: лічильник 0 -- конверт не малюється (умова unread > 0)")
     return broken

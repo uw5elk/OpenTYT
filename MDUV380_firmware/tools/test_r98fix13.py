@@ -543,8 +543,9 @@ def test_header(src_uu, tu_uu):
     body = src_uu[src_uu.find("unsigned uiUnreadCount(char kind)"):]
     body = body[:body.find("\n}\n")]
     check("dmrSmsUnreadCount()" in body and "aprsMsgUnreadCount(ab)" in body and "static" not in body, "В: uiUnreadCount -- ті самі dmrSmsUnreadCount()/aprsMsgUnreadCount(), що на звичайному екрані; без кешу (static) -- застарілих лічильників при вході/виході з DW нема")
-    norm = src_uu[src_uu.find("int unread = dmrSmsUnreadCount();", src_uu.find("static void uiUtilityRenderHeaderCore")):]
-    check("unsigned aun = (ab != NULL) ? aprsMsgUnreadCount(ab) : 0U;" in src_uu and norm.startswith("int unread = dmrSmsUnreadCount();"), "В: звичайний екран рахує ті самі функції (dmrSmsUnreadCount, aprsMsgUnreadCount(aprsModeMsgBox()))")
+    # R121-AUDIT: у спектрі (isVFOSweepScanning) обидва лічильники шапки -- 0 (на y=14 графік); функції ті самі
+    norm = src_uu[src_uu.find("int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());", src_uu.find("static void uiUtilityRenderHeaderCore")):]
+    check("unsigned aun = (((ab != NULL) && (isVFOSweepScanning == false)) ? aprsMsgUnreadCount(ab) : 0U);" in src_uu and norm.startswith("int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());"), "В: звичайний екран рахує ті самі функції (dmrSmsUnreadCount, aprsMsgUnreadCount(aprsModeMsgBox()))")
     fnd = src_uu[src_uu.find("static void dwHeaderEnvelopes("):]
     fnd = fnd[:fnd.find("\n}\n")]
     check("static" not in fnd.split("{", 1)[1], "В: dwHeaderEnvelopes без static-змінних (немає стану між кадрами)")

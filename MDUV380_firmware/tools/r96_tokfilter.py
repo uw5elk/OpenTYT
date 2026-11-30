@@ -7,12 +7,15 @@ R98-FIX2 Л (той самий принцип -- лише прототипи, б
   - keypadAlphaPreviewMap (keyboard.h, LANGUAGE_BUILD_UKRAINIAN) і uiSmsKeyHintMap (uiSmsKeys.h) -- підказка літер у назві каналу.
 R98-FIX3 Б: стоковий крок шумодава ▲/▼ екрана каналу винесено в static inline (always_inline) channelSquelchStep(dir) -- для порівняння з базою виклики
 channelSquelchStep(1)/(-1) розгортаються назад у стокові блоки, а визначення функції вирізається (байт-у-байт образу перевіряє sha типової збірки).
-R98-FIX5 А2: те саме для кроку ТГ ▲/▼ DMR-каналу -- channelTgStep(dir)."""
+R98-FIX5 А2: те саме для кроку ТГ ▲/▼ DMR-каналу -- channelTgStep(dir).
+R121-AUDIT: прототип uiAesLockShown (uiUtilities.h, ENABLE_AES) -- спільна умова замка й конверта; лише оголошення в чужих файлах."""
 import re
 
 _PATS = (
     (b"void uiDrawTickMark(int16_t cx, int16_t cy, themeItem_t fg, bool focused);", b""),
     (b"void uiDrawTickMark(int16_t cx, int16_t cy, themeItem_t fg, _Bool focused);", b""),
+    (b"bool uiAesLockShown(void);", b""),
+    (b"_Bool uiAesLockShown(void);", b""),
     (b"(data == 0x8000) || (0) ||", b"(data == 0x8000) ||"),
     (b"(data == 0x8000) || ((data) == 0xFFFF) ||", b"(data == 0x8000) ||"),
     (b"if ((0)) { keyFunction = 0; }", b""),
