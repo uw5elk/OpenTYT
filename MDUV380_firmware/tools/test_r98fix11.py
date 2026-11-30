@@ -216,8 +216,9 @@ def test_part_a(src_uu):
     b2 = test_normal(pp_text(REL_UU, m2) or "", m2, mutant=True) if m2 != src_uu else ["незастосовано"]
     check(any("А2" in b for b in b2) and "незастосовано" not in b2, "А5 (мутант «різна висота»): ловиться: %s" % b2[:2])
     # збірки без режиму: стокові рядки на місці (у гілках #else)
-    check("#else\n\t\t\tint16_t ex = (int16_t)(DISPLAY_SIZE_X - 2 - msgEnvelopeWidth((unsigned)unread));\n\t\t\tdrawMsgEnvelope(ex, DISPLAY_Y_POS_BAR + 6, 'D', (unsigned)unread);\n#endif" in src_uu,
-          "А: без DUAL_CHANNEL_ENABLED -- стоковий виклик конверта «D» (x=158-w, y=16) без змін")
+    # R122-AUDITFIX Р2-4: без DUAL_CHANNEL_ENABLED конверт «D» теж ліворуч від замка (headerEnvelopeX), висота стокова (y=16)
+    check(re.search(r"#else\n(?:[^\n]*//[^\n]*\n)?\t\t\tdrawMsgEnvelope\(headerEnvelopeX\(\(unsigned\)unread\), DISPLAY_Y_POS_BAR \+ 6, 'D', \(unsigned\)unread\);\n#endif", src_uu) is not None,
+          "А: без DUAL_CHANNEL_ENABLED -- конверт «D» через headerEnvelopeX() на стоковій висоті y=16 (R122-AUDITFIX Р2-4)")
     check("#else\n\t\t\tdrawMsgEnvelope(2, DISPLAY_Y_POS_BAR + 6, 'A', aun);\n#endif" in src_uu, "А: без DUAL_CHANNEL_ENABLED -- конверт APRS як був")
     check("uiAesPadlockX" not in src_uu, "А3: зсув замка R98-FIX10 (uiAesPadlockX) прибрано -- замок знову на стоковому місці")
     blk = src_uu[src_uu.find("void uiDrawAesEnabledIcon(void)"):]

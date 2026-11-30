@@ -40,6 +40,8 @@ kv = F5.kv
 
 
 def run_c(code):
+    if "uiFmtKeep" in code and "uiFmtTrunc.h" not in code:   # R122-AUDITFIX: вирізані функції викликають помічники з uiFmtTrunc.h (static inline)
+        code = '#include "user_interface/uiFmtTrunc.h"\n' + code
     d = tempfile.mkdtemp(prefix="r98f8_")
     try:
         c = os.path.join(d, "h.c"); open(c, "w", encoding="utf-8").write(code)

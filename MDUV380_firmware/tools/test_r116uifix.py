@@ -129,8 +129,8 @@ def run(funcs, cases):
     with tempfile.TemporaryDirectory() as d:
         c = os.path.join(d, "h.c")
         exe = os.path.join(d, "h")
-        open(c, "w").write(build(funcs))
-        r = subprocess.run(["gcc", "-O0", "-w", "-o", exe, c], capture_output=True, text=True)
+        open(c, "w").write('#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: dwFreqOffsetText викликає uiFmtKeepTail */\n' + build(funcs))
+        r = subprocess.run(["gcc", "-O0", "-w", "-I", os.path.join(FW, "application", "include"), "-o", exe, c], capture_output=True, text=True)
         if r.returncode != 0:
             return None, r.stderr[:600]
         inp = "".join("%d %d %d %s\n" % t for t in cases)

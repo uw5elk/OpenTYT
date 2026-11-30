@@ -222,6 +222,10 @@ def main():
                 d3_new = cur[cur.index("\t\t// R112 Д3:"):cur.index("\t\treturn (okHeader && okData);") + len("\t\treturn (okHeader && okData);")]
                 check(btxt.count(d1_anchor) == 1 and btxt.count(d3_old) == 1, "R112: у базі знайдено стокові місця Д1/Д3 для накладання")
                 btxt = btxt.replace(d1_anchor, t112.D1_BLOCK + d1_anchor).replace(d3_old, d3_new)
+                # R122-AUDITFIX Р2-6: ініціалізація cacheOffset -- свідома безумовна правка (проти maybe-uninitialized на ARM -Os); накладається на базу так само
+                cur_line = [l for l in cur.split("\n") if l.startswith("\tint cacheOffset = 0;")]
+                check(len(cur_line) == 1 and btxt.count("\tint cacheOffset;\n") == 1, "R122: у базі й у поточному файлі знайдено місце cacheOffset для накладання")
+                btxt = btxt.replace("\tint cacheOffset;\n", cur_line[0] + "\n", 1)
                 open(bcp, "w", encoding="utf-8").write(btxt)
                 for entry in os.listdir(FW):
                     if entry != "application" and not os.path.exists(os.path.join(root, entry)):
