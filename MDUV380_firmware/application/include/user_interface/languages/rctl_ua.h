@@ -24,7 +24,6 @@
 
 /* Пункти екрана дозволів. Бюджет рядка -- 16 символів разом із ":" і значенням
  * ("On"/"Off"), тож найдовший підпис тут 10 символів. */
-#define RCFG_ITEM_ACCESS         "Доступ"
 #define RCFG_ITEM_CHECK          "Перевірка"
 #define RCFG_ITEM_MONITOR        "Моніторинг"
 #define RCFG_ITEM_STUN           "Вимкнення"
@@ -47,9 +46,7 @@
 #define RCTL_HINT_BACK           "RED:назад"
 #define RCTL_WAITING             "Перевірка..."
 #define RCTL_HINT_CANCEL         "RED:скасувати"
-#define RCTL_ACK_OK              "Рація на зв'язку"
 #define RCTL_ACK_AGE_FMT         "ID %lu, %lu с тому"
-#define RCTL_TIMEOUT             "Немає відповіді"
 #define RCTL_HINT_ANY_KEY        "будь-яка клавіша: назад"
 #define RCTL_ERR_GENERIC         "помилка"
 #define RCTL_ERR_TX_BUSY         "канал зайнятий"
@@ -59,7 +56,6 @@
  * UTF-8 -- і на екрані виходила каша, бо шрифт рації індексується байтом cp1251.
  * Місце українського тексту -- тут. */
 #define RCTL_NOTE_ACK_FMT        "Радіоперевірка: ID %lu"
-#define RCTL_ERR_NO_KEY          "немає AES-ключа"
 #define RCTL_ERR_FRAME           "збірка кадру не вдалась"
 /* 18 символів: FONT_SIZE_3 -- 8 px на символ, екран 160 px, межа 20 символів.
  * Попередній варіант ("Надсилання не вдалось", 21 символ) на рації обрізався до

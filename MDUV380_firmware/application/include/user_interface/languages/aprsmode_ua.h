@@ -122,40 +122,21 @@
 #define APRSM_ERR_TOOBIG      "Кадр завеликий"
 
 /* ---- сторінка «Монітор» ---- */
-#define APRSM_M_NORX          "Прийом каналу вимкнено"
 #define APRSM_M_FREQ          "Частота: %s МГц"
 #define APRSM_M_STATE         "Стан: %s"
-#define APRSM_M_ST_LISTEN     "Слухаю"
-#define APRSM_M_ST_START      "Запуск..."
-#define APRSM_M_ST_TX         "ПЕРЕДАЧА"
-#define APRSM_M_ST_WAIT       "Чекаю вільну частоту"
-#define APRSM_M_ST_SENT       "Маяк передано"
-#define APRSM_M_RSSI          "Сигнал: %d дБм %c"
-#define APRSM_M_FRAMES        "Кадри: ок %lu пом %lu"
 #define APRSM_M_FORMAT        "Біт: %s  Станцій: %u/%u"
-#define APRSM_M_LAST          "Остан: %.9s>%.7s"
-#define APRSM_M_NOPKT         "Пакетів ще нема"
 #define APRSM_M_BEACONS       "Маяків %lu, %s тому"
-#define APRSM_M_BEACONS0      "Маяків ще не було"
-#define APRSM_M_NEXT          "Наст. маяк: %u:%02u"
-#define APRSM_M_MANUAL        "Маяк вручну: GREEN або PTT"
-#define APRSM_M_HINT          "<>:стор GREEN:маяк RED:вих"
 
 /* ---- сторінка «Налаштування» ---- */
-#define APRSM_ST_HINT         "GREEN:картка <>:стор"
-#define APRSM_S_HINT          "<>:змін GREEN:ред *:стор"
 #define APRSM_L_FREQ          "Частота"
 #define APRSM_L_CALL          "Позивний"
 #define APRSM_L_SSID          "SSID"
 #define APRSM_L_PATH1         "Шлях 1"
 #define APRSM_L_PATH2         "Шлях 2"
-#define APRSM_L_ICON_TABLE    "Табл.сим."
-#define APRSM_L_ICON_CODE     "Код сим."
 #define APRSM_L_COMMENT       "Коментар"
 #define APRSM_L_LAT           "Широта"
 #define APRSM_L_LON           "Довгота"
 #define APRSM_L_AMB           "Неточн."
-#define APRSM_L_INTERVAL      "Період"
 #define APRSM_L_SQL           "Поріг SQL"
 #define APRSM_L_RESET         "Скинути"
 #define APRSM_V_FREQ          "%s МГц"
@@ -163,7 +144,6 @@
 #define APRSM_V_EMPTY         "-"
 #define APRSM_V_TBL_PRI       "/ основна"
 #define APRSM_V_TBL_SEC       "\\ додаткова"
-#define APRSM_V_INT_OFF       "вручну"
 #define APRSM_V_INT_FMT       "кожні %uхв"
 #define APRSM_V_SQL_DEF       "типовий"
 #define APRSM_V_SQL_FMT       "%u%%"
@@ -209,11 +189,7 @@
 
 /* ---- R17 Г1: єдине меню «APRS»: пункти, групи «Налаштувань», стокові параметри бікона ---- */
 #define APRSM_BCN_SENT        "Маяк передано"                /* сповіщення: разовий маяк з меню передано */
-#define APRSM_H_LISTEN        "Слухати APRS"
 #define APRSM_H_LISTEN_FMT    "Слухати:%s"                   /* пункт-перемикач меню: «Слухати:Увімк» (16 символів) */
-#define APRSM_H_ON            "Увімк"
-#define APRSM_H_OFF           "Вимк"
-#define APRSM_H_BEACON        "Передати маяк"
 #define APRSM_H_SETTINGS      "Налаштування"
 #define APRSM_H_TITLE_ON      "APRS %s"                      /* заголовок меню, поки слухаємо: частота */
 #define APRSM_SET_TITLE       "Налаштув. APRS"

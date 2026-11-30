@@ -454,7 +454,11 @@ void uiNotificationRefresh(void)
 			case NOTIFICATION_TYPE_BEARING:
 			{
 				char buffer[SCREEN_LINE_BUFFER_SIZE];
+#if defined(APRS_RX)
+				int16_t x1, x2, y1, y2; // R121-AUDIT: x3/y3 потрібні лише стоковій голці-трикутнику (гілка без APRS_RX)
+#else
 				int16_t x1, x2, x3, y1, y2, y3;
+#endif
 
 				displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG_NOTIFICATION);
 				displayDrawRoundRectWithDropShadow(1, BEARING_BOX_Y, (DISPLAY_SIZE_X - 4), BEARING_BOX_H, 3, true);
