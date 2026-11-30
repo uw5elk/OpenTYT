@@ -109,9 +109,10 @@ static bool quickmenuNewChannelHandled = false; // Quickmenu new channel confirm
 static const int VFO_SWEEP_STEP_TIME  = 25;// 25ms
 
 #if defined(ENABLE_FAST_SCAN)
-// Per-measurement time when the wide span is selected. The stock 25 ms is chosen for a
-// 160-measurement pass; the wide span takes 1600, and 25 ms would make that a 40 second
-// pass, which is not a display any more.
+// Per-measurement time of the sweep (R123-SWEEPSPEED: for EVERY span, not only the wide one;
+// the name keeps "WIDE" for history). The stock 25 ms is chosen for a 160-measurement pass
+// (4 s); the wide span takes 1600, and 25 ms would make that a 40 second pass, which is not
+// a display any more. The normal span now also takes 6 ms: 160 x 6 ms ~ 1 s per pass.
 //
 // 6 ms is the measured floor that still works: the column-strip blit took the DISPLAY cost
 // to ~2.9 ms/sample (6 ms renders correctly, where it used to break up), and the sweep now
@@ -409,7 +410,10 @@ static uint8_t vfoSweepPassesDone = 0;
 
 static int vfoSweepStepTime(void)
 {
-	return (vfoSweepWide ? VFO_SWEEP_WIDE_STEP_TIME : VFO_SWEEP_STEP_TIME);
+	// R123-SWEEPSPEED: крок огляду -- 6 мс на ВСІХ ширинах (було: 6 мс лише для широкого, звичайний -- стокові 25 мс = 4 с на прохід;
+	// тепер 160 x 6 мс ~ 1 с). Тік прослуховування (vfoSweepListenTick) лишається на VFO_SWEEP_STEP_TIME (25 мс) -- там не огляд, а
+	// контроль рівня зупиненого огляду. Фільтр RSSI = VFO_SWEEP_RSSI_COUNT (1) однаково на всіх ширинах (див. sweepScanInit).
+	return VFO_SWEEP_WIDE_STEP_TIME;
 }
 
 // Rebuild the stored word without ever losing bit 15. Two places rebuild it from the three
