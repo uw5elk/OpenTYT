@@ -224,7 +224,7 @@ ENABLE_SAT_TONE_SYNC=1 ENABLE_VOLUME_LOW=1 ENABLE_RODATA_AFTER_CODEC=1`.
 | `ENABLE_VOLUME_LOW` | «Мін.гучність» (з R81 -- без налаштування; R98-FIX7: K = 32) | лише українська збірка UV380 Plus 10W | так |
 | `ENABLE_RODATA_AFTER_CODEC` | `.rodata` після кодека (інший лінкер-скрипт) | без прапорця `.bin` той самий | так |
 | `ENABLE_APRS_IWDG` | апаратний сторож для «Режиму APRS» | лише лабораторна перевірка; типово вимкнено | ні |
-| `ENABLE_SMS_DIAG`, `ENABLE_WAKE_DIAG`, `ENABLE_MEM_DIAG`, `ENABLE_APRS_RX_PROBE`, `ENABLE_VOLUME_PROBE`, `DMR_AES_DIAG_*` | діагностика (екрани «Діагностика», журнал пробудження, проби) | `ENABLE_SMS_DIAG` і `ENABLE_WAKE_DIAG` потребують `ENABLE_AES` + `ENABLE_DMR_DATA`; не для користувацьких збірок | ні (окремі джоби) |
+| `ENABLE_SMS_DIAG`, `ENABLE_WAKE_DIAG`, `ENABLE_MEM_DIAG`, `ENABLE_APRS_RX_PROBE`, `ENABLE_VOLUME_PROBE`, `DMR_AES_DIAG_*` | діагностика (екрани «Діагностика», журнал пробудження, проби) | `ENABLE_SMS_DIAG` і `ENABLE_WAKE_DIAG` потребують `ENABLE_AES` + `ENABLE_DMR_DATA`; не для користувацьких збірок; `ENABLE_SMS_DIAG` з повним набором `build-ukrainian` не лінкується (CCMRAM) -- див. `BUILD.md` | ні (окремі джоби) |
 | `ENABLE_KEY_INJECTION`, `ENABLE_SPECTRUM`, `ENABLE_SCAN_PROFILER`, `ENABLE_FAST_SCAN` | розробницькі інструменти / швидке аналогове сканування | `ENABLE_SCAN_PROFILER` потребує `ENABLE_SPECTRUM` і **на цій базі НЕ збирається** (відомо з аудиту R104, Д4; не вмикати); `ENABLE_KEY_INJECTION` і `ENABLE_SPECTRUM` — лише dev, у релізах не вмикати | ні |
 
 Числа пам'яті (RAM/CCM/флеш, запас до кодека) змінюються від коміту до коміту й **не наводяться тут**:
