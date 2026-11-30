@@ -204,6 +204,7 @@ bool contactIDLookup(uint32_t id, ContactCalltype_t calltype, char *buffer);
 void uiUtilityRenderQSOData(void);
 #if defined(ENABLE_AES)
 int uiChannelHasAesEnabled(void);   /* 1, якщо ВИБРАНИЙ канал резолвиться в TX-ключ (див. uiUtilities.c) */
+bool uiAesLockShown(void);          /* R121-AUDIT: замок у шапці буде намальовано (екран каналу/VFO/передачі, ключ є, не спектр) */
 void uiDrawAesEnabledIcon(void);    /* малює позначку замка, якщо uiChannelHasAesEnabled() (див. uiUtilities.c) */
 #if defined(DUAL_CHANNEL_ENABLED)
 int uiChannelDataHasAes(CodeplugChannel_t *ch);   /* R97-FIX6: те саме для запису каналу з кодплага (картка «Подвійного прийому») */

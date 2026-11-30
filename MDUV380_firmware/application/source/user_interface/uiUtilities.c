@@ -88,6 +88,20 @@ int uiChannelHasAesEnabled(void)
 	return (keyId != 0);
 }
 
+// R121-AUDIT: ЄДИНА умова «замок AES у шапці буде намальовано» -- і для самого замка (uiDrawAesEnabledIcon), і для конверта «D ✉ N»
+// (headerEnvelopeX, щоб стати ліворуч від замка). Замок малюють екрани каналу й VFO, у т.ч. під час ПЕРЕДАЧІ: uiTxScreen.c::updateScreen()
+// перемальовує екран через uiChannelModeUpdateScreen()/uiVFOModeUpdateScreen(), а поточне меню тоді -- UI_TX_SCREEN (до R121 конверт
+// у цьому випадку не зсувався й накладався на замок). Не на екрані передачі супутника (його екран замка не малює) і не в спектрі VFO
+// (на y=14 -- графік).
+bool uiAesLockShown(void)
+{
+	int menu = menuSystemGetCurrentMenuNumber();
+	bool lockScreen = ((menu == UI_CHANNEL_MODE) || (menu == UI_VFO_MODE) ||
+			((menu == UI_TX_SCREEN) && (menuSystemGetPreviousMenuNumber() != MENU_SATELLITE)));
+
+	return (lockScreen && (uiVFOModeSweepScanning(true) == false) && (uiChannelHasAesEnabled() != 0));
+}
+
 // Замок 10x9, формат XBM (LSB-first, 2 байти на рядок). Жирний двочастинний силует: проста
 // порожня дужка (shackle) на суцільному прямокутнику (тіло). Попередній варіант з виїмкою
 // під ключ і 2px-ніжками дужки був занадто дрібним, щоб пережити субпіксельне забарвлення
@@ -121,7 +135,7 @@ static const uint8_t uiAesPadlockBitmap[] = {
 // DISPLAY_Y_POS_CONTACT (24).
 void uiDrawAesEnabledIcon(void)
 {
-	if (uiChannelHasAesEnabled())
+	if (uiAesLockShown())   // R121-AUDIT: та сама умова, що для конверта «D ✉ N» (headerEnvelopeX)
 	{
 		displayDrawXBitmap(DISPLAY_SIZE_X - UI_AES_PADLOCK_W - 3, 14, uiAesPadlockBitmap, UI_AES_PADLOCK_W, UI_AES_PADLOCK_H, true);
 	}
@@ -2226,8 +2240,7 @@ static void drawMsgEnvelope(int16_t x, int16_t y, char letter, unsigned count)
 #define UI_ICON_GAP 2
 static int16_t headerEnvelopeX(unsigned count)
 {
-	int menu = menuSystemGetCurrentMenuNumber();
-	bool lockShown = (((menu == UI_CHANNEL_MODE) || (menu == UI_VFO_MODE)) && (uiChannelHasAesEnabled() != 0));
+	bool lockShown = uiAesLockShown();   // R121-AUDIT: спільна умова із замком (у т.ч. екран передачі)
 	int16_t right = (lockShown ? (int16_t)(DISPLAY_SIZE_X - UI_AES_PADLOCK_W - 3 - UI_ICON_GAP) : (int16_t)(DISPLAY_SIZE_X - 2));
 
 	return (int16_t)(right - msgEnvelopeWidth(count));
@@ -2834,7 +2847,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 	// main area. The receive pop-up (uiNotificationShow) is the alert; this is the
 	// persistent reminder. Drawn only when there are unread Inbox messages.
 	{
-		int unread = dmrSmsUnreadCount();
+		int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());   // R121-AUDIT: у спектрі на y=14 -- графік (конверт затирався стовпчиками)
 #if defined(DUAL_CHANNEL_ENABLED)
 		if (dwOnly)
 		{
@@ -2862,7 +2875,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 	// шапку перемальовує сам прийом: картка повідомлення закривається через RED, після чого екран малюється з нуля).
 	{
 		const aprsMsgBox_t *ab = aprsModeMsgBox();
-		unsigned aun = (ab != NULL) ? aprsMsgUnreadCount(ab) : 0U;
+		unsigned aun = (((ab != NULL) && (isVFOSweepScanning == false)) ? aprsMsgUnreadCount(ab) : 0U);   // R121-AUDIT: у спектрі -- графік
 #if defined(DUAL_CHANNEL_ENABLED)
 		if (dwOnly)
 		{
