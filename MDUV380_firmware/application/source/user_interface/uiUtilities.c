@@ -2233,7 +2233,7 @@ static void drawMsgEnvelope(int16_t x, int16_t y, char letter, unsigned count)
 }
 #endif
 
-#if defined(DUAL_CHANNEL_ENABLED) && defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
+#if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)   // R122-AUDITFIX Р2-4: і без DUAL_CHANNEL_ENABLED (там конверт так само накладався на замок)
 // R98-FIX11 А1: порядок значків звичайного екрана -- «D ✉ N» ліворуч, замок AES крайній праворуч (стокове місце x=147..156).
 // Замок малює uiDrawAesEnabledIcon() лише на екранах каналу й VFO і лише для каналу з ключем; тоді правий край блока конверта -- за 2 px (UI_ICON_GAP)
 // до лівої межі замка; без замка -- як було, притиснутий до правого краю (x=DISPLAY_SIZE_X-2).
@@ -2861,8 +2861,8 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 			// R98-FIX11 А1/А2: ліворуч від замка (якщо він є), верх і низ -- як у замка (y=14..22)
 			drawMsgEnvelope(headerEnvelopeX((unsigned)unread), MSG_ENV_Y, 'D', (unsigned)unread);
 #else
-			int16_t ex = (int16_t)(DISPLAY_SIZE_X - 2 - msgEnvelopeWidth((unsigned)unread));
-			drawMsgEnvelope(ex, DISPLAY_Y_POS_BAR + 6, 'D', (unsigned)unread);
+			// R122-AUDITFIX Р2-4: і тут ліворуч від замка AES (конверт y=16..24 перетинався із замком y=14..22, x=147..156); висота -- стокова
+			drawMsgEnvelope(headerEnvelopeX((unsigned)unread), DISPLAY_Y_POS_BAR + 6, 'D', (unsigned)unread);
 #endif
 		}
 	}

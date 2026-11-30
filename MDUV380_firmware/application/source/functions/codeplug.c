@@ -976,7 +976,7 @@ CodeplugChannelDeleteResult_t codeplugChannelDelete(int channelIndex)
 	int realZones = codeplugZonesGetCount() - 1;
 	bool luczChanged = false;
 	bool inFlash;
-	int cacheOffset;
+	int cacheOffset = 0;   // R122-AUDITFIX Р2-6: заповнюється codeplugChanMaskByteAddr(); початкове значення -- проти maybe-uninitialized
 	int addr;
 	uint8_t maskByte;
 	uint8_t blank[CODEPLUG_CHANNEL_DATA_STRUCT_SIZE];
