@@ -12,6 +12,7 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 
 #if defined(CODEPLUG_MENU_ENABLED)
 
@@ -73,7 +74,8 @@ static void ccDraw(void)
 		ccChannelName(ch, nameBuf);
 		menuDisplayTitle(currentLanguage->delete_channel_qm);
 		displayPrintCentered(24, nameBuf, FONT_SIZE_3);
-		snprintf(buf, sizeof(buf), "%s %d", currentLanguage->in_zones, codeplugChannelCountZones(ch));   // у скількох зонах стоїть канал (він зникне з усіх)
+		char nz[12];
+		uiFmtKeepTail(buf, sizeof(buf), currentLanguage->in_zones, ' ', uiFmtI(nz, codeplugChannelCountZones(ch)));   // R122: число зон лишається, коротшає підпис   // у скількох зонах стоїть канал (він зникне з усіх)
 		displayPrintCentered(44, buf, FONT_SIZE_3);
 		displayDrawChoice(CHOICE_YESNO, false);
 		displayRender();
@@ -87,7 +89,10 @@ static void ccDraw(void)
 	else if (CC_STATE == CC_ST_ACTIONS)
 	{
 		ccChannelName(ccChannel(), nameBuf);
-		snprintf(buf, sizeof(buf), "%d %s", ccChannel(), nameBuf);
+		{
+			char nn[12];
+			uiFmtKeepHead(buf, sizeof(buf), uiFmtI(nn, ccChannel()), ' ', nameBuf);   // R122: номер цілий, коротшає назва
+		}
 		menuDisplayTitle(buf);
 	}
 	else
@@ -117,7 +122,10 @@ static void ccDraw(void)
 			int ch = codeplugZoneEditNthChannel(mNum);
 
 			ccChannelName(ch, nameBuf);
-			snprintf(buf, sizeof(buf), "%d %s", ch, nameBuf);
+			{
+				char nn[12];
+				uiFmtKeepHead(buf, sizeof(buf), uiFmtI(nn, ch), ' ', nameBuf);   // R122: номер цілий, коротшає назва
+			}
 		}
 		else if (CC_STATE == CC_ST_ACTIONS)
 		{

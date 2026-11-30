@@ -30,6 +30,7 @@
 #include "functions/codeplug_zone.h"
 #include "functions/trx.h"
 #include "user_interface/menuSystem.h"
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
 #include "functions/voicePrompts.h"
@@ -5461,17 +5462,19 @@ static size_t dwFreqOffsetText(char *out, size_t sz, uint32_t rx, uint32_t tx, i
 {
 	char off[12];
 	char tr[12];
+	char fr[12];
 
 	dwOffsetText(off, sizeof(off), rx, tx);
 	dwFreqTrim(tr, sizeof(tr), rx);
-	snprintf(out, sz, "%u.%05u %s", (unsigned)(rx / 100000U), (unsigned)(rx % 100000U), off);
+	snprintf(fr, sizeof(fr), "%u.%05u", (unsigned)(rx / 100000U), (unsigned)(rx % 100000U));
+	uiFmtKeepTail(out, sz, fr, ' ', off);   // R122: зсув завжди цілий (у буфері DW_F4_BUF вміщується з запасом; за переповнення коротшала б частота, а не зсув)
 
 	if (dwL4Fits(strlen(out), lim, mpFull))
 	{
 		return strlen(out);
 	}
 
-	snprintf(out, sz, "%s %s", tr, off);
+	uiFmtKeepTail(out, sz, tr, ' ', off);   // R122
 
 	if (dwL4Fits(strlen(out), lim, mpFull) || dwL4Fits(strlen(out), lim, mpNoWord))
 	{
@@ -5599,7 +5602,10 @@ static uint32_t dualDestination(const CodeplugChannel_t *ch, char *out, bool *nu
 
 	if (out[0] == 0)
 	{
-		snprintf(out, 17, "%s %u", (pc ? currentLanguage->pc : currentLanguage->tg), (unsigned)(packed & 0x00FFFFFFU));
+		char idn[12];
+
+		snprintf(idn, sizeof(idn), "%u", (unsigned)(packed & 0x00FFFFFFU));
+		uiFmtKeepTail(out, 17, (pc ? currentLanguage->pc : currentLanguage->tg), ' ', idn);   // R122: номер ТГ/ID лишається цілим, коротшає «TG»/«PC»
 		*numOnly = true;
 	}
 
@@ -5922,7 +5928,10 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 			{
 				char num[24];
 
-				snprintf(num, sizeof(num), "%s%u", (((dest >> 24) != TG_CALL_FLAG) ? currentLanguage->pc : currentLanguage->tg), (unsigned)(dest & 0x00FFFFFFU));
+				char idn[12];
+
+				snprintf(idn, sizeof(idn), "%u", (unsigned)(dest & 0x00FFFFFFU));
+				uiFmtKeepTail(num, sizeof(num), (((dest >> 24) != TG_CALL_FLAG) ? currentLanguage->pc : currentLanguage->tg), 0, idn);   // R122: номер лишається цілим
 				snprintf((l3 + n), (sizeof(l3) - n), " %s", num);
 			}
 		}

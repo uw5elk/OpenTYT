@@ -27,6 +27,7 @@
  */
 #include "user_interface/uiGlobals.h"
 #include "user_interface/menuSystem.h"
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
 #if defined(ZONE_RENAME_ENABLED)
@@ -504,7 +505,11 @@ static void zeDraw(void)
 		codeplugUtilConvertBufToDisplayString(zoneBuf.name, nameBuf, 16);
 		menuDisplayTitle(currentLanguage->zone_delete_qm);
 		displayPrintCentered(24, nameBuf, FONT_SIZE_3);
-		snprintf(buf, sizeof(buf), "%s %d", currentLanguage->zone_chans, zoneBuf.NOT_IN_CODEPLUGDATA_numChannelsInZone);
+		{
+			char nc[12];
+
+			uiFmtKeepTail(buf, sizeof(buf), currentLanguage->zone_chans, ' ', uiFmtI(nc, zoneBuf.NOT_IN_CODEPLUGDATA_numChannelsInZone));   // R122: число лишається
+		}
 		displayPrintCentered(44, buf, FONT_SIZE_3);
 		displayPrintCentered(60, currentLanguage->zone_chans_kept, FONT_SIZE_3);   // канали при видаленні зони НЕ видаляються -- кажемо це прямо
 		displayDrawChoice(CHOICE_YESNO, false);
@@ -565,7 +570,11 @@ static void zeDraw(void)
 		}
 		codeplugChannelGetDataWithOffsetAndLengthForIndex(mvChan, &mvCh, 0, 16);
 		codeplugUtilConvertBufToDisplayString(mvCh.name, nameBuf, 16);
-		snprintf(buf, sizeof(buf), "%d %s", mvChan, nameBuf);
+		{
+			char nn[12];
+
+			uiFmtKeepHead(buf, sizeof(buf), uiFmtI(nn, mvChan), ' ', nameBuf);   // R122: номер цілий, коротшає назва
+		}
 		menuDisplayTitle(buf);
 	}
 #endif
@@ -617,7 +626,11 @@ static void zeDraw(void)
 
 				codeplugChannelGetDataWithOffsetAndLengthForIndex(zChan, &zCh, 0, 16);   // лише назва: перші 16 байтів запису
 				codeplugUtilConvertBufToDisplayString(zCh.name, nameBuf, 16);
-				snprintf(buf, sizeof(buf), "%d %s", zChan, nameBuf);
+				{
+					char nn[12];
+
+					uiFmtKeepHead(buf, sizeof(buf), uiFmtI(nn, zChan), ' ', nameBuf);   // R122: номер цілий, коротшає назва
+				}
 			}
 		}
 #endif
@@ -628,8 +641,13 @@ static void zeDraw(void)
 
 			codeplugChannelGetDataWithOffsetAndLengthForIndex(ch, &chBuf, 0, 16);   // лише назва: перші 16 байтів запису
 			codeplugUtilConvertBufToDisplayString(chBuf.name, nameBuf, 16);
-			snprintf(buf, sizeof(buf), "%s%d %s",
-					(codeplugZoneListFind(zoneBuf.channels, zoneBuf.NOT_IN_CODEPLUGDATA_numChannelsInZone, (uint16_t)ch) >= 0) ? "*" : "", ch, nameBuf);
+			{
+				char hd[14];   // позначка «*» (канал уже в зоні) + номер: лишаються цілими, коротшає назва
+
+				snprintf(hd, sizeof(hd), "%s%d",
+						(codeplugZoneListFind(zoneBuf.channels, zoneBuf.NOT_IN_CODEPLUGDATA_numChannelsInZone, (uint16_t)ch) >= 0) ? "*" : "", ch);
+				uiFmtKeepHead(buf, sizeof(buf), hd, ' ', nameBuf);   // R122
+			}
 		}
 
 		menuDisplayEntry(i, mNum, buf, 0, THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_COLOUR_NONE, THEME_ITEM_BG);

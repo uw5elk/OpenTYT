@@ -169,6 +169,7 @@
 #endif
 #include <string.h>
 #include <stdlib.h>
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
 
@@ -396,13 +397,13 @@ static void homeUpdate(void)
 			case 1:  smsInboxTitle(buf, sizeof buf); break;   /* R98-MSG1: «Вхідні n/m» -- непрочитані/усього, як у «Повідом. APRS» */
 			case 2:  snprintf(buf, sizeof buf, MSGS_SENT_FMT,  dmrSmsCount(1)); break;
 			case MSGS_HOME_SET_MONITOR:
-				snprintf(buf, sizeof buf, "%s:%s", MSGS_SET_MONITOR, settingsIsOptionBitSet(BIT_SMS_MONITOR_ALL) ? currentLanguage->on : currentLanguage->off);
+				uiFmtKeepHead(buf, sizeof buf, MSGS_SET_MONITOR, ':', settingsIsOptionBitSet(BIT_SMS_MONITOR_ALL) ? currentLanguage->on : currentLanguage->off);   /* R122: підпис цілий, коротшає значення */
 				break;
 			case MSGS_HOME_SET_TXMODE:
 			{
 				int m = dmrSmsTxMode();
-				if (m == 1) { snprintf(buf, sizeof buf, "%s:%s", MSGS_SET_TXCONF, MSGS_SET_TX_R12); }   /* лише ENABLE_SMS_DIAG */
-				else        { snprintf(buf, sizeof buf, "%s:%s", MSGS_SET_TXCONF, (m == 0) ? currentLanguage->off : currentLanguage->on); }
+				if (m == 1) { uiFmtKeepHead(buf, sizeof buf, MSGS_SET_TXCONF, ':', MSGS_SET_TX_R12); }   /* лише ENABLE_SMS_DIAG */
+				else        { uiFmtKeepHead(buf, sizeof buf, MSGS_SET_TXCONF, ':', (m == 0) ? currentLanguage->off : currentLanguage->on); }
 			}
 				break;
 #if defined(ENABLE_SMS_DIAG)

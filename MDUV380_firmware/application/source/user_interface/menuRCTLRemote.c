@@ -34,6 +34,8 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
+
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/rctl_ua.h"
 #else
@@ -53,7 +55,7 @@
 #define RCTL_ERR_TX_BUSY         "TX busy"
 #define RCTL_ERR_FRAME           "build failed"
 #define RCTL_SEND_FAILED         "Send failed"
-#define RCTL_FAIL_FMT            "%s (ret %d)"
+#define RCTL_FAIL_TAIL_FMT       " (ret %d)"   /* R122: хвіст лишається цілим (код помилки), коротшає причина */
 #define RCFG_ITEM_CHECK          "Radio check"
 #define RCFG_ITEM_MONITOR        "Monitor"
 #define RCFG_ITEM_STUN           "Disable"
@@ -552,7 +554,12 @@ static void updateResult(void)
 			case -4: why = RCTL_ERR_FRAME;   break;
 		}
 		displayPrintCentered(44, RCTL_SEND_FAILED, FONT_SIZE_3);
-		snprintf(buf, sizeof buf, RCTL_FAIL_FMT, why, s_rc.sendResult);
+		{
+			char tail[16];
+
+			snprintf(tail, sizeof tail, RCTL_FAIL_TAIL_FMT, s_rc.sendResult);
+			uiFmtKeepTail(buf, sizeof buf, why, 0, tail);   // R122: код помилки лишається, коротшає причина
+		}
 		displayPrintCentered(72, buf, FONT_SIZE_2);
 	}
 	else if (s_rc.waitedAck)

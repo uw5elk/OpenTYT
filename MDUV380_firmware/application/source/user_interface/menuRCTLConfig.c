@@ -36,6 +36,8 @@
 #include "crypto/dmr_aes_hook.h"
 #include <string.h>
 
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
+
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/rctl_ua.h"
 #else
@@ -209,7 +211,7 @@ static void updateScreen(void)
 		{
 			uint8_t bit = itemBit(mNum);
 			bool on = ((s_rcfg.allow & bit) != 0);
-			snprintf(buf, sizeof buf, "%s:%s", names[mNum], (on ? currentLanguage->on : currentLanguage->off));
+			uiFmtKeepHead(buf, sizeof buf, names[mNum], ':', (on ? currentLanguage->on : currentLanguage->off));   // R122: підпис цілий (menuDisplayEntry фарбує значення від strlen(підпис)+1), коротшає значення
 		}
 		menuDisplayEntry(i, mNum, buf, (int32_t)(strlen(names[mNum]) + 1),
 				THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);

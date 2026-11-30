@@ -26,6 +26,7 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 
 #define ST_ROW(n)         (16 + ((n) * 10))
 #define ST_REDRAW_MS      500U
@@ -230,7 +231,7 @@ static void drawPacket(void)
 
 		if (rs != (int8_t)APRS_RSSI_NONE)
 		{
-			snprintf(ln, sizeof(ln), APRSRX_PKT_LEN_RS, (unsigned)len, (int)rs);
+			snprintf(ln, sizeof(ln), APRSRX_PKT_LEN_RS, (unsigned)((len > 999) ? 999 : len), (int)rs);   // R122: довжина кадру <= 3 цифри, тож рядок з RSSI вміщується в 24 Б
 		}
 		else
 		{

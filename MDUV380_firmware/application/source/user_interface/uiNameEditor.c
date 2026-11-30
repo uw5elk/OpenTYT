@@ -17,6 +17,7 @@
 #include "user_interface/uiSmsKeys.h"      /* R66B: uiSmsKeyLayoutDraw() -- шпаргалка розкладки, та сама, що в «Повідомленнях» */
 #include "user_interface/languages/nameed_ua.h"   /* R66B: NAMED_* */
 #include "user_interface/languages/aprsmode_ua.h"   /* APRSM_L_MTHINT -- підказка "#:режим", та сама, що в редакторі контакту */
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 
 #define NE_KEY(b)   ((b)[17])
 #define NE_IDX(b)   ((b)[18])
@@ -115,7 +116,11 @@ void nameEdDraw(const char *buf, const char *title)
 	displayPrintCore(2, 109, lbl, FONT_SIZE_1, TEXT_ALIGN_LEFT, true);
 	displayPrintAt((uint16_t)(chipW + 4), 109, APRSM_L_MTHINT, FONT_SIZE_1);
 	displayPrintCentered(96, NAMED_DOWN_HINT, FONT_SIZE_1);   /* R66B: підказка про шпаргалку (ВНИЗ) */
-	snprintf(cnt, sizeof(cnt), "%d/%d", (int)strlen(buf), NAME_ED_CAP);
+	{
+		size_t used = strlen(buf);
+
+		snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)((used > NAME_ED_CAP) ? NAME_ED_CAP : used), (unsigned)NAME_ED_CAP);   // R122: у межах 0..16, тож «NN/16» завжди вміщується
+	}
 	displayPrintCore(0, 109, cnt, FONT_SIZE_1, TEXT_ALIGN_RIGHT, false);
 	displayRender();
 }

@@ -29,6 +29,7 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
+#include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 
 typedef enum
 {
@@ -273,7 +274,11 @@ static void updateScreen(bool isFirstRun)
 				char usedLine[SCREEN_LINE_BUFFER_SIZE];
 				int used = codeplugContactCountChannels(uiDataGlobal.currentSelectedContactIndex);
 
-				snprintf(usedLine, sizeof(usedLine), "%s %d", currentLanguage->cp_in_channels, used);
+				{
+			char nu[12];
+
+			uiFmtKeepTail(usedLine, sizeof(usedLine), currentLanguage->cp_in_channels, ' ', uiFmtI(nu, used));   // R122: число лишається, коротшає підпис
+		}
 				displayPrintCentered(36, usedLine, FONT_SIZE_3);
 				if (used > 0)
 				{
