@@ -126,6 +126,8 @@ static struct { uint32_t vfoScanLow[2]; uint32_t vfoScanHigh[2]; int currentVFON
 static bool vfoSweepAutoScroll = false, vfoSweepScrollPending = false;
 %(R125)s
 static void vfoSweepDrawListenTime(bool clear) { (void)clear; }   /* R125: рядок «0:07/0:30» -- екран */
+static void vfoSweepDrawSmeter(bool clear, bool render) { (void)clear; (void)render; }   /* R125-FIX1: S-рядок -- екран */
+static void vfoSweepSmeterTick(void) { }
 static void vfoSweepStopListening(void);
 %(FUNCS)s
 

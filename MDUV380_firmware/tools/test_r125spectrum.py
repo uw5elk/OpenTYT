@@ -176,6 +176,8 @@ static uint32_t vfoSweepBlocked[VFO_SWEEP_BLOCK_NUM]; static uint8_t vfoSweepBlo
 static void vfoSweepStopListening(void);
 static void vfoSweepDrawListenTime(bool clear);
 static void vfoSweepStartListening(uint32_t f);
+static void vfoSweepDrawSmeter(bool clear, bool render) { (void)clear; (void)render; }   /* R125-FIX1: S-рядок -- екран (перевіряє test_r125fix1) */
+static void vfoSweepSmeterTick(void) { }
 %(FUNCS)s
 
 /* ---- огляд: сигнал -- плато рівня 110 у +-SIG_W навколо SIG_C, решта -- шум 60 ---- */
