@@ -54,10 +54,15 @@ CP = rd(os.path.join(SRC, "functions", "codeplug.c"))
 TABLE = re.search(r"const int VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE\[7\] = \{[^}]*\};", CP).group(0)
 DEFS = "\n".join(l.split("//")[0] for l in VFO.splitlines()
                  if re.match(r"#define (VFO_SWEEP_(THRESH|PRIME|LISTEN_HANG|BLOCK|AUTO|WIDE_SUB)\w*)\s", l))
-SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(void)", "static uint32_t vfoSweepFreqForOrdinal(int32_t ordinal)",
+# R125-SPECTRUM: змінні й константи R125 (доміри, пропуск, хвіст/макс., «Від–До») -- з того самого блока у файлі
+R125BLOCK = VFO[VFO.index("// ---- R125-SPECTRUM: «Від–До»"):VFO.index("/* R120-SPECTRUM: vfoSweepAvg[160]")]
+SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(void)", "static uint32_t vfoSweepSpan(void)", "static uint32_t vfoSweepFreqForOrdinal(int32_t ordinal)",
         "static uint32_t vfoSweepFreqForSample(int16_t index)", "static uint8_t vfoSweepNoiseOf(int count)", "static void vfoSweepUpdateAutoScale(int count)",
-        "static uint32_t vfoSweepMeasureStep(void)", "static bool vfoSweepIsBlocked(uint32_t f)", "static void vfoSweepBlockAdd(uint32_t f)",
-        "static void vfoSweepBlockClear(void)", "static void vfoSweepStartListening(uint32_t f)", "static bool vfoSweepDetect(uint8_t level)",
+        "static uint32_t vfoSweepMeasureStep(void)", "static bool vfoSweepNear(uint32_t entry, uint32_t f)", "static bool vfoSweepIsBlocked(uint32_t f)",
+        "static bool vfoSweepIsSkipped(uint32_t f)", "static uint32_t vfoSweepSignalEntry(uint32_t centre)", "static void vfoSweepBlockAdd(uint32_t f)",
+        "static void vfoSweepBlockClear(void)", "static void vfoSweepTune(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)",
+        "static int16_t vfoSweepRefineDownMax(void)", "static void vfoSweepRefineDone(void)", "static bool vfoSweepRefineStep(uint8_t level)",
+        "static bool vfoSweepDetect(uint8_t level)",
         "static void vfoSweepListenTick(uint8_t level)", "static void vfoSweepStopListening(void)"]
 FUNCS = {s: func(VFO, s) for s in SIGS}
 
@@ -81,10 +86,15 @@ HARNESS = r'''
 #define DMR_MODE_DMO 1
 #define CHANNEL_FLAG_FORCE_DMO 1
 #define VFO_SWEEP_STEP_TIME_ACTIVE 25
+#define SAFE_MIN(a, b) ({ typeof (a) _a = (a); typeof (b) _b = (b); _a < _b ? _a : _b; })
+#define SAFE_MAX(a, b) ({ typeof (a) _a = (a); typeof (b) _b = (b); _a > _b ? _a : _b; })
+#define VFO_SWEEP_GRAPH_START_Y 10
+#define VFO_SWEEP_GRAPH_HEIGHT_Y 78
 %(DEFS)s
 %(TABLE)s
 typedef struct { uint32_t start; uint32_t timeout; } ticksTimer_t;
 static uint32_t NOW = 0;
+static uint32_t ticksGetMillis(void) { return NOW; }   /* R125: макс. час прослуховування */
 static void ticksTimerStart(ticksTimer_t *t, uint32_t ms) { t->start = NOW; t->timeout = ms; }
 static bool ticksTimerHasExpired(ticksTimer_t *t) { return (NOW - t->start) >= t->timeout; }
 typedef struct { uint16_t rxTone; uint32_t txFreq; uint32_t rxFreq; int chMode; } chan_t;
@@ -112,6 +122,10 @@ static bool vfoSweepListening = false; static ticksTimer_t vfoSweepListenTimer; 
 static uint8_t vfoSweepThreshold = 255; static bool vfoSweepThresholdManual = false, vfoSweepConfirmPending = false;
 static bool vfoSweepListenModeSwitched = false, vfoSweepListenCssOff = false; static uint32_t vfoSweepLastFoundFreq = 0;
 static uint32_t vfoSweepBlocked[VFO_SWEEP_BLOCK_NUM]; static uint8_t vfoSweepBlockedNext = 0, vfoSweepBlockedCount = 0;
+static struct { uint32_t vfoScanLow[2]; uint32_t vfoScanHigh[2]; int currentVFONumber; } nonVolatileSettings;   /* R125: межі «Від–До» */
+static bool vfoSweepAutoScroll = false, vfoSweepScrollPending = false;
+%(R125)s
+static void vfoSweepDrawListenTime(bool clear) { (void)clear; }   /* R125: рядок «0:07/0:30» -- екран */
 static void vfoSweepStopListening(void);
 %(FUNCS)s
 
@@ -132,10 +146,11 @@ static uint32_t pass(void)
 		uiDataGlobal.Scan.sweepSampleIndex = ord / n;
 		uiDataGlobal.Scan.scanSweepCurrentFreq = vfoSweepFreqForOrdinal(ord);
 		int attempt = 0;
-		while (vfoSweepDetect(levelAt(uiDataGlobal.Scan.scanSweepCurrentFreq, ord, attempt)))
+		tuned = uiDataGlobal.Scan.scanSweepCurrentFreq;
+		while (vfoSweepDetect(levelAt(tuned, ord, attempt)))   /* R125: рівень там, куди перебудовано (домір країв) */
 		{
 			if (vfoSweepListening) return vfoSweepListenFreq;
-			if (++attempt > 3) break;
+			if (++attempt > 40) break;
 		}
 	}
 	return 0;
@@ -166,8 +181,9 @@ int main(void)
 	vfoSweepBlockAdd(SIG_F);
 	printf("P4 blocked-pass %%u\n", pass());
 	printf("P4 near %%d %%d far %%d\n", vfoSweepIsBlocked(SIG_F + 625), vfoSweepIsBlocked(SIG_F - 600), vfoSweepIsBlocked(SIG_F + 1300));
-	for (int i = 0; i < 17; i++) vfoSweepBlockAdd(100000000U + (uint32_t)i * 100000U);
-	printf("P4 ring count=%%u first=%%d last=%%d sig=%%d\n", vfoSweepBlockedCount, vfoSweepIsBlocked(100000000U), vfoSweepIsBlocked(100000000U + 1600000U), vfoSweepIsBlocked(SIG_F));
+	/* R125: запис блокування -- частота в молодших 26 бітах (до 671 МГц; рація -- до 520 МГц), тож тестові частоти -- 400 МГц, не 1 ГГц */
+	for (int i = 0; i < 17; i++) vfoSweepBlockAdd(40000000U + (uint32_t)i * 100000U);
+	printf("P4 ring count=%%u first=%%d last=%%d sig=%%d\n", vfoSweepBlockedCount, vfoSweepIsBlocked(40000000U), vfoSweepIsBlocked(40000000U + 1600000U), vfoSweepIsBlocked(SIG_F));
 	vfoSweepBlockClear(); printf("P4 clear count=%%u sig=%%d\n", vfoSweepBlockedCount, vfoSweepIsBlocked(SIG_F));
 	/* П3: широкий -- сигнал на 3-му підвимірі 7-го стовпчика */
 	vfoSweepWide = true; SIG_F = vfoSweepFreqForOrdinal(6 * 10 + 3); SIG_L = 110;
@@ -187,7 +203,7 @@ int main(void)
 
 
 def run(funcs, tag):
-    src = HARNESS % {"DEFS": DEFS, "TABLE": TABLE, "FUNCS": "\n".join(funcs[s] for s in SIGS)}
+    src = HARNESS % {"DEFS": DEFS, "TABLE": TABLE, "R125": R125BLOCK, "FUNCS": "\n".join(funcs[s] for s in SIGS)}
     with tempfile.TemporaryDirectory() as t:
         c = os.path.join(t, "h.c")
         open(c, "w", encoding="utf-8").write(src)
@@ -276,8 +292,9 @@ def mutant(name, sig, a, b):
 
 mutant("без підтвердження", "static bool vfoSweepDetect(uint8_t level)",
        "vfoSweepConfirmPending = true;   // повторний вимір на тій самій частоті наступним тіком\n\t\t\treturn true;", "vfoSweepConfirmPending = true;")
-mutant("частота стовпчика замість підвиміру", "static bool vfoSweepDetect(uint8_t level)",
-       "uint32_t f = uiDataGlobal.Scan.scanSweepCurrentFreq;", "uint32_t f = vfoSweepFreqForSample(uiDataGlobal.Scan.sweepSampleIndex);")
+# R125: частота, яку слухаємо, береться в vfoSweepRefineDone (центр доміряних країв від частоти ПІДВИМІРУ)
+mutant("частота стовпчика замість підвиміру", "static void vfoSweepRefineDone(void)",
+       "uint32_t f0 = uiDataGlobal.Scan.scanSweepCurrentFreq;", "uint32_t f0 = vfoSweepFreqForSample(uiDataGlobal.Scan.sweepSampleIndex);")
 mutant("кільце без обмеження 16", "static void vfoSweepBlockAdd(uint32_t f)", "if (vfoSweepBlockedCount < VFO_SWEEP_BLOCK_NUM)", "if (1)")
 mutant("поріг із нулями", "static uint8_t vfoSweepNoiseOf(int count)", "if (vfoSweepSamples[i] != 0)\n\t\t{", "if (1)\n\t\t{")
 

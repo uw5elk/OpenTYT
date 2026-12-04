@@ -145,7 +145,10 @@ check("VFO_SWEEP_STEP_TIME_BASE" not in "\n".join(code_lines).replace("VFO_SWEEP
 det = func(SRC_UV, "static bool vfoSweepDetect(uint8_t level)")
 check("STEP_TIME" not in det and "ticksTimer" not in det, "П2: vfoSweepDetect (підтвердження) від кроку не залежить")
 lt = func(SRC_UV, "static void vfoSweepListenTick(uint8_t level)")
-check("STEP_TIME" not in lt and "VFO_SWEEP_LISTEN_HANG_MS" in lt, "П2: vfoSweepListenTick -- хвіст 800 мс, крок не використовує")
+# R125-SPECTRUM: хвіст -- з таблиці VFO_SWEEP_TAIL_MS (мін. час прослуховування), типове значення таблиці -- VFO_SWEEP_LISTEN_HANG_MS (800 мс)
+check("STEP_TIME" not in lt and "VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]" in lt, "П2: vfoSweepListenTick -- хвіст із налаштувань (R125), крок огляду не використовує")
+check(re.search(r"VFO_SWEEP_TAIL_MS\[\] = \{ 500, VFO_SWEEP_LISTEN_HANG_MS,", SRC_UV) is not None and re.search(r"#define VFO_SWEEP_TAIL_DEFAULT\s+1\b", SRC_UV) is not None,
+      "П2: типовий хвіст (індекс 1) = VFO_SWEEP_LISTEN_HANG_MS")
 check(re.search(r"#define VFO_SWEEP_LISTEN_HANG_MS\s+800\b", SRC_UV) is not None, "П2: хвіст прослуховування 800 мс без змін")
 # автопрокручування/dwell -- за проходами, не за часом
 adv = func(SRC_UV, "static void vfoSweepAdvanceWindow(void)") if "static void vfoSweepAdvanceWindow(void)\n{" in SRC_UV else ""
