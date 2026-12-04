@@ -402,6 +402,11 @@ typedef enum
 	CODEPLUG_CUSTOM_DATA_TYPE_TONE_REPLY_CFG = 19, /* R99-TONE/R100/R102: «Тон-відгук» -- частота, тривалість і затримка (с), «увімкнено», поріг сигналу (8 Б, v3 з R102; v1 R99 і v2 R100 мігруються при читанні).
 	                                        * Формат -- tone_reply.h. Номер = 19 ЯВНО (нумерація не залежить від дефайнів). */
 #endif
+#if defined(ENABLE_FAST_SCAN)
+	CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG = 20, /* R125-SPECTRUM: налаштування спектра -- 4 Б: [0] версія 1; [1] біти 0-3 індекс мін. часу
+	                                        * прослуховування, 4-7 -- макс.; [2] біт 0 «Від–До»; [3] 0. Межі «Від–До» -- у vfoScanLow/High
+	                                        * (спільні зі сканом VFO). Номер = 20 ЯВНО. Довжину не змінювати. */
+#endif
 } CodeplugCustomDataType_t;
 
 

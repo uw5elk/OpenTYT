@@ -2527,7 +2527,15 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 			}
 		}
 
-		if (half >= 100000)
+		uint32_t rangeLo, rangeHi;
+
+		if (uiVFOModeSweepRange(&rangeLo, &rangeHi))
+		{
+			// R125-SPECTRUM: «Від–До» -- межі замість ширини (кГц, як вводяться): «144.000-146.000»
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%03u-%u.%03u", (unsigned)((rangeLo / 100000U) % 1000U), (unsigned)((rangeLo % 100000U) / 100U),
+					(unsigned)((rangeHi / 100000U) % 1000U), (unsigned)((rangeHi % 100000U) / 100U));
+		}
+		else if (half >= 100000)
 		{
 			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "+/-%u.%02uMHz%s", (unsigned)((half / 100000) % 100U),
 					(unsigned)((half % 100000) / 1000), scrollMark);   // R119: snprintf у межах буфера; половина огляду < 100 МГц (найбільше 10)

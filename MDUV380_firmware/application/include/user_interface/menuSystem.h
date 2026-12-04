@@ -235,6 +235,7 @@ bool uiVFOModeSweepScanning(bool includePaused);
  * across the band. The header draws both, and it cannot derive the span itself any more:
  * a column is no longer necessarily one measurement. */
 uint32_t uiVFOModeSweepSpan(void);
+bool uiVFOModeSweepRange(uint32_t *lo, uint32_t *hi);   // R125-SPECTRUM: «Від–До» -- true і межі
 bool uiVFOModeSweepIsAutoScrolling(void);
 uint8_t uiVFOModeSweepDwellPasses(void);
 /* R120-SPECTRUM: PTT під час прослуховування в спектрі -- VFO на цю частоту (перед uiVFOModeStopScanning). */
