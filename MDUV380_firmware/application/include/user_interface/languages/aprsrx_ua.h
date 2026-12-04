@@ -46,9 +46,9 @@
 #define APRSRX_AGE_M          "%luхв"
 #define APRSRX_AGE_H          "%luг"
 #define APRSRX_AGE_D          "%luд"
-#define APRSRX_HINT_LIST      "GREEN:картка #:діагн."
-#define APRSRX_HINT_CARD      "GREEN:відповісти RED:назад"
-#define APRSRX_HINT_DIAG      "0:скинути #:ще RED:назад"
+#define APRSRX_HINT_LIST      "Зел.:картка #:діагн."
+#define APRSRX_HINT_CARD      "Зел.:відпов Черв.:назад"
+#define APRSRX_HINT_DIAG      "0:скинути #:ще Черв.:назад"
 #define APRSRX_CARD_POS       "Поз: %s"
 #define APRSRX_CARD_NOPOS     "Позиції нема"
 #define APRSRX_CARD_DIST      "Відст: %s"
@@ -80,7 +80,7 @@
 #define APRSRX_PKT_TITLE      "Пакети"
 #define APRSRX_PKT_LEN        "Символів: %u"
 #define APRSRX_PKT_EMPTY      "Пакетів ще не було"
-#define APRSRX_PKT_HINT       "U/D:гортати RED:назад"
+#define APRSRX_PKT_HINT       "U/D:гортати Черв.:назад"
 /* R15: додатковий рядок підказки на картці станції (над APRSRX_HINT_CARD): пакет; маяк -- лише коли збережений маяк саме цієї станції */
 #define APRSRX_HINT_CARD2     "#:пакет"
 #define APRSRX_HINT_CARD2B    "#:пакет  *:маяк"
@@ -112,7 +112,7 @@
 #define APRSRX_OPT_BCNWIN_OFF "Вимк"
 
 /* R16: журнал пакетів (екран «Пакети») і маяк конкретної станції. Нові рядки -- останні в файлі. */
-#define APRSRX_PKTL_HINT      "GREEN:кадр RED:назад"        /* підказка списку журналу */
+#define APRSRX_PKTL_HINT      "Зел.:кадр Черв.:назад"        /* підказка списку журналу */
 #define APRSRX_PKTL_NOTIME    "--:--"                       /* час прийому невідомий (годинник не виставлено) */
 #define APRSRX_BCN_NONE_ST    "Маяків від\nцієї станції\nне було"   /* сповіщення на '*' з картки: станція без позиційних пакетів (3 рядки по <= 14 символів) */
 

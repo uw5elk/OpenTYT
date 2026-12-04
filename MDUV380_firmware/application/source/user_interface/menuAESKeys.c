@@ -32,6 +32,10 @@
 #include "functions/aes_key_name.h"
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/aeskeys_ua.h"   /* R96/А3: AESK_LIST_FMT (захист від подвійного включення є) */
+#else
+#define AESK_HEX_HINT1        "U/D:0-F  L/R:move"   /* R125-FIX1: підказки ручного введення ключа; українська збірка -- aeskeys_ua.h */
+#define AESK_HEX_HINT2        "0-9 type  GRN:save"
+#define AESK_HEX_HINT3        "RED:cancel"
 #endif
 #if defined(AES_KEY_NAMES_ENABLED)
 #include "user_interface/uiNameEditor.h"
@@ -304,9 +308,9 @@ static void editorUpdateScreen(void)
 	int cc = s_aes.editPos % GRID_COLS;
 	displayDrawRect(GRID_X0 + cc * GRID_CHARW - 1, GRID_Y0 + cr * GRID_ROWH - 2, GRID_CHARW + 1, FONT_SIZE_2_HEIGHT + 3, true);
 
-	displayPrintCentered(88, "U/D:0-F  L/R:move", FONT_SIZE_1);
-	displayPrintCentered(100, "0-9 type  GRN:save", FONT_SIZE_1);
-	displayPrintCentered(112, "RED:cancel", FONT_SIZE_1);
+	displayPrintCentered(88, AESK_HEX_HINT1, FONT_SIZE_1);
+	displayPrintCentered(100, AESK_HEX_HINT2, FONT_SIZE_1);
+	displayPrintCentered(112, AESK_HEX_HINT3, FONT_SIZE_1);
 
 	displayRender();
 }

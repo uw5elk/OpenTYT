@@ -20,7 +20,7 @@
  * Попередній однорядковий варіант мав 34 символи, тобто на екрані було видно
  * "L/R:зміна GRN:зберегти RED" -- саме та частина, що пояснює скасування, і зникала. */
 #define RCFG_HINT                "Валкодер: зміна"
-#define RCFG_HINT2               "GRN зберегти  RED вихід"
+#define RCFG_HINT2               "Зел. зберегти  Черв. вихід"
 
 /* Пункти екрана дозволів. Бюджет рядка -- 16 символів разом із ":" і значенням
  * ("On"/"Off"), тож найдовший підпис тут 10 символів. */
@@ -35,17 +35,17 @@
 /* ---- menuRCTLRemote.c: "Від. керування" (запит Radio Check іншій рації) ---- */
 #define RCTL_TITLE               "Від. керування"
 #define RCTL_PICK_CMD_TITLE      "Оберіть команду"
-#define RCTL_HINT_PICK_CMD       "U/D  GRN:далі  RED:вихід"
+#define RCTL_HINT_PICK_CMD       "U/D Зел.:далі Черв.:вихід"
 #define RCTL_SENT                "Надіслано"
 #define RCTL_ID_FMT              "ID: %s"
 #define RCTL_HINT_ID             "0-9:id  L:стерти"
 #define RCTL_HINT_CONTACTS       "SK1:контакти"
-#define RCTL_HINT_SEND_BACK      "GRN:надіслати RED:назад"
+#define RCTL_HINT_SEND_BACK      "Зел.:надіслати Черв.:назад"
 #define RCTL_TITLE_PICK          "Обрати контакт"
 #define RCTL_NO_CONTACTS         "(немає контактів)"
-#define RCTL_HINT_BACK           "RED:назад"
+#define RCTL_HINT_BACK           "Черв.:назад"
 #define RCTL_WAITING             "Перевірка..."
-#define RCTL_HINT_CANCEL         "RED:скасувати"
+#define RCTL_HINT_CANCEL         "Черв.:скасувати"
 #define RCTL_ACK_AGE_FMT         "ID %lu, %lu с тому"
 #define RCTL_HINT_ANY_KEY        "будь-яка клавіша: назад"
 #define RCTL_ERR_GENERIC         "помилка"
@@ -68,7 +68,7 @@
  * лише українською; ім'я/ID того, хто дзвонить, підставляється окремим рядком
  * (dmr_rctl_tx.c, callAlertWhoStr()). */
 #define RCTL_CALL_ALERT_TITLE    "Персональний виклик"
-#define RCTL_CALL_ALERT_HINT     "GRN:виклик RED:закр"
+#define RCTL_CALL_ALERT_HINT     "Зел.:виклик Черв.:закр"
 
 /* RCTL_NOTE_SMS_ACKED прибрано (ui1, 2026-10-04): «доставлено» тепер -- зелена галочка без тексту. */
 #endif

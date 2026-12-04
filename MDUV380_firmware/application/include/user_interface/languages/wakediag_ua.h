@@ -13,7 +13,7 @@
 #define WAKE_TITLE_FMT    "Пробудж. %u/%u"
 #define WAKE_ITEM         "Журнал пробудж."
 #define WAKE_EMPTY        "(пробуджень ще не було)"
-#define WAKE_HINT         "U/D:сеанс дов.GRN:скид"
+#define WAKE_HINT         "U/D:сеанс дов.Зел.:скид"
 #define WAKE_L1_FMT       "#%u RX %lu.%04lu CC%u"
 #define WAKE_L2_FMT       "TX %lu.%04lu to0=%u"
 #define WAKE_L3_FMT       "поп:%s стр:%s пр %u"

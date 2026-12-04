@@ -104,7 +104,7 @@
 #define APRSPROBE_FMT_PH_EXT     "ext CFG %04X SR %04X ош%03X"
 #define APRSPROBE_PH_WAIT        "Чекаю секунду..."
 #define APRSPROBE_FOOTER_PH1     "<> T-/+2 0 пуск 5 скан"
-#define APRSPROBE_FOOTER_PH2     "^v стор. RED вихід"
+#define APRSPROBE_FOOTER_PH2     "^v стор. Черв. вихід"
 
 /* R7, сторінка «скан»: T = 0, 2 ... 124 мкс по 6 перезапусків. Символ на T: цифра k = 16 - nbits
  * (6 -- nbits 10, 5 -- nbits 11), F -- справжні 16, м -- різні nbits, ? -- вердикту не було,
@@ -118,14 +118,14 @@
 #define APRSPROBE_FMT_SC_BEST    "Стаб.: T %u..%u nbits %u"
 #define APRSPROBE_SC_NO_BEST     "Стійкого ряду T немає"
 #define APRSPROBE_FOOTER_SC1     "5 стоп/пуск ^v стор."
-#define APRSPROBE_FOOTER_SC2     "GREEN скин. RED вихід"
+#define APRSPROBE_FOOTER_SC2     "Зел. скин. Черв. вихід"
 
 /* Значення регістрів на вході (їх і відновлюємо). «?» -- прочитати не вдалося, відновлюються
  * штатні FM-значення. */
 #define APRSPROBE_FMT_SAVED      "Було E0=%02X 36=%02X 10=%02X"
 #define APRSPROBE_FMT_SAVED_BAD  "Було? E0=%02X 36=%02X 10=%02X"
 
-#define APRSPROBE_FOOTER1        "^v стор. GREEN скин. *біт"
-#define APRSPROBE_FOOTER2        "<> варіант #реж RED вихід"
+#define APRSPROBE_FOOTER1        "^v стор. Зел. скин. *біт"
+#define APRSPROBE_FOOTER2        "<> варіант #реж Черв. вих."
 
 #endif /* USER_INTERFACE_LANGUAGES_APRSPROBE_UA_H_ */

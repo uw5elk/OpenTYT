@@ -19,16 +19,16 @@
 #define MSGS_TITLE_SENT          "Надіслані"
 #define MSGS_TITLE_INBOX         "Вхідні"
 #define MSGS_EMPTY               "(порожньо)"
-#define MSGS_HINT_BACK           "RED:назад"
+#define MSGS_HINT_BACK           "Черв.:назад"
 #define MSGS_DELETE_ALL          "[Видалити все]"
 #define MSGS_TO                  "Кому"
 #define MSGS_FROM                "Від"
-#define MSGS_HINT_SENT_ITEM      "SK2+GRN:вид GRN:ще раз"
-#define MSGS_HINT_INBOX_ITEM     "SK2+GRN:вид GRN:відпов"
+#define MSGS_HINT_SENT_ITEM      "SK2+Зел.:вид Зел.:ще раз"
+#define MSGS_HINT_INBOX_ITEM     "SK2+Зел.:вид Зел.:відпов"
 #define MSGS_TITLE_NEW           "Нове повідомлення"
 #define MSGS_CHARS_FMT           "%d/%d симв."
 #define MSGS_HINT_PRESET         "U:шаблон  L:стерти"
-#define MSGS_HINT_TO_CANCEL      "GRN:кому  RED:відміна"
+#define MSGS_HINT_TO_CANCEL      "Зел.:кому  Черв.:відміна"
 #define MSGS_TITLE_RCPT          "Одержувач"
 #define MSGS_TO_FMT              "Кому: %s"
 #define MSGS_TYPE_FMT            "Тип: %s"
@@ -37,7 +37,7 @@
 #define MSGS_HINT_ID             "0-9:id  L:стерти"
 #define MSGS_HINT_GRP_PRIV       "U/D:група/приват"
 #define MSGS_HINT_CONTACTS       "SK1:контакти"
-#define MSGS_HINT_SEND_BACK      "GRN:надіслати  RED:назад"
+#define MSGS_HINT_SEND_BACK      "Зел.:надіслати Черв.:назад"
 #define MSGS_TITLE_PICK_TG       "Вибір TG контакту"
 #define MSGS_TITLE_PICK_PC       "Вибір PC контакту"
 #define MSGS_NO_CONTACTS         "(немає контактів)"
@@ -81,7 +81,7 @@
 #define MSGS_DG_RESP_FMT         "Відп %u нам %u наші %u"
 #define MSGS_DG_HDR_FMT          "Заг6 HW %u SW %u пог %u"
 #define MSGS_DG_FAST_FMT         "%cШв. кінець: %s"
-#define MSGS_DG_HINT             "DN:стор.2 дов.GRN:скид RED"
+#define MSGS_DG_HINT             "DN:ст.2 дов.Зел.:скид Черв"
 #endif
 
 #if defined(ENABLE_SMS_DIAG)
@@ -96,7 +96,7 @@
 #define MSGS_DG_TERM_FMT         "%cКвит. терм.: %s"
 #define MSGS_DG_YES              "так"
 #define MSGS_DG_NO               "ні"
-#define MSGS_DG_HINT2            "U/D GRN:змін дов:скид RED"
+#define MSGS_DG_HINT2            "U/D Зел:змін дов:скид Черв"
 #endif
 
 #if defined(ENABLE_SMS_DIAG)
@@ -134,7 +134,7 @@
 #define MSGS_DG4_CRC_FMT         "CRC о %08lx ф %08lx"
 #define MSGS_DG4_CNT_FMT         "DBSN пор %u HW т8 ок %u"
 #define MSGS_DG4_HDR             "Заг "
-#define MSGS_DG4_HINT            "U/D:гортати дов.GRN:скид"
+#define MSGS_DG4_HINT            "U/D:гортати дов.Зел.:скид"
 #endif
 
 /* fix7 (2026-10-05): «Діагностика» стор. 3 -- програмна корекція 1-2 сусідніх трибітів у
@@ -154,7 +154,7 @@
 /* ui3 (2026-10-05): підтвердження видалення («[Видалити все]» і одного повідомлення). */
 #define MSGS_DEL_ALL_Q_FMT       "Видалити всі %d?"
 #define MSGS_DEL_ONE_Q           "Видалити SMS?"
-#define MSGS_HINT_YES_NO         "GREEN -- так, RED -- ні"
+#define MSGS_HINT_YES_NO         "Зел. -- так, Черв. -- ні"
 
 /* ui4: підказка біля індикатора режиму набору («абв»/«АБВ»/«ABC»/«abc»/«123»). */
 #define MSGS_HINT_MODE           "#:режим"

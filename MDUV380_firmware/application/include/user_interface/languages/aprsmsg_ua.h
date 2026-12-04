@@ -28,7 +28,7 @@
 #define APRSMSG_H_NEW         "Нове повідомлення"
 #define APRSMSG_H_IN          "Вхідні %u/%u"      /* R19 Е2: НЕпрочитані / усього вхідних (n збігається з числом біля іконки-конверта; у R18 було «прочитані») */
 #define APRSMSG_H_OUT         "Надіслані %u"      /* R18: усього записів «Надіслані» (було: черга передачі -- після відправки завжди 0) */
-#define APRSMSG_H_HINT        "GREEN:вибір RED:назад"
+#define APRSMSG_H_HINT        "Зел.:вибір Черв.:назад"
 
 /* ---- слова стану вихідного повідомлення (у рядку списку -- 9 символів) ---- */
 #define APRSMSG_ST_WAIT       "чекає"
@@ -38,23 +38,23 @@
 
 /* ---- список ---- */
 #define APRSMSG_L_EMPTY       "Повідомлень нема"
-#define APRSMSG_L_HINT_S      "GREEN:читати RED:назад"   /* R13: екран без «Режиму APRS» -- сторінок нема */
+#define APRSMSG_L_HINT_S      "Зел.:читати Черв.:назад"   /* R13: екран без «Режиму APRS» -- сторінок нема */
 #define APRSMSG_L_NOTIME      "--"
 
 /* ---- читання ---- */
 #define APRSMSG_R_FROM        "Від: %s"
 #define APRSMSG_R_TO          "Кому: %s"
-#define APRSMSG_R_HINT        "GREEN:відповісти RED:назад"
+#define APRSMSG_R_HINT        "Зел.:відпов Черв.:назад"
 
 /* ---- набір ---- */
 #define APRSMSG_C_CALL        "Кому (позивний):"
 #define APRSMSG_C_CALL_HINT   "A-Z,0-9,-SSID D:літери"
-#define APRSMSG_C_CALL_KEYS   "GREEN:далі RED:скасув."
+#define APRSMSG_C_CALL_KEYS   "Зел.:далі Черв.:скасув."
 #define APRSMSG_C_TO          "Кому: %s"
 #define APRSMSG_C_LEFT        "Лишилось: %u Б"
 #define APRSMSG_C_MODE_HINT   "#:режим"
 #define APRSMSG_C_HINT1       "D:літери  L:стерти"
-#define APRSMSG_C_HINT2       "GREEN:надіслати RED:назад"
+#define APRSMSG_C_HINT2       "Зел.:надіслати Черв.:назад"
 /* шпаргалка розкладки (D на екрані набору) -- та сама, що в «Повідомленнях» DMR (uiSmsKeys.c) */
 #define APRSMSG_K_TITLE       "Розкладка: %s"
 #define APRSMSG_K_BACK        "будь-яка клавіша: назад"
@@ -70,8 +70,8 @@
 #define APRSMSG_Q_ONE         "Видалити?"
 #define APRSMSG_Q_ALL         "Видалити всі?"
 #define APRSMSG_Q_COUNT       "Записів: %u"
-#define APRSMSG_Q_HINT        "GREEN:так RED:ні"
-#define APRSMSG_L_HINT_D      "GREEN:чит. SK2+GREEN:вид."   /* R19 Е1: список займає 6 стокових рядків -- одна об'єднана підказка (було два рядки) */
+#define APRSMSG_Q_HINT        "Зел.:так Черв.:ні"
+#define APRSMSG_L_HINT_D      "Зел.:чит. SK2+Зел.:вид."   /* R19 Е1: список займає 6 стокових рядків -- одна об'єднана підказка (було два рядки) */
 
 /* ---- R98-MSG1: вигляд «SMS DMR» (APRS_MSG1_UI, menuAprsMode.c); тексти -- ті самі, що в messages_ua.h ---- */
 #define APRSMSG_T_IN          "Вхідні"                    /* заголовок читання «Вхідні 3/9» (позиція/усього) */
@@ -80,9 +80,9 @@
 #define APRSMSG_R1_TO         "Кому"                      /* «Кому CALL стан {NN» (як MSGS_TO) */
 #define APRSMSG_L_DELALL      "[Видалити все]"            /* останній пункт списку (як MSGS_DELETE_ALL) */
 #define APRSMSG_L_EMPTY1      "(порожньо)"                /* порожній список, великий шрифт (як MSGS_EMPTY) */
-#define APRSMSG_L_BACK        "RED:назад"                 /* під ним (як MSGS_HINT_BACK) */
-#define APRSMSG_R_HINT_IN     "SK2+GRN:вид GRN:відпов"    /* підказка читання вхідного (як MSGS_HINT_INBOX_ITEM) */
-#define APRSMSG_R_HINT_OUT    "SK2+GRN:вид GRN:ще раз"    /* надісланого (як MSGS_HINT_SENT_ITEM) */
+#define APRSMSG_L_BACK        "Черв.:назад"                 /* під ним (як MSGS_HINT_BACK) */
+#define APRSMSG_R_HINT_IN     "SK2+Зел.:вид Зел.:відпов"    /* підказка читання вхідного (як MSGS_HINT_INBOX_ITEM) */
+#define APRSMSG_R_HINT_OUT    "SK2+Зел.:вид Зел.:ще раз"    /* надісланого (як MSGS_HINT_SENT_ITEM) */
 #define APRSMSG_TITLE_RESEND  "Ще раз"                    /* заголовок набору після GREEN на надісланому */
 
 #endif /* USER_INTERFACE_LANGUAGES_APRSMSG_UA_H_ */

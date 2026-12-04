@@ -14,4 +14,9 @@
 
 #define AESK_DET_LABEL_SHORT  "Ключ"   /* R65A: короткий підпис рядка ключа в «Деталях каналу», коли в ключа є ім'я (з «Шифр. TX» ім'я не вміщається в 16 символів) */
 
+/* R125-FIX1: підказки екрана ручного введення ключа (menuAESKeys.c, FONT_SIZE_1 -- до 26 символів); U/D, L/R не міняємо. Нове -- останнім у файлі. */
+#define AESK_HEX_HINT1        "U/D:0-F  L/R:зсув"
+#define AESK_HEX_HINT2        "0-9 ввід  Зел.:зберегти"
+#define AESK_HEX_HINT3        "Черв.:скасувати"
+
 #endif /* USER_INTERFACE_LANGUAGES_AESKEYS_UA_H_ */

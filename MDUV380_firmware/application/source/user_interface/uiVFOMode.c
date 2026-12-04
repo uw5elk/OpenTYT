@@ -46,7 +46,6 @@
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/spectrum_ua.h"   // R125-SPECTRUM: екран налаштувань спектра (cp1251)
 #else
-#define SPS_TITLE          "Spectrum settings"
 #define SPS_HINT           "GRN save  RED back"
 #define SPS_MODE           "Span"
 #define SPS_MODE_CENTRE    "Centre"
@@ -116,6 +115,8 @@ static void vfoSweepNoiseAddColumn(uint8_t mean);
 static void vfoSweepTune(uint32_t f);
 static uint32_t vfoSweepSignalEntry(uint32_t centre);
 static void vfoSweepDrawListenTime(bool clear);
+static void vfoSweepDrawSmeter(bool clear, bool render);
+static void vfoSweepSmeterTick(void);
 static void vfoSweepCfgLoad(void);
 static bool vfoScanLimitsNormalise(int *fLower, int *fUpper);
 #endif
@@ -447,6 +448,13 @@ static const uint8_t  VFO_SWEEP_MAX_S[]   = { 0, 5, 10, 15, 30, 60 };   // 0 -- 
 #define VFO_SWEEP_SHOWN_NONE       0xFF
 static uint32_t vfoSweepListenStartMs = 0;
 static uint8_t  vfoSweepListenShownS = VFO_SWEEP_SHOWN_NONE;
+// R125-FIX1: S-метр сигналу, що слухаємо («Від–До»: на місці великої частоти VFO). Код: 0..9 -- S0..S9, 10..15 -- S9+10..S9+60; -1 -- порожньо.
+#define VFO_SWEEP_SM_NONE          (-1)
+#define VFO_SWEEP_SM_PERIOD_MS     300
+static int8_t   vfoSweepSmCode = VFO_SWEEP_SM_NONE;
+static uint32_t vfoSweepSmNextMs = 0;
+static int32_t  vfoSweepSmSum = 0;
+static uint16_t vfoSweepSmCnt = 0;
 //
 // Налаштування з блока 20 (CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG, 4 Б): [0] версія 1; [1] біти 0-3 -- індекс мін., 4-7 -- макс.;
 // [2] біт 0 -- «Від–До»; [3] резерв 0. Нема блока / інша версія / індекс поза межами -- типові (= поведінка R123).
@@ -1104,10 +1112,20 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 				{
 					if (!isTransmitting)
 					{
-						uiUtilityDisplayFrequency(((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) ? DISPLAY_Y_POS_TX_FREQ : DISPLAY_Y_POS_RX_FREQ),
-								false, (selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_RX),
-								(uiDataGlobal.reverseRepeaterVFO ? currentChannelData->txFreq : currentChannelData->rxFreq), true,
-								(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SCAN), 0);
+#if defined(ENABLE_FAST_SCAN)
+						if ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) && vfoSweepRangeActive)
+						{
+							// R125-FIX1: «Від–До» -- велика частота VFO нічого не означає; на її місці S-метр (лише поки слухаємо)
+							vfoSweepDrawSmeter(false, false);
+						}
+						else
+#endif
+						{
+							uiUtilityDisplayFrequency(((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) ? DISPLAY_Y_POS_TX_FREQ : DISPLAY_Y_POS_RX_FREQ),
+									false, (selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_RX),
+									(uiDataGlobal.reverseRepeaterVFO ? currentChannelData->txFreq : currentChannelData->rxFreq), true,
+									(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SCAN), 0);
+						}
 #if defined(ENABLE_FAST_SCAN)
 						if (screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP)
 						{
@@ -3872,7 +3890,9 @@ static void vfoSweepSettingsDraw(void)
 	displayFillRect(0, VFO_SWEEP_SET_TITLE_Y, DISPLAY_SIZE_X, 9, false);
 #endif
 	displayThemeApply(THEME_ITEM_FG_MENU_NAME, THEME_ITEM_BG);
-	displayPrintCentered((VFO_SWEEP_SET_TITLE_Y + 1), SPS_TITLE, FONT_SIZE_1);
+	// R125-FIX1: угорі -- «VFO A» / «VFO B» (чиї межі vfoScanLow/High редагуються), а не назва екрана
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "VFO %c", (char)('A' + nonVolatileSettings.currentVFONumber));
+	displayPrintCentered((VFO_SWEEP_SET_TITLE_Y + 1), buffer, FONT_SIZE_1);
 
 	for (uint8_t i = 0; i < VFO_SWEEP_SET_NUM; i++)
 	{
@@ -3928,6 +3948,10 @@ static void vfoSweepStartListening(uint32_t f)
 	vfoSweepLastFoundFreq = f;
 	vfoSweepListenStartMs = ticksGetMillis();   // R125: для макс. часу
 	vfoSweepListenShownS = VFO_SWEEP_SHOWN_NONE;
+	vfoSweepSmCode = VFO_SWEEP_SM_NONE;   // R125-FIX1: S-метр -- з першого ж тіку
+	vfoSweepSmSum = 0;
+	vfoSweepSmCnt = 0;
+	vfoSweepSmNextMs = ticksGetMillis();
 
 	if (trxGetMode() == RADIO_MODE_DIGITAL)
 	{
@@ -4079,6 +4103,8 @@ static bool vfoSweepDetect(uint8_t level)
 /* R120-SPECTRUM: тік прослуховування (раз на VFO_SWEEP_STEP_TIME): рівень >= порогу -- хвіст заново; хвіст минув -- кінець. */
 static void vfoSweepListenTick(uint8_t level)
 {
+	vfoSweepSmeterTick();   // R125-FIX1: S-метр у «Від–До» (середнє за ~300 мс)
+
 	if (level >= vfoSweepThreshold)
 	{
 		ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]);   // R125: мін. час = хвіст
@@ -4146,6 +4172,93 @@ static void vfoSweepDrawListenTime(bool clear)
 	displayRenderRows((VFO_SWEEP_TIME_Y / 8), ((VFO_SWEEP_TIME_Y / 8) + 1));
 }
 
+/* R125-FIX1: код S-одиниці за dBm -- зі стокових порогів SMETER_* (uiGlobals.h): S0..S9 -- 4 дБ на одиницю від SMETER_S0,
+ * понад S9 -- кроки по 10 дБ (SMETER_S9_10 - SMETER_S9) до S9+60. Шкалу не дублюємо і не міняємо. */
+static int8_t vfoSweepSmeterCode(int dbm)
+{
+	if (dbm >= SMETER_S9)
+	{
+		int over = ((dbm - SMETER_S9) / (SMETER_S9_10 - SMETER_S9));
+
+		return (int8_t)(9 + ((over > 6) ? 6 : over));
+	}
+
+	if (dbm <= SMETER_S0)
+	{
+		return 0;
+	}
+
+	return (int8_t)((dbm - SMETER_S0) / (SMETER_S1 - SMETER_S0));
+}
+
+/* R125-FIX1: «S7», «S9», «S9+10» ... або порожньо. Лише «Від–До» (у «Центрі» лишається велика частота VFO). Не частіше
+ * разу на VFO_SWEEP_SM_PERIOD_MS: малюється нижче за рядок «0:07/0:30», на місці частоти VFO. */
+static void vfoSweepDrawSmeter(bool clear, bool render)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	if (clear)
+	{
+		vfoSweepSmCode = VFO_SWEEP_SM_NONE;
+	}
+
+	if (vfoSweepRangeActive == false)
+	{
+		return;
+	}
+
+	displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
+
+	if (vfoSweepSmCode != VFO_SWEEP_SM_NONE)
+	{
+		if (vfoSweepSmCode <= 9)
+		{
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "S%d", (int)vfoSweepSmCode);
+		}
+		else
+		{
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "S9+%d", (int)((vfoSweepSmCode - 9) * (SMETER_S9_10 - SMETER_S9)));
+		}
+
+		displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
+		displayPrintCentered(DISPLAY_Y_POS_TX_FREQ, buffer, FONT_SIZE_3);
+		displayThemeResetToDefault();
+	}
+
+	if (render)
+	{
+		displayRenderRows((DISPLAY_Y_POS_TX_FREQ / 8), ((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT + 7) / 8));
+	}
+}
+
+/* R125-FIX1: тік прослуховування -- накопичуємо dBm, раз на VFO_SWEEP_SM_PERIOD_MS показуємо середнє (rssi_ct_u=1 дає «рвані»
+ * відліки; миготіння кожні 6 мс нічого не дає). Перемальовуємо лише коли код змінився. */
+static void vfoSweepSmeterTick(void)
+{
+	if ((vfoSweepRangeActive == false) || (vfoSweepListening == false))
+	{
+		return;
+	}
+
+	vfoSweepSmSum += trxGetRSSIdBm(RADIO_DEVICE_PRIMARY);
+	vfoSweepSmCnt++;
+
+	if (ticksGetMillis() >= vfoSweepSmNextMs)
+	{
+		int8_t code = vfoSweepSmeterCode((int)(vfoSweepSmSum / (int32_t)vfoSweepSmCnt));
+
+		vfoSweepSmSum = 0;
+		vfoSweepSmCnt = 0;
+		vfoSweepSmNextMs = (ticksGetMillis() + VFO_SWEEP_SM_PERIOD_MS);
+
+		if (code != vfoSweepSmCode)
+		{
+			vfoSweepSmCode = code;
+			vfoSweepDrawSmeter(false, true);
+		}
+	}
+}
+
 /* R120-SPECTRUM: кінець прослуховування -- звук вимкнено, режим (DMR) і субтон VFO повернено, огляд іде далі з тієї самої
  * точки (стан і так SCAN_STATE_SCANNING; наступний тік перечитає поточну частоту). */
 static void vfoSweepStopListening(void)
@@ -4159,6 +4272,7 @@ static void vfoSweepStopListening(void)
 		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
 		LedWrite(LED_GREEN, 0);
 		vfoSweepDrawListenTime(true);   // R125
+		vfoSweepDrawSmeter(true, true);   // R125-FIX1: S-рядок порожній, коли не слухаємо
 		bool r125Retune = (vfoSweepListenModeSwitched == false);   // R125: FM-VFO -- слухали центр, назад на точку огляду
 
 		if (vfoSweepListenModeSwitched)
@@ -5834,6 +5948,9 @@ static void sweepScanInit(void)
 	vfoSweepNoiseReset();
 	vfoSweepNoiseColSum = 0;
 	vfoSweepListenShownS = VFO_SWEEP_SHOWN_NONE;
+	vfoSweepSmCode = VFO_SWEEP_SM_NONE;   // R125-FIX1
+	vfoSweepSmSum = 0;
+	vfoSweepSmCnt = 0;
 	vfoSweepCfgLoad();
 	vfoSweepRangeSetup();
 	uiDataGlobal.Scan.sweepSampleIndex = 0;
