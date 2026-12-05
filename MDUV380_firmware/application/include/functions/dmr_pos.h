@@ -69,6 +69,26 @@ void     dmrPosCfgSave(void);
 uint8_t  dmrPosArsState(void);        /* DMR_POS_ARS_* */
 uint8_t  dmrPosReqState(void);        /* DMR_POS_REQ_* */
 uint16_t dmrPosServerIntervalS(void); /* інтервал, який просить сервер (0 -- запиту нема) */
+
+/* R127-FIX1 (рішення 10): постійна діагностика групи «DMR-маяк».
+ *  tx   -- пакетів ARS + LRRP поставлено в ефір (насичення 255);
+ *  fail -- невдач: dmrSmsSendUdp повернула помилку АБО ARS не вдалося відправити за вікно спроби (30 с, 1, 2, 4, 8 хв, 60 с) -- насичення 255;
+ *  why  -- остання причина, з якої пакет, що мав іти, затримано / не пішов: біти 0-3 DMR_POS_WHY_*, біти 4-7 -- модуль коду помилки (для _ERR);
+ *  rx   -- остання датаграма нам на 4005/4001: DMR_POS_RX_*, біт 7 -- відкинуто (не від ID сервера або служба на паузі); peer -- її відправник. */
+#define DMR_POS_WHY_NONE         0U
+#define DMR_POS_WHY_BUSY         1U   /* шлях даних зайнятий: чужі дані в каналі, квитанція/запис SMS */
+#define DMR_POS_WHY_VOICE        2U   /* у каналі чути голос */
+#define DMR_POS_WHY_TX           3U   /* іде наша передача */
+#define DMR_POS_WHY_BAT          4U   /* низький заряд */
+#define DMR_POS_WHY_ERR          5U   /* dmrSmsSendUdp повернула помилку (код -- у старших бітах) */
+#define DMR_POS_RX_NONE          0U
+#define DMR_POS_RX_ACK           1U   /* ARS: прийнято */
+#define DMR_POS_RX_REFUSED       2U   /* ARS: відмова */
+#define DMR_POS_RX_QUERY         3U   /* ARS: Query */
+#define DMR_POS_RX_LRRP          4U   /* запит LRRP */
+#define DMR_POS_RX_OTHER         5U   /* інше / не розібрано */
+#define DMR_POS_RX_DROPPED       0x80U
+void     dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint32_t *peer);
 #endif
 
 #endif /* _OPENGD77_DMR_POS_H_ */

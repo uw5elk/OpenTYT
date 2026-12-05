@@ -1833,12 +1833,16 @@ int dmrSmsRxExchangeActive(uint32_t idleMs)
 #endif
 
 #if defined(DMR_POS)
-/* R127-DMRPOS: чи можна службі маяка ставити пакет. 0 -- можна; 1 -- зайнято: data-burst був менше ніж idleMs тому (хтось передає дані),
+/* R127-FIX1: тиша для маяка міряється лише за блоками ДАНИХ (заголовок / rate-1/2 / rate-3/4, dmrSmsRxBurst), а не за будь-яким data-sync burst-ом
+ * (s_lastRxBurstMs). На ретрансляторі вільний таймслот, поки ретранслятор у ефірі (розмова на іншому TS, hang time), заповнено burst-ами Idle
+ * (тип 9) кожні 60 мс -- за s_lastRxBurstMs канал «зайнятий» хвилинами, і ARS відкладалась без кінця (Г1). Гейт квитанції SMS не змінено. */
+static volatile uint32_t s_posLastDataMs;
+/* R127-DMRPOS: чи можна службі маяка ставити пакет. 0 -- можна; 1 -- зайнято: блок даних був менше ніж idleMs тому (хтось передає дані),
  * зібраний PDU чекає на розбір, винні квитанцію (на запит BM вона має піти РАНІШЕ за нашу відповідь), іде будь-яка наша передача даних,
- * чекає запис «Надісланих»/вхідного у флеш. Нових змінних нема -- лише наявні прапорці. */
+ * чекає запис «Надісланих»/вхідного у флеш. Нова змінна -- лише s_posLastDataMs (4 Б, R127-FIX1). */
 int dmrSmsPosBusy(uint32_t idleMs)
 {
-	uint32_t quiet = (uint32_t)(ticksGetMillis() - s_lastRxBurstMs);
+	uint32_t quiet = (uint32_t)(ticksGetMillis() - s_posLastDataMs);
 
 	return ((quiet < idleMs) || (s_rxReady != 0) || (s_ackPending != 0) || (s_pendSent != 0) || (s_pendInbox != 0) ||
 			(dmrDataTxBusy() != 0) || (dmrDataTxActive() != 0)) ? 1 : 0;
@@ -1868,6 +1872,9 @@ static void smsRxPublish(int total, uint8_t fix)
 
 void dmrSmsRxBurst(int rxDataType, const uint8_t *p)
 {
+#if defined(DMR_POS)
+	s_posLastDataMs = ticksGetMillis();   /* R127-FIX1: блок даних у каналі -- маяк почекає (dmrSmsPosBusy) */
+#endif
 	if (rxDataType == DT_DATA_HEADER)
 	{
 		/* Response header (DPF=1): link-layer ACK від адресата нашого CONFIRMED SMS.

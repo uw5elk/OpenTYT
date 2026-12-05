@@ -23,7 +23,7 @@
 #include <string.h>
 #include "functions/dmr_pos_pdu.h"
 #include "functions/dmr_sms.h"
-#include "functions/dmr_data.h"           /* dmrDataTxActive()/dmrDataTxBusy() -- відрізнити голос від передачі даних */
+#include "functions/sound.h"              /* R127-FIX1: audioAmpGetStatus() -- у каналі чути чужий голос */
 #include "functions/trx.h"
 #include "functions/ticks.h"
 #include "functions/codeplug.h"
@@ -87,8 +87,23 @@ static uint32_t s_tReg;               /* коли прийнято ARS (запа
 static uint32_t s_tRep;               /* коли пішов останній звіт */
 static uint32_t s_tPkt;               /* раніше цього -- пакетів не ставимо (10 с / 60 с після помилки / 2 с після PTT) */
 
+/* R127-FIX1 (рішення 10): постійна діагностика в групі «DMR-маяк» -- 8 Б скалярами, лічильники насичувальні */
+static uint8_t  s_dgTx;               /* пакетів ARS + LRRP поставлено в ефір */
+static uint8_t  s_dgFail;             /* невдач: помилка постановки або ARS не вдалося відправити за вікно спроби */
+static uint8_t  s_dgWhy;              /* остання причина затримки/невдачі: біти 0-3 DMR_POS_WHY_*, біти 4-7 -- код помилки dmrSmsSendUdp (модуль) */
+static uint8_t  s_dgRx;               /* остання відповідь на 4005/4001 нам: DMR_POS_RX_*, біт 7 -- відкинуто */
+static uint32_t s_dgPeer;             /* ... і від кого */
+
+#define WHY_GAP             0xFFU     /* лише пауза між власними пакетами -- не причина для показу */
+
 /* Повтори ARS без відповіді: 30 с, 1, 2, 4, 8 хв (між спробами) */
 static const uint16_t ARS_RETRY_S[5] = { 30U, 60U, 120U, 240U, 480U };
+
+/* Вікно спроби ARS: скільки чекати відповідь після спроби tries (і скільки дозволено відкладати саму спробу, R127-FIX1). */
+static uint32_t arsWaitMs(uint8_t tries)
+{
+	return (tries < 5U) ? ((uint32_t)ARS_RETRY_S[tries] * 1000U) : DP_ARS_LAST_WAIT_MS;
+}
 
 static inline int timeReached(uint32_t now, uint32_t t)
 {
@@ -171,6 +186,15 @@ void dmrPosCfgSave(void)
 	codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG, raw, DMR_POS_CFG_LEN);
 }
 
+void dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint32_t *peer)
+{
+	*tx = s_dgTx;
+	*fail = s_dgFail;
+	*why = s_dgWhy;
+	*rx = s_dgRx;
+	*peer = s_dgPeer;
+}
+
 uint8_t dmrPosArsState(void)       { return (s_st & ST_ACTIVE) ? s_ars : DMR_POS_ARS_OFF; }
 uint16_t dmrPosServerIntervalS(void) { return (s_st & ST_TRIG) ? s_srvIntS : 0U; }
 
@@ -224,24 +248,35 @@ static int paused(void)
 	return 0;
 }
 
-/* Затримка: стан лишається, просто не зараз. */
-static int holdNow(uint32_t now)
+/* Затримка: стан лишається, просто не зараз. 0 -- можна слати; інакше причина (DMR_POS_WHY_* або WHY_GAP). */
+static uint8_t holdNow(uint32_t now)
 {
-	if (!timeReached(now, s_tPkt))                                { return 1; }
-	if (trxTransmissionEnabled || trxIsTransmitting)              { return 1; }
-	if (batteryIsLowCriticalVoltage())                            { return 1; }
-	if (dmrSmsPosBusy(DP_RX_IDLE_MS))                             { return 1; }
-	return 0;
+	if (!timeReached(now, s_tPkt))                                { return WHY_GAP; }
+	if (trxTransmissionEnabled || trxIsTransmitting)              { return DMR_POS_WHY_TX; }
+	if (batteryIsLowCriticalVoltage())                            { return DMR_POS_WHY_BAT; }
+	if ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0U)       { return DMR_POS_WHY_VOICE; }   /* R127-FIX1: не говоримо поверх чужого голосу */
+	if (dmrSmsPosBusy(DP_RX_IDLE_MS))                             { return DMR_POS_WHY_BUSY; }
+	return 0U;
 }
 
+/* R127-FIX1: ідентичність каналу -- з НАЛАШТУВАНЬ каналу (частоти RX/TX, CC, TS з кодплага / VFO), а не з живого стану приймача. На ретрансляторі
+ * приймач сам перемикає TS (захоплення TS чужого виклику при вимкненому фільтрі TS, dmrMonitorCapturedTS, uiChannelMode.c) і CC (проба CC при
+ * вимкненому фільтрі CC, HR-C6000.c hrc6000SysInterruptHandler) -- кожна така зміна раніше скидала сесію (resetSession) і лічильник повторів ARS. */
 static uint32_t channelHash(void)
 {
-	uint32_t h = trxGetFrequency();
+	uint32_t h = currentChannelData->rxFreq;
 
-	h = (h * 31U) ^ ((uint32_t)trxGetDMRColourCode() << 4) ^ (uint32_t)trxGetDMRTimeSlot();
+	h = (h * 31U) ^ currentChannelData->txFreq;
+	h = (h * 31U) ^ ((uint32_t)currentChannelData->txColor << 4) ^ (uint32_t)codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_TIMESLOT_TWO);
 	h = (h * 31U) ^ trxDMRID;
 	h = (h * 31U) ^ s_cfgServer;
 	return (h != 0U) ? h : 1U;
+}
+
+static void dgFail(uint8_t why)
+{
+	if (s_dgFail < 255U) { s_dgFail++; }
+	s_dgWhy = why;
 }
 
 static void resetSession(void)
@@ -262,6 +297,14 @@ static int sendUdp(uint32_t now, uint16_t port, const uint8_t *p, int len)
 
 	s_tPkt = now + ((r == 0) ? DP_PKT_GAP_MS : DP_ERR_GAP_MS);
 	s_st &= (uint8_t)~ST_LINKACK;
+	if (r == 0)
+	{
+		if (s_dgTx < 255U) { s_dgTx++; }
+	}
+	else
+	{
+		dgFail((uint8_t)(DMR_POS_WHY_ERR | ((uint8_t)((-r) & 0x0F) << 4)));
+	}
 	return (r == 0) ? 1 : 0;
 }
 
@@ -307,10 +350,104 @@ static void sendArs(uint32_t now)
 	{
 		s_ars = DMR_POS_ARS_WAIT;
 	}
-	s_tArs = now + ((s_try < 5U) ? ((uint32_t)ARS_RETRY_S[s_try] * 1000U) : DP_ARS_LAST_WAIT_MS);
+	s_tArs = now + arsWaitMs(s_try);
 	if (s_try < 255U)
 	{
 		s_try++;
+	}
+}
+
+static uint32_t menuIntMs(void)
+{
+	return (uint32_t)dmrPosIntervalMin(s_cfgInt) * 60000U;
+}
+
+/* Інтервал звітів: за запитом сервера -- більший з (меню, сервер) (рішення 1); запасний -- меню. */
+static uint32_t reportIntMs(int trig)
+{
+	uint32_t intMs = menuIntMs();
+
+	if (trig && (((uint32_t)s_srvIntS * 1000U) > intMs))
+	{
+		intMs = (uint32_t)s_srvIntS * 1000U;   /* рішення 1: більший з двох */
+	}
+	return intMs;
+}
+
+/* Чи є що слати зараз (без урахування затримок) -- щоб причину затримки записувати лише тоді, коли вона справді щось затримує. */
+static int somethingDue(uint32_t now)
+{
+	int trig = (s_st & ST_TRIG) ? 1 : 0;
+
+	if ((s_pend & (PD_REJ | PD_START_ANS | PD_STOP_ANS | PD_IMM | PD_PTT)) != 0U)
+	{
+		return 1;
+	}
+	if (((s_pend & PD_ARS) != 0U) && timeReached(now, s_tArs))
+	{
+		return 1;
+	}
+	if (trig || fallbackActive(now))
+	{
+		return (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + reportIntMs(trig))) ? 1 : 0;
+	}
+	return 0;
+}
+
+/* Одна передача за тік; порядок: відповіді на запити -> реєстрація -> звіти. */
+static void sendDue(uint32_t now)
+{
+	if (s_pend & PD_REJ)
+	{
+		uint8_t out[DMR_POS_LRRP_MAX];
+		int withRid = (s_rejDoc & REJ_WITH_RID) ? 1 : 0;   /* задовгий id не збережено -- відповідь без нього */
+		int n = dmrPosLrrpBuildAnswer((uint8_t)(s_rejDoc & 0x7FU), withRid ? s_rid : NULL, withRid ? s_ridLen : 0, DMR_POS_RES_BAD, out);
+
+		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~PD_REJ; }
+		return;
+	}
+	if (s_pend & (PD_START_ANS | PD_STOP_ANS))
+	{
+		uint8_t out[DMR_POS_LRRP_MAX];
+		int n = dmrPosLrrpBuildAnswer((s_pend & PD_STOP_ANS) ? DMR_POS_DOC_STOP_ANSWER : DMR_POS_DOC_START_ANSWER, s_rid, s_ridLen, DMR_POS_RES_OK, out);
+
+		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~(PD_START_ANS | PD_STOP_ANS); }
+		return;
+	}
+	if (s_pend & PD_IMM)
+	{
+		if (sendReport(now, DMR_POS_DOC_IMM_REPORT, s_rid, s_ridLen)) { s_pend &= (uint8_t)~PD_IMM; }
+		return;
+	}
+	if ((s_pend & PD_ARS) && timeReached(now, s_tArs))
+	{
+		sendArs(now);
+		return;
+	}
+
+	/* Звіти: за запитом сервера -- max(меню, сервер); запасний -- меню; після PTT -- один, якщо минуло >= меню. */
+	{
+		uint32_t menuMs = menuIntMs();
+		int trig = (s_st & ST_TRIG) ? 1 : 0;
+		int fb = fallbackActive(now);
+		static const uint8_t RID_FALLBACK[4] = { 0x00U, 0x00U, 0x00U, 0x01U };
+
+		if (s_pend & PD_PTT)
+		{
+			s_pend &= (uint8_t)~PD_PTT;
+			if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))
+			{
+				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
+				return;
+			}
+		}
+		if (trig || fb)
+		{
+			if (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + reportIntMs(trig)))
+			{
+				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
+			}
+		}
 	}
 }
 
@@ -339,8 +476,10 @@ void dmrPosTick(void)
 	}
 	s_st |= ST_ACTIVE;
 
-	/* Спад PTT голосової передачі: передача без нашої передачі даних (SMS, маяк, квитанція) -- це голос. */
-	if (trxTransmissionEnabled && (dmrDataTxActive() == 0) && (dmrDataTxBusy() == 0))
+	/* Спад PTT голосової передачі. R127-FIX1: голос -- це передача з ВІДКРИТИМ екраном передачі (uiTxScreen: PTT/VOX голосу). Передача даних
+	 * (SMS, маяк, квитанція, dmr_data.c) теж ставить trxTransmissionEnabled, але екрана передачі не відкриває; ознака R127 «черга даних
+	 * порожня» хибно спрацьовувала: dmrDataTxEnd() у перериванні гасить s_dataTxActive раніше за trxTransmissionEnabled. */
+	if (trxTransmissionEnabled && (menuSystemGetCurrentMenuNumber() == UI_TX_SCREEN))
 	{
 		s_st |= ST_VOICE_TX;
 	}
@@ -393,70 +532,43 @@ void dmrPosTick(void)
 		s_try = 0U;
 	}
 
-	if (holdNow(now))
+	/* R127-FIX1: ARS, яку за вікно спроби так і не вдалося відправити (затримки, помилки постановки), рахується як спроба без відповіді. Інакше
+	 * постійне відкладення «заморожувало» лічильник повторів: «ARS: чекає» назавжди, ні «нема відп.», ні запасного звіту (Г1, R127 на залізі). */
+	if (((s_pend & PD_ARS) != 0U) && ((s_st & ST_ARS_SENT) == 0U) && timeReached(now, s_tArs + arsWaitMs(s_try)))
 	{
-		return;
-	}
-
-	/* Одна передача за тік; порядок: відповіді на запити -> реєстрація -> звіти. */
-	if (s_pend & PD_REJ)
-	{
-		uint8_t out[DMR_POS_LRRP_MAX];
-		int withRid = (s_rejDoc & REJ_WITH_RID) ? 1 : 0;   /* задовгий id не збережено -- відповідь без нього */
-		int n = dmrPosLrrpBuildAnswer((uint8_t)(s_rejDoc & 0x7FU), withRid ? s_rid : NULL, withRid ? s_ridLen : 0, DMR_POS_RES_BAD, out);
-
-		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~PD_REJ; }
-		return;
-	}
-	if (s_pend & (PD_START_ANS | PD_STOP_ANS))
-	{
-		uint8_t out[DMR_POS_LRRP_MAX];
-		int n = dmrPosLrrpBuildAnswer((s_pend & PD_STOP_ANS) ? DMR_POS_DOC_STOP_ANSWER : DMR_POS_DOC_START_ANSWER, s_rid, s_ridLen, DMR_POS_RES_OK, out);
-
-		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~(PD_START_ANS | PD_STOP_ANS); }
-		return;
-	}
-	if (s_pend & PD_IMM)
-	{
-		if (sendReport(now, DMR_POS_DOC_IMM_REPORT, s_rid, s_ridLen)) { s_pend &= (uint8_t)~PD_IMM; }
-		return;
-	}
-	if ((s_pend & PD_ARS) && timeReached(now, s_tArs))
-	{
-		sendArs(now);
-		return;
-	}
-
-	/* Звіти: за запитом сервера -- max(меню, сервер); запасний -- меню; після PTT -- один, якщо минуло >= меню. */
-	{
-		uint32_t menuMs = (uint32_t)dmrPosIntervalMin(s_cfgInt) * 60000U;
-		int trig = (s_st & ST_TRIG) ? 1 : 0;
-		int fb = fallbackActive(now);
-		static const uint8_t RID_FALLBACK[4] = { 0x00U, 0x00U, 0x00U, 0x01U };
-
-		if (s_pend & PD_PTT)
+		dgFail((s_dgWhy != DMR_POS_WHY_NONE) ? s_dgWhy : DMR_POS_WHY_BUSY);
+		if (s_try < 255U)
 		{
-			s_pend &= (uint8_t)~PD_PTT;
-			if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))
-			{
-				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
-				return;
-			}
+			s_try++;
 		}
-		if (trig || fb)
+		if (s_try > 5U)
 		{
-			uint32_t intMs = menuMs;
-
-			if (trig && (((uint32_t)s_srvIntS * 1000U) > intMs))
-			{
-				intMs = (uint32_t)s_srvIntS * 1000U;   /* рішення 1: більший з двох */
-			}
-			if (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + intMs))
-			{
-				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
-			}
+			s_pend &= (uint8_t)~(PD_ARS | PD_ARS_REFRESH);
+			s_ars = DMR_POS_ARS_NORESP;   /* далі -- запасний звіт, як після 5 повторів без відповіді */
+		}
+		else
+		{
+			s_tArs = now;                 /* нова спроба одразу, нове вікно */
 		}
 	}
+
+	if (!somethingDue(now))
+	{
+		return;
+	}
+	{
+		uint8_t why = holdNow(now);
+
+		if (why != 0U)
+		{
+			if (why != WHY_GAP)
+			{
+				s_dgWhy = why;
+			}
+			return;
+		}
+	}
+	sendDue(now);
 }
 
 void dmrPosPttReleased(void)
@@ -500,6 +612,35 @@ void dmrPosRxUdp(uint32_t peer, uint16_t port, const uint8_t *p, int len)
 	uint32_t now = ticksGetMillis();
 
 	cfgEnsure();
+	/* R127-FIX1 (рішення 10): остання відповідь нам на 4005/4001 -- від кого й що, навіть якщо далі відкинемо. */
+	{
+		uint8_t kind = DMR_POS_RX_OTHER;
+
+		if ((p != NULL) && (len > 0))
+		{
+			if (port == DMR_SMS_PORT_ARS)
+			{
+				uint8_t t, rf;
+				uint16_t m;
+
+				if (dmrPosArsParse(p, len, &t, &rf, &m))
+				{
+					kind = (t == DMR_POS_ARS_T_ACK) ? (rf ? DMR_POS_RX_REFUSED : DMR_POS_RX_ACK) : ((t == DMR_POS_ARS_T_QUERY) ? DMR_POS_RX_QUERY : DMR_POS_RX_OTHER);
+				}
+			}
+			else
+			{
+				dmrPosLrrpReq_t q;
+
+				if (dmrPosLrrpParseRequest(p, len, &q))
+				{
+					kind = DMR_POS_RX_LRRP;
+				}
+			}
+		}
+		s_dgPeer = peer;
+		s_dgRx = (uint8_t)(kind | ((((s_st & ST_ACTIVE) == 0U) || (peer != s_cfgServer)) ? DMR_POS_RX_DROPPED : 0U));
+	}
 	/* Лише від нашого сервера і лише коли служба працює (AES-канал, «Подвійний прийом» та ін. -- link-ACK уже поставлено, решта -- ні). */
 	if (((s_st & ST_ACTIVE) == 0U) || (peer != s_cfgServer) || (p == NULL) || (len <= 0))
 	{
