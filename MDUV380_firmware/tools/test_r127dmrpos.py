@@ -79,8 +79,8 @@ int trxGetDMRTimeSlot(void);
     "functions/codeplug.h": """#include <stdint.h>
 #include <stdbool.h>
 typedef enum { CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG = 13, CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG = 21 } CodeplugCustomDataType_t;
-typedef enum { CHANNEL_FLAG_RX_ONLY = 1 } ChannelFlag_t;
-typedef struct { uint8_t aes; uint8_t rxOnly; } CodeplugChannel_t;
+typedef enum { CHANNEL_FLAG_RX_ONLY = 1, CHANNEL_FLAG_TIMESLOT_TWO = 2 } ChannelFlag_t;
+typedef struct { uint8_t aes; uint8_t rxOnly; uint32_t rxFreq; uint32_t txFreq; uint8_t txColor; uint8_t ts2; } CodeplugChannel_t;
 uint8_t codeplugChannelGetFlag(CodeplugChannel_t *c, ChannelFlag_t f);
 uint8_t codeplugChannelGetAesKeySlot(CodeplugChannel_t *c);
 bool codeplugGetOpenGD77CustomDataBounded(CodeplugCustomDataType_t t, uint8_t *b, int maxLen);
@@ -100,9 +100,10 @@ bool aprsModeCfgSessionActive(void);
     "functions/dual_channel.h": "#include <stdbool.h>\n#define DUAL_CHANNEL_ENABLED 1\nbool dcIsEnabled(void);\n",
     "crypto/dmr_aes.h": "#define DMR_AES_MAX_KEYS 16\n",
     "crypto/dmr_aes_hook.h": "int dmrAesEnsureCustomDataRegion(void);\n",
-    "user_interface/menuSystem.h": "enum { UI_VFO_MODE = 1, UI_CPS = 7 };\nint menuSystemGetCurrentMenuNumber(void);\n",
+    "user_interface/menuSystem.h": "enum { UI_VFO_MODE = 1, UI_CPS = 7, UI_TX_SCREEN = 9 };\nint menuSystemGetCurrentMenuNumber(void);\n",
     "user_interface/uiGlobals.h": "#include <stdbool.h>\ntypedef struct { struct { bool active; } Scan; } uiDataGlobal_t;\nextern uiDataGlobal_t uiDataGlobal;\n",
     "user_interface/uiUtilities.h": "#include <stdint.h>\ntypedef uint32_t time_t_custom;\ntime_t_custom getRtcTime_custom(void);\n",
+    "functions/sound.h": "#include <stdint.h>\n#define AUDIO_AMP_CHANNEL_RF (1 << 1)\nuint8_t audioAmpGetStatus(void);\n",
     "interfaces/batteryAndPowerManagement.h": "#include <stdbool.h>\nbool batteryIsLowCriticalVoltage(void);\n",
 }
 
@@ -124,6 +125,7 @@ HARNESS = r'''
 #include "functions/dmr_sms.h"
 #include "interfaces/batteryAndPowerManagement.h"
 #include "crypto/dmr_aes_hook.h"
+#include "functions/sound.h"
 
 /* ---- світ ---- */
 static uint32_t W_now = 1000;
@@ -146,7 +148,9 @@ int trxGetMode(void) { return W_mode; }
 uint32_t trxGetFrequency(void) { return trxTransmissionEnabled ? (W_freq + 7600000U) : W_freq; }   /* як trx.c: під час передачі -- частота TX */
 uint8_t trxGetDMRColourCode(void) { return (uint8_t)W_cc; }
 int trxGetDMRTimeSlot(void) { return (int)W_ts; }
-uint8_t codeplugChannelGetFlag(CodeplugChannel_t *c, ChannelFlag_t f) { return (f == CHANNEL_FLAG_RX_ONLY) ? c->rxOnly : 0; }
+uint8_t codeplugChannelGetFlag(CodeplugChannel_t *c, ChannelFlag_t f) { return (f == CHANNEL_FLAG_RX_ONLY) ? c->rxOnly : ((f == CHANNEL_FLAG_TIMESLOT_TWO) ? c->ts2 : 0); }
+static int W_amp;
+uint8_t audioAmpGetStatus(void) { return W_amp ? AUDIO_AMP_CHANNEL_RF : 0; }
 uint8_t codeplugChannelGetAesKeySlot(CodeplugChannel_t *c) { return c->aes; }
 bool codeplugGetOpenGD77CustomDataBounded(CodeplugCustomDataType_t t, uint8_t *b, int m)
 { if ((t != CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG) || !W_blkValid) return false; memcpy(b, W_blk, (size_t)((m < 8) ? m : 8)); return true; }
@@ -199,7 +203,7 @@ static void registered(void)
 	run(4000);
 	rx(4005, "0002BF01");
 }
-static void voice(uint32_t ms) { trxTransmissionEnabled = 1; run(ms); trxTransmissionEnabled = 0; }
+static void voice(uint32_t ms) { int m = W_menu; W_menu = UI_TX_SCREEN; trxTransmissionEnabled = 1; run(ms); trxTransmissionEnabled = 0; W_menu = m; }   /* голос -- з екраном передачі (R127-FIX1) */
 
 int main(int argc, char **argv)
 {
@@ -245,13 +249,13 @@ int main(int argc, char **argv)
 	}
 	else if (!strcmp(s, "S10")) {
 		enable(1); registered(); run(4500); rx(4001, "090C22047FFFFFFF54625734313C"); run(60000);
-		printf("MARK ch t=%u\n", (unsigned)W_now); W_freq = 43850000; run(20000); st("ch");
+		printf("MARK ch t=%u\n", (unsigned)W_now); W_ch.rxFreq = W_ch.txFreq = 43850000; run(20000); st("ch");
 		rx(4005, "0002BF01"); run(30000);
 		printf("MARK knob t=%u\n", (unsigned)W_now);
-		for (int i = 0; i < 10; i++) { W_freq += 12500; run(1000); }
+		for (int i = 0; i < 10; i++) { W_ch.rxFreq += 12500; W_ch.txFreq += 12500; run(1000); }
 		printf("MARK knob_end t=%u\n", (unsigned)W_now); run(30000);
-		printf("MARK ts t=%u\n", (unsigned)W_now); W_ts = 2; run(20000);
-		printf("MARK cc t=%u\n", (unsigned)W_now); W_cc = 7; run(20000); st("end");
+		printf("MARK ts t=%u\n", (unsigned)W_now); W_ch.ts2 = 1; run(20000);
+		printf("MARK cc t=%u\n", (unsigned)W_now); W_ch.txColor = 7; run(20000); st("end");
 	}
 	else if (!strcmp(s, "S11")) {
 		uint8_t f, i; uint32_t sv;
@@ -286,7 +290,7 @@ int main(int argc, char **argv)
 		rx(4001, "090C22047FFFFFFF54625734313C"); run(15UL * 60000UL);
 		printf("MARK stop t=%u\n", (unsigned)W_now); rx(4001, "0F0622047FFFFFFF"); run(25UL * 60000UL); st("end");
 	}
-	else if (!strcmp(s, "S14")) { enable(1); registered(); run(20000); rx(4005, "0002FF00"); run(40UL * 60000UL); st("ref"); printf("MARK ch t=%u\n", (unsigned)W_now); W_freq += 25000; run(20000); st("end"); }
+	else if (!strcmp(s, "S14")) { enable(1); registered(); run(20000); rx(4005, "0002FF00"); run(40UL * 60000UL); st("ref"); printf("MARK ch t=%u\n", (unsigned)W_now); W_ch.rxFreq += 25000; W_ch.txFreq += 25000; run(20000); st("end"); }
 	else if (!strcmp(s, "S15")) { enable(1); registered(); run(20000); rxFrom(2550314U, 4001, "050822047FFFFFFF5152"); rxFrom(2550314U, 4005, "000174"); run(30000); st("end"); }
 	return 0;
 }
@@ -313,7 +317,7 @@ def parse(out):
 
 
 class Build:
-    def __init__(self, pos_c=None, pdu_c=None, tag=""):
+    def __init__(self, pos_c=None, pdu_c=None, tag="", harness=None):
         self.ok = False
         self.t = tempfile.mkdtemp(prefix="r127_")
         st = os.path.join(self.t, "stub")
@@ -330,7 +334,7 @@ class Build:
             f.write(pdu_c if pdu_c is not None else rd(os.path.join(SRC, "functions", "dmr_pos_pdu.c")))
         h = os.path.join(self.t, "h.c")
         with open(h, "w", encoding="utf-8") as f:
-            f.write(HARNESS)
+            f.write(harness if harness is not None else HARNESS)
         self.exe = os.path.join(self.t, "h")
         cmd = ["gcc", "-std=gnu11", "-O1", "-Wall", "-Wno-unused-function", "-I", st, "-I", INC,
                "-DENABLE_DMR_POS", "-DENABLE_DMR_DATA", "-DENABLE_AES", "-DENABLE_APRS_RX", "-DLANGUAGE_BUILD_UKRAINIAN",
@@ -566,7 +570,8 @@ def static_checks():
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"^CONFIGS=\(.* DMRPOS DMRPOSEN DMRPOSBARE[ )]", sc, re.M) is not None, "Ст8: syntax_check -- DMRPOS/DMRPOSEN/DMRPOSBARE")
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ }" in menu, "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику)")
+    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX }" in menu,
+          "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + 3 рядки діагностики R127-FIX1")
     check(menu.count("dmrPosCfgSave();") >= 2, "Ст10: блок 21 пишеться при виході з групи й з «Налаштувань»")
     am = rd(os.path.join(SRC, "applicationMain.c"))
     i_rx = am.index("dmrSmsRxTick();")
@@ -596,8 +601,8 @@ MUTANTS_POS = [
      "if ((k >= 1U) && (k < DMR_AES_MAX_KEYS))                  { return 1; }",
      "if ((k >= 1U) && (k < 1U))                  { return 1; }"),
     ("повтори ARS без подвоєння (усі по 30 с)",
-     "s_tArs = now + ((s_try < 5U) ? ((uint32_t)ARS_RETRY_S[s_try] * 1000U) : DP_ARS_LAST_WAIT_MS);",
-     "s_tArs = now + ((s_try < 5U) ? 30000U : DP_ARS_LAST_WAIT_MS);"),
+     "return (tries < 5U) ? ((uint32_t)ARS_RETRY_S[tries] * 1000U) : DP_ARS_LAST_WAIT_MS;",
+     "return (tries < 5U) ? 30000U : DP_ARS_LAST_WAIT_MS;"),
     ("без правила 10 с",
      "s_tPkt = now + ((r == 0) ? DP_PKT_GAP_MS : DP_ERR_GAP_MS);",
      "s_tPkt = now + ((r == 0) ? 100U : DP_ERR_GAP_MS);"),
@@ -607,9 +612,6 @@ MUTANTS_POS = [
     ("після PTT без перевірки інтервалу меню",
      "if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))",
      "if (trig || fb)"),
-    ("зміна частоти під час передачі = зміна каналу",
-     "	if (trxTransmissionEnabled == false)\n	{\n		uint32_t h = channelHash();",
-     "	{\n		uint32_t h = channelHash();"),
     ("запит від будь-кого",
      "|| (peer != s_cfgServer) ||", "||"),
 ]

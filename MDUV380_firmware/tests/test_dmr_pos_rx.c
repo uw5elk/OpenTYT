@@ -380,6 +380,27 @@ int main(void)
 		CHECK(s_posAcked == 0, "9: квитанції не чекали -- dmrPosTxAcked() не викликано");
 	}
 
+	/* 10. R127-FIX1: тиша для маяка -- лише за блоками даних. Burst-и Idle (тип 9), CSBK, заголовки голосу ретранслятора, що йдуть кожні 60 мс,
+	 * маяк не блокують; блок даних (заголовок / rate-1/2 / rate-3/4) -- блокує на 1,5 с. */
+	{
+		int busyIdle = 0;
+		mainLoopFor(3000);
+		for (int i = 0; i < 100; i++)
+		{
+			dmrSmsRxDiagBurst((i & 1) ? 9 : 3, 1);     /* Idle / CSBK вільного таймслота ретранслятора */
+			mainLoopFor(SLOT_MS);
+			busyIdle |= dmrSmsPosBusy(1500);
+		}
+		CHECK(busyIdle == 0, "10: 6 с burst-ів Idle/CSBK ретранслятора -- для маяка канал вільний");
+		dmrSmsRxDiagBurst(7, 1);
+		dmrSmsRxBurst(7, BLK[0]);
+		dmrSmsRxReset();
+		mainLoopFor(100);
+		CHECK(dmrSmsPosBusy(1500) == 1, "10: блок даних у каналі -- зайнято");
+		mainLoopFor(1500);
+		CHECK(dmrSmsPosBusy(1500) == 0, "10: через 1,5 с після блоку даних -- знову вільно");
+	}
+
 	printf("%s (%d FAIL)\n", fails ? "ПРОВАЛ" : "OK", fails);
 	return fails ? 1 : 0;
 }
