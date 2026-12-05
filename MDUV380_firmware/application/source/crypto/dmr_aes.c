@@ -591,6 +591,13 @@ int dmr_sms_text_from_plaintext(const uint8_t *pdu, int pdu_len, char *out, int 
     int i, n = 0, iptot, tend;
     if (pdu_len < 32 || out_max <= 0) return -1;
     if ((pdu[0] >> 4) != 4 || pdu[9] != 0x11) return -1;   /* not IPv4/UDP */
+    {
+        /* R127-DMRPOS: текст -- лише з порту TMS 4007 (MOTOTRBO, TYT DMRA). 5016 (TMS Hytera) лишається прийнятим,
+         * як і до R127 (раніше порт не перевірявся зовсім) -- бриф його не чіпає. ARS 4005, LRRP 4001 та
+         * будь-який інший порт -- не SMS (раніше збиралися б у «сміттєвий» текст). */
+        uint16_t dport = (uint16_t)(((uint16_t)pdu[22] << 8) | pdu[23]);
+        if ((dport != 4007U) && (dport != 5016U)) return -1;
+    }
     iptot = ((int)pdu[2] << 8) | pdu[3];                   /* IP packet length */
     if (iptot > pdu_len) { iptot = pdu_len; }
     tend = iptot;                                          /* text runs [38, IP packet end) */

@@ -134,6 +134,7 @@ static int buildPdu(const char *cp, int shifted, uint8_t *pdu)
 	}
 	if (shifted) { pdu[p++] = 0x00; }
 	pdu[0] = 0x45; pdu[9] = 0x11;
+	pdu[22] = 0x0F; pdu[23] = 0xA7;   /* R127-DMRPOS: UDP-порт адресата 4007 -- текст лише з порту SMS */
 	pdu[2] = (uint8_t)(p >> 8); pdu[3] = (uint8_t)p;
 	return p;
 }

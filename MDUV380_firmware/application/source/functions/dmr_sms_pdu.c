@@ -83,10 +83,67 @@ int dmrSmsPduHdrCrcOk(const uint8_t p12[12], uint16_t mask)
 
 /* ============================ відкритий текст ============================ */
 /* IPv4/UDP/TMS відкритий текст у out (>=160 Б). Повертає довжину. */
+/* R127-DMRPOS: IPv4/UDP навколо довільного навантаження (TMS, ARS, LRRP). Порти src = dst = port. Байти -- ТІ САМІ, що
+ * раніше будував dmrSmsPduBuildPlaintext для TMS (контрольна сума UDP рахується прямо по out, без копій на стеку:
+ * псевдозаголовок -- 12 Б, парний, тож сума по частинах = сума по склеєних байтах). out -- щонайменше 28 + plen Б. */
+static uint32_t cksumAdd(uint32_t s, const uint8_t *b, int len)
+{
+	for (int i = 0; i < len; i += 2)
+	{
+		s += ((uint32_t)b[i] << 8) | ((i + 1 < len) ? b[i + 1] : 0);
+	}
+	return s;
+}
+
+int dmrSmsPduBuildIpUdp(const uint8_t *payload, int plen, uint32_t src, uint32_t dst, int group,
+                        uint16_t port, uint16_t ipid, uint8_t *out)
+{
+	int udpLen = 8 + plen;
+	/* MotoTRBO CAI IP = prefix.<id[23:16]>.<id[15:8]>.<id[7:0]> — the FULL 24-bit DMR ID/TG.
+	 * (Byte 1 was hardcoded 0x00, truncating to 16 bits; correct only for ids <= 65535, wrong
+	 * for real 7-digit DMR ids.) src = individual radio (12.x.x.x), group dst = 225.x.x.x.
+	 * ui4: приватний dst -- теж 12.x.x.x, як шле стокова (запис BBD_0004: 12.38.234.41 ->
+	 * 12.38.234.15); раніше dst завжди був 225.x. Псевдозаголовок UDP бере той самий dstIp. */
+	uint8_t srcIp[4] = { 0x0C, (uint8_t)(src >> 16), (uint8_t)(src >> 8), (uint8_t)src };
+	uint8_t dstIp[4] = { group ? 0xE1 : 0x0C, (uint8_t)(dst >> 16), (uint8_t)(dst >> 8), (uint8_t)dst };
+	uint8_t *udp = out + 20;
+
+	udp[0] = (uint8_t)(port >> 8); udp[1] = (uint8_t)port;
+	udp[2] = (uint8_t)(port >> 8); udp[3] = (uint8_t)port;
+	udp[4] = (uint8_t)(udpLen >> 8); udp[5] = (uint8_t)udpLen; udp[6] = 0; udp[7] = 0;
+	if (plen > 0) { memmove(udp + 8, payload, (size_t)plen); }
+
+	/* UDP checksum (pseudo-header) */
+	{
+		uint8_t pseudo[12];
+		uint32_t s;
+		memcpy(pseudo, srcIp, 4);
+		memcpy(pseudo + 4, dstIp, 4);
+		pseudo[8] = 0; pseudo[9] = 0x11;
+		pseudo[10] = (uint8_t)(udpLen >> 8); pseudo[11] = (uint8_t)udpLen;
+		s = cksumAdd(cksumAdd(0, pseudo, 12), udp, udpLen);
+		while (s >> 16) { s = (s & 0xFFFF) + (s >> 16); }
+		uint16_t uc = (uint16_t)(~s & 0xFFFF);
+		if (uc == 0) { uc = 0xFFFF; }
+		udp[6] = (uint8_t)(uc >> 8); udp[7] = (uint8_t)uc;
+	}
+
+	int totLen = 20 + udpLen;
+	uint8_t *ip = out;
+	ip[0] = 0x45; ip[1] = 0x00; ip[2] = (uint8_t)(totLen >> 8); ip[3] = (uint8_t)totLen;
+	ip[4] = (uint8_t)(ipid >> 8); ip[5] = (uint8_t)ipid; ip[6] = 0; ip[7] = 0;
+	ip[8] = 0x40; ip[9] = 0x11; ip[10] = 0; ip[11] = 0;
+	memcpy(ip + 12, srcIp, 4); memcpy(ip + 16, dstIp, 4);
+	uint16_t ic = dmrSmsPduIpCksum(ip, 20);
+	ip[10] = (uint8_t)(ic >> 8); ip[11] = (uint8_t)ic;
+	return totLen;
+}
+
 int dmrSmsPduBuildPlaintext(const char *text, int tlen, uint32_t src, uint32_t dst, int group,
                            uint8_t seq, uint16_t ipid, uint8_t *out)
 {
-	uint8_t tms[16 + 2 * DMR_SMS_TEXT_MAX];
+	/* R127-DMRPOS: TMS будується прямо на своєму місці в out (після 28 Б IPv4+UDP), далі -- спільний dmrSmsPduBuildIpUdp. */
+	uint8_t *tms = out + 28;
 	int L = tlen * 2;            /* UTF-16LE byte count */
 	int ti = 0;
 	tms[ti++] = (uint8_t)((8 + L) >> 8); tms[ti++] = (uint8_t)(8 + L);   /* 2-byte TMS length */
@@ -101,46 +158,7 @@ int dmrSmsPduBuildPlaintext(const char *text, int tlen, uint32_t src, uint32_t d
 		tms[ti++] = (uint8_t)u; tms[ti++] = (uint8_t)(u >> 8);
 	}
 
-	int udpLen = 8 + ti;
-	/* MotoTRBO CAI IP = prefix.<id[23:16]>.<id[15:8]>.<id[7:0]> — the FULL 24-bit DMR ID/TG.
-	 * (Byte 1 was hardcoded 0x00, truncating to 16 bits; correct only for ids <= 65535, wrong
-	 * for real 7-digit DMR ids.) src = individual radio (12.x.x.x), group dst = 225.x.x.x.
-	 * ui4: приватний dst -- теж 12.x.x.x, як шле стокова (запис BBD_0004: 12.38.234.41 ->
-	 * 12.38.234.15); раніше dst завжди був 225.x. Псевдозаголовок UDP бере той самий dstIp. */
-	uint8_t srcIp[4] = { 0x0C, (uint8_t)(src >> 16), (uint8_t)(src >> 8), (uint8_t)src };
-	uint8_t dstIp[4] = { group ? 0xE1 : 0x0C, (uint8_t)(dst >> 16), (uint8_t)(dst >> 8), (uint8_t)dst };
-
-	uint8_t udp[8 + 16 + 2 * DMR_SMS_TEXT_MAX];
-	udp[0] = UDP_SMS_PORT >> 8; udp[1] = UDP_SMS_PORT & 0xFF;
-	udp[2] = UDP_SMS_PORT >> 8; udp[3] = UDP_SMS_PORT & 0xFF;
-	udp[4] = (uint8_t)(udpLen >> 8); udp[5] = (uint8_t)udpLen; udp[6] = 0; udp[7] = 0;
-	memcpy(udp + 8, tms, ti);
-
-	/* UDP checksum (pseudo-header) */
-	{
-		uint8_t pseudo[12 + 8 + 16 + 2 * DMR_SMS_TEXT_MAX];
-		int p = 0;
-		memcpy(pseudo + p, srcIp, 4); p += 4;
-		memcpy(pseudo + p, dstIp, 4); p += 4;
-		pseudo[p++] = 0; pseudo[p++] = 0x11;
-		pseudo[p++] = (uint8_t)(udpLen >> 8); pseudo[p++] = (uint8_t)udpLen;
-		memcpy(pseudo + p, udp, udpLen); p += udpLen;
-		if (p & 1) { pseudo[p++] = 0; }
-		uint16_t uc = dmrSmsPduIpCksum(pseudo, p);
-		if (uc == 0) { uc = 0xFFFF; }
-		udp[6] = (uint8_t)(uc >> 8); udp[7] = (uint8_t)uc;
-	}
-
-	int totLen = 20 + udpLen;
-	uint8_t *ip = out;
-	ip[0] = 0x45; ip[1] = 0x00; ip[2] = (uint8_t)(totLen >> 8); ip[3] = (uint8_t)totLen;
-	ip[4] = (uint8_t)(ipid >> 8); ip[5] = (uint8_t)ipid; ip[6] = 0; ip[7] = 0;
-	ip[8] = 0x40; ip[9] = 0x11; ip[10] = 0; ip[11] = 0;
-	memcpy(ip + 12, srcIp, 4); memcpy(ip + 16, dstIp, 4);
-	uint16_t ic = dmrSmsPduIpCksum(ip, 20);
-	ip[10] = (uint8_t)(ic >> 8); ip[11] = (uint8_t)ic;
-	memcpy(out + 20, udp, udpLen);
-	return totLen;
+	return dmrSmsPduBuildIpUdp(tms, ti, src, dst, group, UDP_SMS_PORT, ipid, out);
 }
 
 int dmrSmsPduAppendBurst(uint8_t *q, int n, uint8_t typeByte, const uint8_t *payload, int plen)

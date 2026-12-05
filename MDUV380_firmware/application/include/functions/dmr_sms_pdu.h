@@ -38,6 +38,10 @@ uint32_t dmrSmsPduCrc32(const uint8_t *pdu, int len);
 /* text -- cp1251 (кирилиця -> UTF-16LE U+04xx); group: dst-IP 225.x (групове) або 12.x (приватне). */
 int      dmrSmsPduBuildPlaintext(const char *text, int tlen, uint32_t src, uint32_t dst, int group,
                                  uint8_t seq, uint16_t ipid, uint8_t *out);
+/* R127-DMRPOS: IPv4/UDP (порти src = dst = port) навколо навантаження payload (може лежати в out+28 -- тоді копії нема).
+ * out -- щонайменше 28 + plen Б. Повертає довжину IP-пакета. Для TMS дає байт-у-байт те саме, що dmrSmsPduBuildPlaintext до R127. */
+int      dmrSmsPduBuildIpUdp(const uint8_t *payload, int plen, uint32_t src, uint32_t dst, int group,
+                             uint16_t port, uint16_t ipid, uint8_t *out);
 /* Додати burst у чергу; решта stride обнуляється. Повертає n+1. */
 int      dmrSmsPduAppendBurst(uint8_t *q, int n, uint8_t typeByte, const uint8_t *payload, int plen);
 

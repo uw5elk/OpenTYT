@@ -195,6 +195,18 @@ void dmrSmsDiagSetSkipStore(int skip);
  * нашого останнього CONFIRMED SMS, і скидає прапорець. 0 -- ще не отримали або нічого
  * не відправляли. Безпечно викликати з основного циклу кожен тік. */
 int dmrSmsTxAcked(void);
+/* R127-DMRPOS: UDP-порти службових датаграм MOTOTRBO, що приходять тим самим шляхом, що SMS (TMS -- 4007). */
+#define DMR_SMS_PORT_LRRP          4001U
+#define DMR_SMS_PORT_ARS           4005U
+#define DMR_SMS_UDP_PAYLOAD_MAX    64      /* найдовше навантаження dmrSmsSendUdp (ARS ~16 Б, звіт LRRP ~30 Б) */
+#include "functions/dmr_pos_cfg.h"   /* DMR_POS (лише макроси) */
+#if defined(DMR_POS)
+/* R127-DMRPOS: UDP-датаграма приватно на dst (порти src = dst = port) шляхом SMS, без шифрування й без «Надісланих»; режим -- за
+ * «Режимом TX SMS». 0 -- у черзі; -1 аргументи; -2 передача даних уже йде; -4/-5 -- не влізло. */
+int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *payload, int len);
+/* R127-DMRPOS: 1 -- шлях даних зайнятий (прийом/квитанція/передача/запис у флеш), пакет маяка зараз не ставити. */
+int dmrSmsPosBusy(uint32_t idleMs);
+#endif
 
 /* ---- Режим TX SMS (Task #31) ------------------------------------------- *
  * 0 = Без підтвердження (ТИПОВО): рівно шлях 438ec23, що працював у полі -- Unconfirmed,
