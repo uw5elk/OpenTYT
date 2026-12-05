@@ -76,7 +76,10 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static bool vfoScanLimitsNormalise(int *fLower, int *fUpper)", "static bool vfoSweepRangeValid(uint32_t lo, uint32_t hi)",
         "static void vfoSweepRangeSetup(void)", "static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool range)",
         "static void vfoSweepCfgLoad(void)", "static bool vfoSweepCfgSave(void)", "static void vfoSweepTune(uint32_t f)",
-        "static int16_t vfoSweepRefineDownMax(void)", "static void vfoSweepRefineDone(void)", "static bool vfoSweepRefineStep(uint8_t level)",
+        "static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)", "static bool vfoSweepRefineKOk(int k)", "static void vfoSweepRefineTuneK(int k)",
+        "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
+        "static void vfoSweepRefineDone(void)", "static void vfoSweepRefineBeginUp(void)", "static void vfoSweepRefineBeginDown(void)",
+        "static void vfoSweepRefineStart(void)", "static bool vfoSweepRefineStep(uint8_t level)",
         "static bool vfoSweepDetect(uint8_t level)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepListenTick(uint8_t level)",
         "static void vfoSweepDrawListenTime(bool clear)", "static void vfoSweepStopListening(void)",
         "static bool vfoSweepSettingsApply(void)", "static void vfoSweepSettingsDigit(int keyval)", "static void vfoSweepSettingsChange(int dir)",
@@ -152,6 +155,10 @@ static int codeplugChannelGetFlag(chan_t *c, int f) { (void)c; (void)f; return 0
 static int trxGetBandFromFrequency(uint32_t f) { if ((f >= 13600000U) && (f <= 17400000U)) return 0; if ((f >= 40000000U) && (f <= 48000000U)) return 2; return -1; }
 static void vfoSweepDrawLastFound(bool r) { (void)r; }
 static void vfoSweepDrawSample(int i) { (void)i; }
+#define RADIO_BAND_UHF 2
+#define TRX_RX_FREQ_BAND 0
+static struct { int trxCurrentBand[2]; } radioDevices[1];
+static void vfoSweepMarkListened(uint32_t f, uint8_t l) { (void)f; (void)l; }   /* R125-FIX2: маркер -- test_r125fix2 */
 static void displayFillRect(int x, int y, int w, int h, bool c) { (void)x; (void)y; (void)w; (void)h; (void)c; }
 static void displayRenderRows(int a, int b) { (void)a; (void)b; }
 static void displayThemeApply(int a, int b) { (void)a; (void)b; }
@@ -195,7 +202,7 @@ static uint32_t passFrom(int startOrd)
 		while (vfoSweepDetect(levelAt(tuned)))
 		{
 			if (vfoSweepListening) { lastOrd = ord; return vfoSweepListenFreq; }
-			if (++guard > 40) break;
+			if (++guard > 200) break;   /* R125-FIX2: домір -- до 65 вимірів */
 		}
 	}
 	return 0;
@@ -332,11 +339,12 @@ def verdict(out):
         bad.append("Т1 2 МГц + 12,5 кГц: %s" % g("T1c"))
     if g("T2") != "cross=0 zero=0 rev=0 off=0":
         bad.append("Т2 межі/режим: %s" % g("T2"))
+    # R125-FIX2: слухаємо центр, округлений до кроку VFO (тут 12,5 кГц): 145,5060 -> 145,5000; 145,5103 -> 145,5125
     m = re.match(r"listen=(\d+) err=(-?\d+)", g("T3a"))
-    if not m or m.group(1) == "0" or abs(int(m.group(2))) > 156:
+    if not m or m.group(1) != "14550000":
         bad.append("Т3 грубий крок -- не центр: %s" % g("T3a"))
     m = re.match(r"listen=(\d+) err=(-?\d+) edge=(-?\d+)", g("T3b"))
-    if not m or m.group(1) == "0" or abs(int(m.group(2))) > 156 or abs(int(m.group(3))) < 500:
+    if not m or m.group(1) != "14551250" or abs(int(m.group(3))) < 500:
         bad.append("Т3 дрібний крок -- не центр (або огляд став не на краю): %s" % g("T3b"))
     m = re.match(r"first=(-?\d+) again=(\d+) tunes=(\d+)", g("T4"))
     if not m or abs(int(m.group(1))) > 312 or m.group(2) != "0" or m.group(3) != "0":
@@ -394,7 +402,7 @@ mutant("«Від–До» вимкнено в геометрії", "static uint3
 mutant("останній вимір не = До (без залишку)", "static uint32_t vfoSweepFreqForOrdinal(int32_t ordinal)", " + ((o * ((hi - lo) % last)) / last)", "")
 mutant("межі через діапазон", "static bool vfoSweepRangeValid(uint32_t lo, uint32_t hi)", "&& (trxGetBandFromFrequency(hi) == band)", "")
 mutant("слухати край (без центру)", "static void vfoSweepRefineDone(void)",
-       "uint32_t centre = (uint32_t)((int32_t)f0 + ((int32_t)vfoSweepRefineLo + (int32_t)vfoSweepRefineHi) / 2);", "uint32_t centre = f0;")
+       "vfoSweepSnapToStep((uint32_t)((int32_t)f0 + ((int32_t)vfoSweepRefineLo + (int32_t)vfoSweepRefineHi) / 2))", "vfoSweepSnapToStep(f0)")
 mutant("блок без півширини", "static uint32_t vfoSweepSignalEntry(uint32_t centre)",
        "return ((centre & VFO_SWEEP_ENTRY_FREQ_MASK) | (units << VFO_SWEEP_ENTRY_HALF_SHIFT));", "return (centre & VFO_SWEEP_ENTRY_FREQ_MASK);")
 mutant("без тимчасового пропуску", "static bool vfoSweepDetect(uint8_t level)", "&& (vfoSweepIsSkipped(f) == false)", "")

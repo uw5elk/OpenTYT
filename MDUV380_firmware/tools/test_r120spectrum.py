@@ -61,7 +61,10 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static uint32_t vfoSweepMeasureStep(void)", "static bool vfoSweepNear(uint32_t entry, uint32_t f)", "static bool vfoSweepIsBlocked(uint32_t f)",
         "static bool vfoSweepIsSkipped(uint32_t f)", "static uint32_t vfoSweepSignalEntry(uint32_t centre)", "static void vfoSweepBlockAdd(uint32_t f)",
         "static void vfoSweepBlockClear(void)", "static void vfoSweepTune(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)",
-        "static int16_t vfoSweepRefineDownMax(void)", "static void vfoSweepRefineDone(void)", "static bool vfoSweepRefineStep(uint8_t level)",
+        "static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)", "static bool vfoSweepRefineKOk(int k)", "static void vfoSweepRefineTuneK(int k)",
+        "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
+        "static void vfoSweepRefineDone(void)", "static void vfoSweepRefineBeginUp(void)", "static void vfoSweepRefineBeginDown(void)",
+        "static void vfoSweepRefineStart(void)", "static bool vfoSweepRefineStep(uint8_t level)",
         "static bool vfoSweepDetect(uint8_t level)",
         "static void vfoSweepListenTick(uint8_t level)", "static void vfoSweepStopListening(void)"]
 FUNCS = {s: func(VFO, s) for s in SIGS}
@@ -97,8 +100,8 @@ static uint32_t NOW = 0;
 static uint32_t ticksGetMillis(void) { return NOW; }   /* R125: макс. час прослуховування */
 static void ticksTimerStart(ticksTimer_t *t, uint32_t ms) { t->start = NOW; t->timeout = ms; }
 static bool ticksTimerHasExpired(ticksTimer_t *t) { return (NOW - t->start) >= t->timeout; }
-typedef struct { uint16_t rxTone; uint32_t txFreq; uint32_t rxFreq; int chMode; } chan_t;
-static chan_t chanData = { 0xFFFF, 14550000U, 14550000U, RADIO_MODE_ANALOG }; static chan_t *currentChannelData = &chanData;
+typedef struct { uint16_t rxTone; uint32_t txFreq; uint32_t rxFreq; int chMode; uint8_t VFOflag5; } chan_t;
+static chan_t chanData = { 0xFFFF, 14550000U, 14550000U, RADIO_MODE_ANALOG, 0x00 };   /* R125-FIX2: крок VFO 2,5 кГц */ static chan_t *currentChannelData = &chanData;
 static struct { struct { uint32_t scanSweepCurrentFreq; ticksTimer_t timer; int sweepStepSizeIndex; int sweepSampleIndex; } Scan; } uiDataGlobal;
 /* журнал */
 static int mode = RADIO_MODE_ANALOG; static int amp = 0; static uint16_t css = 0xFFFF; static uint32_t tuned = 0; static int modeSwitches = 0;
@@ -114,6 +117,13 @@ static void trxTerminateCheckAnalogSquelch(int d) { (void)d; amp = 0; }
 static int codeplugChannelGetFlag(chan_t *c, int f) { (void)c; (void)f; return 0; }
 static void vfoSweepDrawLastFound(bool r) { (void)r; }
 static void vfoSweepDrawSample(int i) { (void)i; }
+#define FREQUENCY_OUT_OF_BAND (-1)
+#define RADIO_BAND_UHF 2
+#define TRX_RX_FREQ_BAND 0
+static struct { int trxCurrentBand[2]; } radioDevices[1];
+static int trxGetBandFromFrequency(int f) { if ((f >= 13600000) && (f <= 17400000)) return 0; if ((f >= 40000000) && (f <= 48000000)) return 2; return -1; }
+static const int VFO_FREQ_STEP_TABLE[8] = {250,500,625,1000,1250,2500,3000,5000};
+static void vfoSweepMarkListened(uint32_t f, uint8_t l) { (void)f; (void)l; }   /* R125-FIX2: маркер -- test_r125fix2 */
 static bool vfoSweepWide = false;
 static uint8_t vfoSweepSamples[VFO_SWEEP_NUM_SAMPLES];
 static bool vfoSweepAutoScale = true, vfoSweepAutoPrimed = false;
