@@ -53,6 +53,7 @@
 #include "interfaces/adc.h"
 #include "functions/rxPowerSaving.h"
 #include "functions/dmr_sms.h"
+#include "functions/dmr_pos.h"   // R127-DMRPOS: DMR_POS, dmrPosTick()
 #include "functions/dmr_rctl_tx.h"
 #include "functions/dmr_rctl_cap.h"   // dmrRctlCapReset (R12: старт CCM)
 #include "functions/dmr_rctl_cfg.h"   // dmrRctlIsInhibited (повний stun: сон рації)
@@ -1800,6 +1801,9 @@ void applicationMainTask(void)
 		dmrSmsStoreTick(); // R106: відкладений запис сховища SMS у власне кільце секторів (у тиші, не під час передачі/квитанції)
 #endif
 		dmrRctlTick();    // RCTL: allowlist/replay-gate + auto-CHECK_ACK (Фаза 1, PLANS.md §3)
+#if defined(DMR_POS)
+		dmrPosTick();     // R127-DMRPOS: DMR-маяк позиції (ARS/LRRP на BrandMeister) -- після dmrSmsRxTick(), щоб квитанція на запит пішла першою
+#endif
 #endif
 
 		if (settingsIsOptionBitSet(BIT_DISPLAY_TIME_IN_HEADER))

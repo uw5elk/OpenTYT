@@ -1,0 +1,602 @@
+/*
+ * dmr_pos.c -- R127-DMRPOS: служба DMR-маяка позиції (Motorola ARS + LRRP на BrandMeister). Опис -- functions/dmr_pos.h,
+ * станова машина -- claude/r126b-lrrp-recon.md §8, взаємодія -- §9, рішення -- claude/dmr-aprs-decisions.md.
+ *
+ * Стан -- скаляри в RAM (.bss) і один масив request-id[8]; CCM -- 0. Пакети йдуть тим самим шляхом, що SMS (dmrSmsSendUdp,
+ * спільна черга burst-ів у CCM), тож нових буферів TX нема. Розбір і пакування -- functions/dmr_pos_pdu.c (чисті, хостові тести).
+ *
+ * Часові правила:
+ *  - реєстрація ARS: через 5-15 с після старту (розкид за ID); після зміни каналу/частоти/TS/CC/ID -- коли канал простояв 5 с
+ *    (ручка VFO не дає шквалу); повернення з паузи (аналог, AES, скан, спектр, «Режим APRS», хотспот, CPS, «Подвійний прийом») -- так само;
+ *  - без відповіді: повтори через 30 с, 1, 2, 4, 8 хв, далі «нема відповіді» до зміни каналу; відмова -- те саме одразу;
+ *  - оновлення реєстрації -- за часом із відповіді (типово 30 хв, подія Refresh); Query від сервера -- реєстрація одразу;
+ *  - звіт за запитом сервера -- не частіше max(інтервал меню, інтервал сервера); запасний (рішення 7) -- за інтервалом меню, коли
+ *    після прийнятої ARS запиту 60 с нема або ARS «нема відповіді»; «після PTT» -- один звіт через ~2 с, якщо від попереднього
+ *    минуло не менше інтервалу меню; Immediate -- одразу;
+ *  - не частіше одного пакета на 10 с, після помилки постановки -- на 60 с; лише коли шлях даних вільний (квитанція на запит
+ *    сервера іде раніше за нашу відповідь) і ми не передаємо.
+ */
+#include "functions/dmr_pos.h"
+
+#if defined(DMR_POS)
+
+#include <string.h>
+#include "functions/dmr_pos_pdu.h"
+#include "functions/dmr_sms.h"
+#include "functions/dmr_data.h"           /* dmrDataTxActive()/dmrDataTxBusy() -- відрізнити голос від передачі даних */
+#include "functions/trx.h"
+#include "functions/ticks.h"
+#include "functions/codeplug.h"
+#include "functions/settings.h"
+#include "functions/aprs_mode.h"
+#include "functions/sms_format.h"            /* SMS_TIME_VALID_MIN -- годинник не виставлено */
+#include "functions/dual_channel.h"
+#include "crypto/dmr_aes.h"                  /* DMR_AES_MAX_KEYS */
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
+#include "user_interface/menuSystem.h"
+#include "user_interface/uiGlobals.h"
+#include "user_interface/uiUtilities.h"      /* getRtcTime_custom() */
+#include "interfaces/batteryAndPowerManagement.h"
+
+#define DP_SETTLE_MS        5000U     /* канал простояв -- реєструємось */
+#define DP_FALLBACK_MS      60000U    /* ARS прийнято, запиту нема -- запасний */
+#define DP_PKT_GAP_MS       10000U    /* не частіше одного пакета ARS/LRRP */
+#define DP_ERR_GAP_MS       60000U    /* після помилки постановки */
+#define DP_PTT_DELAY_MS     2000U     /* звіт після PTT */
+#define DP_RX_IDLE_MS       1500U     /* data-burst-ів не було -- канал вільний */
+#define DP_ARS_LAST_WAIT_MS 60000U    /* після 5-го повтору -- скільки ще чекати відповіді */
+#define DP_SRV_INT_MIN_S    30U       /* інтервал сервера: межі, як у RadioFoundry */
+
+/* Прапорці s_pend -- що чекає на передачу */
+#define PD_ARS              0x01U     /* реєстрація (час -- s_tArs) */
+#define PD_START_ANS        0x02U     /* 0B ... 38 */
+#define PD_STOP_ANS         0x04U     /* 11 ... 38 */
+#define PD_IMM              0x08U     /* 07 звіт */
+#define PD_REJ              0x10U     /* відповідь 37 0A (s_rejDoc) */
+#define PD_PTT              0x20U     /* звіт після PTT */
+#define PD_ARS_REFRESH      0x40U     /* подія реєстрації -- Refresh (інакше Initial) */
+#define REJ_WITH_RID        0x80U     /* у s_rejDoc: відповідь 37 0A з request-id із s_rid */
+
+/* Прапорці s_st */
+#define ST_TRIG             0x01U     /* Triggered від сервера діє (s_rid) */
+#define ST_REPORTED         0x02U     /* звіт уже був (s_tRep чинний) */
+#define ST_STARTED          0x04U     /* перший тік пройшов (затримка старту вже призначена) */
+#define ST_ACTIVE           0x08U     /* служба не на паузі */
+#define ST_LINKACK          0x10U     /* link-ACK на наш останній пакет */
+#define ST_ARS_SENT         0x20U     /* ARS у дорозі -- чекаємо відповідь до s_tArs */
+#define ST_VOICE_TX         0x40U     /* іде наша голосова передача (спад -> dmrPosPttReleased) */
+
+/* ---- налаштування (кеш блоку 21) ---- */
+static uint8_t  s_cfgFlags;
+static uint8_t  s_cfgInt;
+static uint8_t  s_cfgState;           /* біт 0 -- завантажено; біт 1 -- змінено (dmrPosCfgSave пише) */
+static uint32_t s_cfgServer;
+
+/* ---- стан служби ---- */
+static uint8_t  s_ars;                /* DMR_POS_ARS_* */
+static uint8_t  s_try;                /* скільки ARS надіслано без відповіді */
+static uint8_t  s_pend;               /* PD_* */
+static uint8_t  s_st;                 /* ST_* */
+static uint8_t  s_ridLen;
+static uint8_t  s_rejDoc;
+static uint8_t  s_rid[DMR_POS_RID_MAX];
+static uint16_t s_srvIntS;            /* інтервал, що просить сервер (0 -- нема) */
+static uint32_t s_chHash;             /* частота + TS + CC + ID: зміна = нова реєстрація */
+static uint32_t s_tArs;               /* коли слати ARS / до коли чекати відповідь / коли оновлювати */
+static uint32_t s_tReg;               /* коли прийнято ARS (запасний -- через 60 с без запиту) */
+static uint32_t s_tRep;               /* коли пішов останній звіт */
+static uint32_t s_tPkt;               /* раніше цього -- пакетів не ставимо (10 с / 60 с після помилки / 2 с після PTT) */
+
+/* Повтори ARS без відповіді: 30 с, 1, 2, 4, 8 хв (між спробами) */
+static const uint16_t ARS_RETRY_S[5] = { 30U, 60U, 120U, 240U, 480U };
+
+static inline int timeReached(uint32_t now, uint32_t t)
+{
+	return ((int32_t)(now - t) >= 0) ? 1 : 0;
+}
+
+/* ---------------- налаштування ---------------- */
+
+static void cfgEnsure(void)
+{
+	uint8_t raw[DMR_POS_CFG_LEN];
+	bool ok;
+
+	if (s_cfgState & 0x01U)
+	{
+		return;
+	}
+	memset(raw, 0, sizeof(raw));
+	ok = codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG, raw, DMR_POS_CFG_LEN);
+	dmrPosCfgParse(raw, ok ? 1 : 0, &s_cfgFlags, &s_cfgInt, &s_cfgServer);
+	s_cfgState = 0x01U;
+}
+
+uint8_t dmrPosGetFlags(void)        { cfgEnsure(); return s_cfgFlags; }
+uint8_t dmrPosGetIntervalIdx(void)  { cfgEnsure(); return s_cfgInt; }
+uint32_t dmrPosGetServer(void)      { cfgEnsure(); return s_cfgServer; }
+
+void dmrPosSetFlags(uint8_t flags)
+{
+	cfgEnsure();
+	flags &= (uint8_t)(DMR_POS_CFG_F_ENABLED | DMR_POS_CFG_F_AFTER_PTT);
+	if (flags != s_cfgFlags) { s_cfgFlags = flags; s_cfgState |= 0x02U; }
+}
+
+void dmrPosSetIntervalIdx(uint8_t idx)
+{
+	cfgEnsure();
+	if ((idx < DMR_POS_INT_NUM) && (idx != s_cfgInt)) { s_cfgInt = idx; s_cfgState |= 0x02U; }
+}
+
+void dmrPosSetServer(uint32_t id)
+{
+	cfgEnsure();
+	if ((id != 0U) && (id <= DMR_POS_SERVER_MAX) && (id != s_cfgServer))
+	{
+		s_cfgServer = id;
+		s_cfgState |= 0x02U;
+		s_chHash = 0U;                /* інший сервер -- реєстрація заново (як зміна каналу) */
+	}
+}
+
+/* Запис лише при зміні: і прапорець «змінено», і порівняння з блоком у флеші (нема блока -- з типовими). */
+void dmrPosCfgSave(void)
+{
+	uint8_t raw[DMR_POS_CFG_LEN];
+	uint8_t old[DMR_POS_CFG_LEN];
+	uint8_t of, oi;
+	uint32_t os;
+	bool ok;
+
+	cfgEnsure();
+	if ((s_cfgState & 0x02U) == 0U)
+	{
+		return;
+	}
+	s_cfgState &= (uint8_t)~0x02U;
+	dmrPosCfgBuild(raw, s_cfgFlags, s_cfgInt, s_cfgServer);
+	ok = codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG, old, DMR_POS_CFG_LEN);
+	dmrPosCfgParse(old, ok ? 1 : 0, &of, &oi, &os);
+	dmrPosCfgBuild(old, of, oi, os);
+	if (ok && (memcmp(old, raw, DMR_POS_CFG_LEN) == 0))
+	{
+		return;                       /* у флеші вже те саме */
+	}
+	if (!ok && (memcmp(old, raw, DMR_POS_CFG_LEN) == 0))
+	{
+		return;                       /* блоку нема, а значення типові -- нічого не пишемо */
+	}
+	dmrAesEnsureCustomDataRegion();   /* чистий регіон custom-data без магії -- інакше запис мовчки не відбудеться */
+	codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG, raw, DMR_POS_CFG_LEN);
+}
+
+uint8_t dmrPosArsState(void)       { return (s_st & ST_ACTIVE) ? s_ars : DMR_POS_ARS_OFF; }
+uint16_t dmrPosServerIntervalS(void) { return (s_st & ST_TRIG) ? s_srvIntS : 0U; }
+
+static int fallbackActive(uint32_t now)
+{
+	if (s_st & ST_TRIG)
+	{
+		return 0;
+	}
+	if (s_ars == DMR_POS_ARS_NORESP)
+	{
+		return 1;                     /* RadioFoundry: BM публікує звіт і без ARS */
+	}
+	return ((s_ars == DMR_POS_ARS_REG) && timeReached(now, s_tReg + DP_FALLBACK_MS)) ? 1 : 0;
+}
+
+uint8_t dmrPosReqState(void)
+{
+	if ((s_st & ST_ACTIVE) == 0U)
+	{
+		return DMR_POS_REQ_NONE;
+	}
+	if (s_st & ST_TRIG)
+	{
+		return DMR_POS_REQ_ACTIVE;
+	}
+	return fallbackActive(ticksGetMillis()) ? DMR_POS_REQ_FALLBACK : DMR_POS_REQ_NONE;
+}
+
+/* ---------------- коли служба мовчить ---------------- */
+
+/* Пауза: стан скидається, повернення = зміна каналу. */
+static int paused(void)
+{
+	cfgEnsure();
+	if ((s_cfgFlags & DMR_POS_CFG_F_ENABLED) == 0U)              { return 1; }
+	if (currentChannelData == NULL)                               { return 1; }
+	if (trxGetMode() != RADIO_MODE_DIGITAL)                       { return 1; }   /* аналоговий канал */
+	{
+		uint8_t k = codeplugChannelGetAesKeySlot(currentChannelData);
+		if ((k >= 1U) && (k < DMR_AES_MAX_KEYS))                  { return 1; }   /* рішення 5: AES-канал -- повна пауза */
+	}
+	if (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_RX_ONLY) != 0U) { return 1; }
+	if (uiDataGlobal.Scan.active)                                 { return 1; }   /* скан і огляд спектра */
+	if (aprsModeIsActive())                                       { return 1; }
+	if (settingsUsbMode == USB_MODE_HOTSPOT)                      { return 1; }
+	if (menuSystemGetCurrentMenuNumber() == UI_CPS)               { return 1; }
+#if defined(DUAL_CHANNEL_ENABLED)
+	if (dcIsEnabled())                                            { return 1; }   /* «Подвійний прийом»: див. STATUS.md R127 */
+#endif
+	return 0;
+}
+
+/* Затримка: стан лишається, просто не зараз. */
+static int holdNow(uint32_t now)
+{
+	if (!timeReached(now, s_tPkt))                                { return 1; }
+	if (trxTransmissionEnabled || trxIsTransmitting)              { return 1; }
+	if (batteryIsLowCriticalVoltage())                            { return 1; }
+	if (dmrSmsPosBusy(DP_RX_IDLE_MS))                             { return 1; }
+	return 0;
+}
+
+static uint32_t channelHash(void)
+{
+	uint32_t h = trxGetFrequency();
+
+	h = (h * 31U) ^ ((uint32_t)trxGetDMRColourCode() << 4) ^ (uint32_t)trxGetDMRTimeSlot();
+	h = (h * 31U) ^ trxDMRID;
+	h = (h * 31U) ^ s_cfgServer;
+	return (h != 0U) ? h : 1U;
+}
+
+static void resetSession(void)
+{
+	s_ars = DMR_POS_ARS_WAIT;
+	s_try = 0U;
+	s_pend = PD_ARS;
+	s_st &= (uint8_t)~(ST_TRIG | ST_ARS_SENT | ST_LINKACK);
+	s_srvIntS = 0U;
+	s_ridLen = 0U;
+}
+
+/* ---------------- передача ---------------- */
+
+static int sendUdp(uint32_t now, uint16_t port, const uint8_t *p, int len)
+{
+	int r = (len > 0) ? dmrSmsSendUdp(s_cfgServer, port, p, len) : -1;
+
+	s_tPkt = now + ((r == 0) ? DP_PKT_GAP_MS : DP_ERR_GAP_MS);
+	s_st &= (uint8_t)~ST_LINKACK;
+	return (r == 0) ? 1 : 0;
+}
+
+static int sendReport(uint32_t now, uint8_t doc, const uint8_t *rid, int ridLen)
+{
+	uint8_t out[DMR_POS_LRRP_MAX];
+	int32_t la = 0, lo = 0;
+	int have = aprsModeOwnPositionAny(&la, &lo) ? 1 : 0;
+	uint32_t utc = (uint32_t)getRtcTime_custom();
+	int n;
+
+	if (!have && (doc != DMR_POS_DOC_IMM_REPORT))
+	{
+		s_tRep = now;                 /* позиції нема -- звіт за тригером не шлемо, наступна спроба через інтервал */
+		s_st |= ST_REPORTED;
+		return 0;
+	}
+	n = dmrPosLrrpBuildReport(doc, rid, ridLen, have, la, lo, (utc >= SMS_TIME_VALID_MIN) ? utc : 0U, out);
+	if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n))
+	{
+		if (have)
+		{
+			s_tRep = now;
+			s_st |= ST_REPORTED;
+		}
+		return 1;
+	}
+	return 0;
+}
+
+static void sendArs(uint32_t now)
+{
+	uint8_t out[DMR_POS_ARS_MAX];
+	int n = dmrPosArsBuildReg(trxDMRID, (s_pend & PD_ARS_REFRESH) ? DMR_POS_ARS_EVENT_REFRESH : DMR_POS_ARS_EVENT_INITIAL, out);
+
+	if (!sendUdp(now, DMR_SMS_PORT_ARS, out, n))
+	{
+		return;                       /* лишається PD_ARS -- спробуємо після паузи помилки */
+	}
+	s_pend &= (uint8_t)~(PD_ARS | PD_ARS_REFRESH);
+	s_st |= ST_ARS_SENT;
+	if (s_ars != DMR_POS_ARS_REG)
+	{
+		s_ars = DMR_POS_ARS_WAIT;
+	}
+	s_tArs = now + ((s_try < 5U) ? ((uint32_t)ARS_RETRY_S[s_try] * 1000U) : DP_ARS_LAST_WAIT_MS);
+	if (s_try < 255U)
+	{
+		s_try++;
+	}
+}
+
+/* ---------------- головний цикл ---------------- */
+
+void dmrPosTick(void)
+{
+	uint32_t now = ticksGetMillis();
+
+	/* Змінене в меню, а з «Налаштувань» вийшли не через RED (зміна екрана, вимкнення сесії) -- записати тут, поза сесією. */
+	if (((s_cfgState & 0x02U) != 0U) && (aprsModeCfgSessionActive() == false))
+	{
+		dmrPosCfgSave();
+	}
+
+	if (paused())
+	{
+		if (s_st & ST_ACTIVE)
+		{
+			s_st &= (uint8_t)~(ST_ACTIVE | ST_TRIG | ST_ARS_SENT);
+			s_pend = 0U;
+			s_ars = DMR_POS_ARS_OFF;
+			s_chHash = 0U;            /* повернення = зміна каналу */
+		}
+		return;
+	}
+	s_st |= ST_ACTIVE;
+
+	/* Спад PTT голосової передачі: передача без нашої передачі даних (SMS, маяк, квитанція) -- це голос. */
+	if (trxTransmissionEnabled && (dmrDataTxActive() == 0) && (dmrDataTxBusy() == 0))
+	{
+		s_st |= ST_VOICE_TX;
+	}
+	else if (((s_st & ST_VOICE_TX) != 0U) && (trxTransmissionEnabled == false))
+	{
+		s_st &= (uint8_t)~ST_VOICE_TX;
+		dmrPosPttReleased();
+	}
+
+	/* Канал: перший тік -- старт через 5-15 с; зміна -- реєстрація, коли простоїть 5 с (кожна нова зміна відсуває).
+	 * Під час передачі не дивимось: trxGetFrequency() тоді дає частоту TX (рознос ретранслятора) -- це не зміна каналу. */
+	if (trxTransmissionEnabled == false)
+	{
+		uint32_t h = channelHash();
+
+		if (h != s_chHash)
+		{
+			uint32_t delay = DP_SETTLE_MS;
+
+			if ((s_st & ST_STARTED) == 0U)
+			{
+				delay = 5000U + ((trxDMRID % 11U) * 1000U);   /* 5..15 с, розкид за ID */
+				s_st |= ST_STARTED;
+			}
+			s_chHash = h;
+			resetSession();
+			s_tArs = now + delay;
+			return;
+		}
+	}
+
+	/* ARS у дорозі без відповіді -- повтор або «нема відповіді». */
+	if ((s_st & ST_ARS_SENT) && timeReached(now, s_tArs))
+	{
+		s_st &= (uint8_t)~ST_ARS_SENT;
+		if (s_try > 5U)
+		{
+			s_ars = DMR_POS_ARS_NORESP;   /* тиша до зміни каналу; запасний звіт -- так (RadioFoundry) */
+		}
+		else
+		{
+			s_pend |= PD_ARS;
+			s_tArs = now;
+		}
+	}
+	/* Оновлення реєстрації за часом із відповіді. */
+	if ((s_ars == DMR_POS_ARS_REG) && ((s_st & ST_ARS_SENT) == 0U) && ((s_pend & PD_ARS) == 0U) && (s_tArs != 0U) && timeReached(now, s_tArs))
+	{
+		s_pend |= (uint8_t)(PD_ARS | PD_ARS_REFRESH);
+		s_try = 0U;
+	}
+
+	if (holdNow(now))
+	{
+		return;
+	}
+
+	/* Одна передача за тік; порядок: відповіді на запити -> реєстрація -> звіти. */
+	if (s_pend & PD_REJ)
+	{
+		uint8_t out[DMR_POS_LRRP_MAX];
+		int withRid = (s_rejDoc & REJ_WITH_RID) ? 1 : 0;   /* задовгий id не збережено -- відповідь без нього */
+		int n = dmrPosLrrpBuildAnswer((uint8_t)(s_rejDoc & 0x7FU), withRid ? s_rid : NULL, withRid ? s_ridLen : 0, DMR_POS_RES_BAD, out);
+
+		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~PD_REJ; }
+		return;
+	}
+	if (s_pend & (PD_START_ANS | PD_STOP_ANS))
+	{
+		uint8_t out[DMR_POS_LRRP_MAX];
+		int n = dmrPosLrrpBuildAnswer((s_pend & PD_STOP_ANS) ? DMR_POS_DOC_STOP_ANSWER : DMR_POS_DOC_START_ANSWER, s_rid, s_ridLen, DMR_POS_RES_OK, out);
+
+		if (sendUdp(now, DMR_SMS_PORT_LRRP, out, n)) { s_pend &= (uint8_t)~(PD_START_ANS | PD_STOP_ANS); }
+		return;
+	}
+	if (s_pend & PD_IMM)
+	{
+		if (sendReport(now, DMR_POS_DOC_IMM_REPORT, s_rid, s_ridLen)) { s_pend &= (uint8_t)~PD_IMM; }
+		return;
+	}
+	if ((s_pend & PD_ARS) && timeReached(now, s_tArs))
+	{
+		sendArs(now);
+		return;
+	}
+
+	/* Звіти: за запитом сервера -- max(меню, сервер); запасний -- меню; після PTT -- один, якщо минуло >= меню. */
+	{
+		uint32_t menuMs = (uint32_t)dmrPosIntervalMin(s_cfgInt) * 60000U;
+		int trig = (s_st & ST_TRIG) ? 1 : 0;
+		int fb = fallbackActive(now);
+		static const uint8_t RID_FALLBACK[4] = { 0x00U, 0x00U, 0x00U, 0x01U };
+
+		if (s_pend & PD_PTT)
+		{
+			s_pend &= (uint8_t)~PD_PTT;
+			if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))
+			{
+				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
+				return;
+			}
+		}
+		if (trig || fb)
+		{
+			uint32_t intMs = menuMs;
+
+			if (trig && (((uint32_t)s_srvIntS * 1000U) > intMs))
+			{
+				intMs = (uint32_t)s_srvIntS * 1000U;   /* рішення 1: більший з двох */
+			}
+			if (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + intMs))
+			{
+				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
+			}
+		}
+	}
+}
+
+void dmrPosPttReleased(void)
+{
+	uint32_t now = ticksGetMillis();
+
+	cfgEnsure();
+	if (((s_st & ST_ACTIVE) == 0U) || ((s_cfgFlags & DMR_POS_CFG_F_AFTER_PTT) == 0U))
+	{
+		return;
+	}
+	s_pend |= PD_PTT;
+	if (!timeReached(s_tPkt, now + DP_PTT_DELAY_MS))
+	{
+		s_tPkt = now + DP_PTT_DELAY_MS;   /* ~2 с після спаду PTT (рішення 1) */
+	}
+}
+
+void dmrPosTxAcked(void)
+{
+	s_st |= ST_LINKACK;                    /* «пакет прийнято» на рівні каналу -- лише для служби; не «SMS доставлено» */
+}
+
+/* ---------------- прийом ---------------- */
+
+static void takeRid(const dmrPosLrrpReq_t *q)
+{
+	if ((q->ridLen != s_ridLen) || (memcmp(q->rid, s_rid, q->ridLen) != 0))
+	{
+		/* Інший request-id: місце одне (request-id[8]) -- попередній тригер і відповіді на нього знімаються. Діючий тригер
+		 * сервер відновить своїм запитом на наступній реєстрації, а до того -- запасний звіт. */
+		s_st &= (uint8_t)~ST_TRIG;
+		s_pend &= (uint8_t)~(PD_START_ANS | PD_STOP_ANS | PD_IMM);
+		memcpy(s_rid, q->rid, q->ridLen);
+		s_ridLen = q->ridLen;
+	}
+}
+
+void dmrPosRxUdp(uint32_t peer, uint16_t port, const uint8_t *p, int len)
+{
+	uint32_t now = ticksGetMillis();
+
+	cfgEnsure();
+	/* Лише від нашого сервера і лише коли служба працює (AES-канал, «Подвійний прийом» та ін. -- link-ACK уже поставлено, решта -- ні). */
+	if (((s_st & ST_ACTIVE) == 0U) || (peer != s_cfgServer) || (p == NULL) || (len <= 0))
+	{
+		return;
+	}
+
+	if (port == DMR_SMS_PORT_ARS)
+	{
+		uint8_t type, refused;
+		uint16_t refreshMin;
+
+		if (!dmrPosArsParse(p, len, &type, &refused, &refreshMin))
+		{
+			return;
+		}
+		if (type == DMR_POS_ARS_T_QUERY)
+		{
+			s_pend |= PD_ARS;                  /* «зареєструйся» -- одразу (з правилом 10 с) */
+			s_pend &= (uint8_t)~PD_ARS_REFRESH;
+			s_st &= (uint8_t)~ST_ARS_SENT;
+			s_try = 0U;
+			s_tArs = now;
+			if (s_ars != DMR_POS_ARS_REG)
+			{
+				s_ars = DMR_POS_ARS_WAIT;
+			}
+		}
+		else if (type == DMR_POS_ARS_T_ACK)
+		{
+			s_st &= (uint8_t)~ST_ARS_SENT;
+			s_pend &= (uint8_t)~(PD_ARS | PD_ARS_REFRESH);
+			s_try = 0U;
+			if (refused)
+			{
+				s_ars = DMR_POS_ARS_REFUSED;
+				s_st &= (uint8_t)~ST_TRIG;
+				s_tArs = 0U;
+			}
+			else
+			{
+				s_ars = DMR_POS_ARS_REG;
+				s_tReg = now;
+				s_tArs = (refreshMin != 0U) ? (now + (uint32_t)refreshMin * 60000U) : 0U;   /* 0 -- не оновлювати */
+				if ((s_tArs == 0U) && (refreshMin != 0U)) { s_tArs = 1U; }   /* 0 -- «не оновлювати»: збіг з переповненням відсуваємо на 1 мс */
+			}
+		}
+		return;
+	}
+
+	if (port == DMR_SMS_PORT_LRRP)
+	{
+		dmrPosLrrpReq_t q;
+
+		if (!dmrPosLrrpParseRequest(p, len, &q))
+		{
+			return;
+		}
+		if (q.flags & DMR_POS_REQF_RID_LONG)
+		{
+			if (q.kind != DMR_POS_REQ_PROTOCOL)
+			{
+				s_rejDoc = (q.kind == DMR_POS_REQ_STOP) ? DMR_POS_DOC_STOP_ANSWER :
+						((q.kind == DMR_POS_REQ_IMMEDIATE) ? DMR_POS_DOC_IMM_REPORT : DMR_POS_DOC_START_ANSWER);
+				s_pend |= PD_REJ;
+			}
+			return;
+		}
+		switch (q.kind)
+		{
+			case DMR_POS_REQ_IMMEDIATE:
+				takeRid(&q);
+				s_pend |= PD_IMM;
+				break;
+			case DMR_POS_REQ_START:
+				if (((q.flags & DMR_POS_REQF_PERIODIC) == 0U) || (q.flags & DMR_POS_REQF_EMERGENCY))
+				{
+					/* Тривога / одноразовий / лише дистанція: таких тригерів у нас нема -- 0x0A (як RadioFoundry) */
+					takeRid(&q);
+					s_rejDoc = (uint8_t)(DMR_POS_DOC_START_ANSWER | REJ_WITH_RID);
+					s_pend |= PD_REJ;
+					break;
+				}
+				takeRid(&q);
+				s_st |= ST_TRIG;
+				s_srvIntS = (uint16_t)((q.intervalS > 65535U) ? 65535U : ((q.intervalS < DP_SRV_INT_MIN_S) ? DP_SRV_INT_MIN_S : q.intervalS));
+				s_pend |= PD_START_ANS;
+				break;
+			case DMR_POS_REQ_STOP:
+				takeRid(&q);
+				s_st &= (uint8_t)~ST_TRIG;
+				s_srvIntS = 0U;
+				s_pend |= PD_STOP_ANS;
+				break;
+			default:
+				break;                         /* Protocol -- не відповідаємо (як RadioFoundry) */
+		}
+	}
+}
+
+#endif /* DMR_POS */

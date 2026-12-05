@@ -178,6 +178,9 @@ void aprsMsgBgOnMessage(const aprsAx25_t *ax, const aprsPacket_t *pkt);
 bool aprsMsgBgNewMessage(const aprsAx25_t *ax, const aprsPacket_t *pkt);
 /* Власний позивний/SSID/позиція режиму (замість конфігу каналу). false -- режим не активний. */
 bool aprsModeOwnInfo(char call[8], uint8_t *ssid, bool *hasPos, int32_t *latU, int32_t *lonU);
+/* R127-DMRPOS: власна позиція з налаштувань APRS (оверрайд «Режиму APRS» -> конфіг APRS кодплага -> налаштування рації), працює й поза режимом.
+ * Мікроградуси; false -- позиції нема. */
+bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU);
 
 #endif /* APRS_RX */
 #endif /* _OPENGD77_APRS_MODE_H_ */

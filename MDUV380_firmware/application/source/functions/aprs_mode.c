@@ -1661,4 +1661,62 @@ bool aprsModeOwnInfo(char call[8], uint8_t *ssid, bool *hasPos, int32_t *latU, i
 	return true;
 }
 
+/* R127-DMRPOS: власна позиція з налаштувань APRS -- і поза «Режимом APRS» (DMR-маяк позиції, dmr_pos.c). Той самий порядок, що в
+ * aprsModeEffective(): оверрайд широти/довготи з блоку «Режиму APRS» (CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG) -> позиція конфігу APRS кодплага
+ * (слот каналу або №1, лише з прапорцем «використовувати позицію») -> позиція з налаштувань рації. false -- позиції нема ніде.
+ * Без RAM: усе на стеку (блок 72 Б + розібраний блок + слот 64 Б) -- виміряно -fstack-usage, див. STATUS.md (R127). */
+bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU)
+{
+	uint8_t blk[APRSM_BLOCK_LEN];
+	aprsModeCfg_t c;
+	CodeplugAPRSConfig_t cp;
+	bool latOv = false, lonOv = false, defPos = false;
+	int32_t dLat = 0, dLon = 0;
+	int cnt = codeplugAPRSConfigGetCount();
+	int idx = 1;
+
+	memset(blk, 0, sizeof(blk));
+	if (codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG, blk, (int)sizeof(blk)) &&
+			aprsModeCfgFromBytes(&c, blk, sizeof(blk)))
+	{
+		latOv = ((c.ov & APRSM_OV_LAT) != 0U);
+		lonOv = ((c.ov & APRSM_OV_LON) != 0U);
+	}
+	if (latOv && lonOv)
+	{
+		*latU = c.latU;
+		*lonU = c.lonU;
+		return true;
+	}
+
+	if ((currentChannelData != NULL) && (currentChannelData->aprsConfigIndex != 0U) && ((int)currentChannelData->aprsConfigIndex <= cnt))
+	{
+		idx = (int)currentChannelData->aprsConfigIndex;
+	}
+	if ((cnt > 0) && codeplugAPRSGetDataForIndex(idx, &cp) && ((cp.flags & APRSM_RAW_FLAG_USE_POSITION) != 0U))
+	{
+		defPos = true;
+		dLat = aprsModeFixed24ToMicro((const uint8_t *)cp.latitude);
+		dLon = aprsModeFixed24ToMicro((const uint8_t *)cp.longitude);
+	}
+	else if (settingsLocationIsValid())
+	{
+		double la = settingsLocationGetLatitude(), lo = settingsLocationGetLongitude();
+
+		if ((isnan(la) == 0) && (isnan(lo) == 0))
+		{
+			defPos = true;
+			dLat = (int32_t)(la * 1000000.0 + ((la >= 0.0) ? 0.5 : -0.5));
+			dLon = (int32_t)(lo * 1000000.0 + ((lo >= 0.0) ? 0.5 : -0.5));
+		}
+	}
+	if (((latOv == false) && (defPos == false)) || ((lonOv == false) && (defPos == false)))
+	{
+		return false;
+	}
+	*latU = latOv ? c.latU : dLat;
+	*lonU = lonOv ? c.lonU : dLon;
+	return true;
+}
+
 #endif /* APRS_RX */
