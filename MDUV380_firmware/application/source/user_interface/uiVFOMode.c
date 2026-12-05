@@ -115,6 +115,7 @@ static void vfoSweepNoiseAddColumn(uint8_t mean);
 static void vfoSweepTune(uint32_t f);
 static uint32_t vfoSweepSignalEntry(uint32_t centre);
 static void vfoSweepDrawListenTime(bool clear);
+static void vfoSweepMarkListened(uint32_t f, uint8_t level);
 static void vfoSweepDrawSmeter(bool clear, bool render);
 static void vfoSweepSmeterTick(void);
 static void vfoSweepCfgLoad(void);
@@ -407,17 +408,25 @@ static uint8_t vfoSweepColumnPeak = 0;     // running max over that column's mea
 #define VFO_SWEEP_RANGE_STEP       1250     // 10 Гц: крок виміру «Від–До» понад 2 МГц
 #define VFO_SWEEP_RANGE_ONE_MAX    200000   // 10 Гц: до 2 МГц включно -- один вимір на стовпчик
 //
-// Точна частота (R124 С1/С2): огляд іде вгору і стає на ПЕРШИЙ вимір вище порогу -- це нижній край сигналу, а не центр.
-// Після підтвердження доміряємо краї кроком VFO_SWEEP_REFINE_STEP: вниз (лише якщо крок огляду грубший -- тоді край може бути
-// нижче першого виміру, не далі одного кроку й не далі 12,5 кГц) і вгору (не далі 12,5 кГц) -- і слухаємо СЕРЕДИНУ.
-// Один вимір на тік, як і огляд (кооперативно, без блокування головного циклу): найбільше 8 + 8 вимірів, ~0,1 с.
+// Точна частота (R124 С1/С2; R125-FIX2): огляд іде вгору і стає на ПЕРШИЙ вимір вище порогу -- це схил сигналу, а не центр.
+// R125 доміряв краї ЗА ПОРОГОМ (вниз <= крок огляду, вгору <= 12,5 кГц від першого виміру): сильний сигнал перевищує поріг на
+// +-10..15 кГц (схили ПЧ), обидва доміри впирались у межі, і центр виходив на 7-8 кГц нижче (залізо: 153.200 -> 153.19247).
+// R125-FIX2: (1) симетричний прохід +-25 кГц навколо виміру, де спрацював поріг, кроком 1,56 кГц -- максимум рівня і його місце;
+// (2) від максимуму вниз і вгору до першого виміру нижче (максимум - 6 дБ) -- краї; центр = середина між краями; (3) центр --
+// до найближчого кратного кроку VFO (vfoSweepSnapToStep). Межі діапазону рації й «Від–До» не перетинаються. Масивів нема:
+// максимум, його місце й краї -- скаляри (тому краї -- другим проходом від максимуму, а не з запам'ятаних рівнів).
+// Один вимір на тік (кооперативно): 33 виміри проходу + до 32 на краї, ~0,2-0,4 с.
 #define VFO_SWEEP_REFINE_STEP      156      // 10 Гц: 1,56 кГц
-#define VFO_SWEEP_REFINE_MAX       1250     // 10 Гц: найдальший домір від першого виміру
+#define VFO_SWEEP_REFINE_HALF_K    16       // +-16 кроків = +-24,96 кГц
 #define VFO_SWEEP_REFINE_OFF       0
-#define VFO_SWEEP_REFINE_DOWN      1
-#define VFO_SWEEP_REFINE_UP        2
+#define VFO_SWEEP_REFINE_SCAN      1        // прохід +-25 кГц: пошук максимуму
+#define VFO_SWEEP_REFINE_DOWN      2        // від максимуму вниз: нижній край
+#define VFO_SWEEP_REFINE_UP        3        // від максимуму вгору: верхній край
 static uint8_t  vfoSweepRefine = VFO_SWEEP_REFINE_OFF;
-static int16_t  vfoSweepRefineLo = 0;       // 10 Гц, від scanSweepCurrentFreq: нижній / верхній вимір вище порогу
+static int8_t   vfoSweepRefineK = 0;        // поточний вимір: scanSweepCurrentFreq + K x крок
+static int8_t   vfoSweepRefineMaxK = 0;     // де максимум
+static uint8_t  vfoSweepRefineMaxLevel = 0;
+static int16_t  vfoSweepRefineLo = 0;       // 10 Гц, від scanSweepCurrentFreq: нижній / верхній край (останній вимір >= максимум - 6 дБ)
 static int16_t  vfoSweepRefineHi = 0;
 //
 // Запис блокування (*) і тимчасового пропуску (#, макс. час): частота (молодші 26 біт, 10 Гц: до 671 МГц) + півширина сигналу
@@ -3249,6 +3258,47 @@ static uint32_t vfoSweepFreqForSample(int16_t index)
 	return vfoSweepFreqForOrdinal(((int32_t)index * n) + (n / 2));
 }
 
+/* R125-FIX2: зворотне до vfoSweepFreqForOrdinal -- стовпчик, у який потрапляє `f`; -1 -- поза графіком. Для маркера піку над
+ * сигналом, який слухаємо (у «Від–До» -- від Від, у «Центрі» -- від частоти VFO, як і сам огляд). Точність -- до виміру. */
+static int16_t vfoSweepSampleForFreq(uint32_t f)
+{
+	uint8_t n = vfoSweepSubSamples();
+	int32_t o;
+
+	if (vfoSweepRangeActive)
+	{
+		uint32_t lo = nonVolatileSettings.vfoScanLow[nonVolatileSettings.currentVFONumber];
+		uint32_t hi = nonVolatileSettings.vfoScanHigh[nonVolatileSettings.currentVFONumber];
+		uint32_t last = ((uint32_t)VFO_SWEEP_NUM_SAMPLES * vfoSweepRangeN) - 1U;
+		uint32_t step = ((hi - lo) / last);
+
+		if ((f < lo) || (f > hi) || (step == 0))
+		{
+			return -1;
+		}
+
+		o = (int32_t)SAFE_MIN(((f - lo) / step), last);
+	}
+	else
+	{
+		int st = vfoSweepSubStep();
+
+		if (st <= 0)
+		{
+			return -1;
+		}
+
+		o = (((int32_t)f - (int32_t)currentChannelData->rxFreq) * VFO_SWEEP_PIXELS_PER_STEP) / st + ((VFO_SWEEP_NUM_SAMPLES * n) / 2);
+	}
+
+	if ((o < 0) || (o >= ((int32_t)VFO_SWEEP_NUM_SAMPLES * n)))
+	{
+		return -1;
+	}
+
+	return (int16_t)(o / n);
+}
+
 /* R120-SPECTRUM: масштаб і поріг із перших `count` стовпчиків трасування, що МАЛЮЄТЬСЯ (vfoSweepSamples).
  *
  * Шум -- середнє значень не вище загального середнього (без сортування й гістограми, на які нема RAM); сильні сигнали
@@ -3415,11 +3465,16 @@ static bool vfoSweepIsSkipped(uint32_t f)
 	return ((vfoSweepSkip != 0) && vfoSweepNear(vfoSweepSkip, f));
 }
 
-/* R125-SPECTRUM: запис «центр + півширина» для сигналу, краї якого щойно доміряно (vfoSweepRefineLo/Hi). Півширина -- з запасом
- * одного кроку доміру (край між останнім виміром вище порогу і першим нижче). */
+/* R125-SPECTRUM: запис «центр + півширина» для сигналу, краї якого щойно доміряно (vfoSweepRefineLo/Hi від scanSweepCurrentFreq;
+ * огляд під час доміру й прослуховування стоїть). R125-FIX2: центр -- округлений до кроку VFO, тож півширина -- до ДАЛЬШОГО краю (-6 дБ)
+ * від цього центру (= половина відстані між краями + зсув округлення) і ще крок доміру (справжній край -- між останнім виміром не нижче
+ * -6 дБ і першим нижче). Без зсуву округлення вікно не накривало б сигнал, і # / * не діяли б. Не менше +-6,25 кГц -- vfoSweepNear. */
 static uint32_t vfoSweepSignalEntry(uint32_t centre)
 {
-	uint32_t half = (uint32_t)((vfoSweepRefineHi - vfoSweepRefineLo) / 2) + VFO_SWEEP_REFINE_STEP;
+	int32_t f0 = (int32_t)uiDataGlobal.Scan.scanSweepCurrentFreq;
+	int32_t dLo = ((int32_t)centre - (f0 + vfoSweepRefineLo));
+	int32_t dHi = ((f0 + vfoSweepRefineHi) - (int32_t)centre);
+	uint32_t half = (uint32_t)(SAFE_MAX(SAFE_MAX(dLo, dHi), 0) + VFO_SWEEP_REFINE_STEP);
 	uint32_t units = ((half + (VFO_SWEEP_REFINE_STEP - 1)) / VFO_SWEEP_REFINE_STEP);
 
 	if (units > VFO_SWEEP_ENTRY_HALF_MAX)
@@ -3791,7 +3846,9 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 	}
 	else if (KEYCHECK_SHORTUP_NUMBER(ev->keys) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
 	{
-		int keyval = menuGetKeypadKeyValue(ev, true);
+		// R125-FIX2: цифра -- прямо з коду клавіші. Клавіатура MD-UV380 на коротке відпускання дає лише KEY_MOD_UP (keyboard.c,
+		// KEY_WAITLONG), а menuGetKeypadKeyValue() шукає KEY_MOD_PRESS -- завжди 99, і цифри на залізі не діяли.
+		int keyval = (ev->keys.key - KEY_0);
 
 		if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && (keyval < 10) &&
 				(((vfoSweepSetTyped == 0) && (keyval == 0)) == false))   // як стоковий екран: частоти < 100 МГц нема
@@ -3989,28 +4046,83 @@ static void vfoSweepTune(uint32_t f)
 			codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO)) ? DMR_MODE_DMO : DMR_MODE_AUTO));
 }
 
-/* R125-SPECTRUM: наскільки нижче першого виміру доміряти край: лише коли крок огляду грубший за крок доміру. */
-static int16_t vfoSweepRefineDownMax(void)
+/* R125-FIX2: чи можна міряти / слухати `f`: той самий діапазон рації, що й `ref`, а в «Від–До» -- у межах Від..До. */
+static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)
 {
-	uint32_t step = vfoSweepMeasureStep();
+	int band = trxGetBandFromFrequency((int)ref);
 
-	if (step <= VFO_SWEEP_REFINE_STEP)
+	if ((band == FREQUENCY_OUT_OF_BAND) || (trxGetBandFromFrequency((int)f) != band))
 	{
-		return 0;   // перший вимір і так за крок від краю
+		return false;
 	}
 
-	return (int16_t)((step < VFO_SWEEP_REFINE_MAX) ? step : VFO_SWEEP_REFINE_MAX);
+	if (vfoSweepRangeActive &&
+			((f < nonVolatileSettings.vfoScanLow[nonVolatileSettings.currentVFONumber]) ||
+					(f > nonVolatileSettings.vfoScanHigh[nonVolatileSettings.currentVFONumber])))
+	{
+		return false;
+	}
+
+	return true;
 }
 
-/* R125-SPECTRUM: краї доміряно -- слухати центр; якщо центр заблоковано (*) -- пропустити сигнал до кінця проходу. */
+/* R125-FIX2: чи є вимір K доміру (у межах +-25 кГц і дозволених частот). */
+static bool vfoSweepRefineKOk(int k)
+{
+	uint32_t f0 = uiDataGlobal.Scan.scanSweepCurrentFreq;
+
+	return ((k >= -VFO_SWEEP_REFINE_HALF_K) && (k <= VFO_SWEEP_REFINE_HALF_K) &&
+			vfoSweepFreqAllowed((uint32_t)((int32_t)f0 + (k * VFO_SWEEP_REFINE_STEP)), f0));
+}
+
+static void vfoSweepRefineTuneK(int k)
+{
+	vfoSweepRefineK = (int8_t)k;
+	vfoSweepTune((uint32_t)((int32_t)uiDataGlobal.Scan.scanSweepCurrentFreq + (k * VFO_SWEEP_REFINE_STEP)));
+}
+
+/* R125-FIX2: 6 дБ у відліках RSSI (trxGetRSSIdBm: UHF -- 1 дБ на відлік, VHF -- 32/27 дБ: 5 відліків = 5,9 дБ). */
+static uint8_t vfoSweepRefineDrop(void)
+{
+	return ((radioDevices[RADIO_DEVICE_PRIMARY].trxCurrentBand[TRX_RX_FREQ_BAND] == RADIO_BAND_UHF) ? 6 : 5);
+}
+
+/* R125-FIX2: рівень `level` уже нижче краю (максимум - 6 дБ). */
+static bool vfoSweepRefineBelow(uint8_t level)
+{
+	uint8_t drop = vfoSweepRefineDrop();
+
+	return (level < ((vfoSweepRefineMaxLevel > drop) ? (uint8_t)(vfoSweepRefineMaxLevel - drop) : 0));
+}
+
+/* R125-FIX2: центр -- до найближчого кратного кроку VFO (той, яким ходить ручка у VFO); вийшло за межі діапазону / «Від–До» --
+ * найближче кратне всередині; кратного всередині нема (межі вужчі за крок) -- без округлення. */
+static uint32_t vfoSweepSnapToStep(uint32_t c)
+{
+	uint32_t ref = uiDataGlobal.Scan.scanSweepCurrentFreq;
+	uint32_t st = (uint32_t)VFO_FREQ_STEP_TABLE[((currentChannelData->VFOflag5 >> 4) & 0x07)];
+	uint32_t r = (((c + (st / 2)) / st) * st);
+
+	if (vfoSweepFreqAllowed(r, ref))
+	{
+		return r;
+	}
+
+	r = ((r > c) ? (r - st) : (r + st));   // на крок усередину
+
+	return (vfoSweepFreqAllowed(r, ref) ? r : c);
+}
+
+/* R125-FIX2: краї доміряно -- центр між ними, до кроку VFO; слухати його (якщо заблоковано (*) -- пропустити сигнал до кінця проходу). */
 static void vfoSweepRefineDone(void)
 {
 	uint32_t f0 = uiDataGlobal.Scan.scanSweepCurrentFreq;
-	uint32_t centre = (uint32_t)((int32_t)f0 + ((int32_t)vfoSweepRefineLo + (int32_t)vfoSweepRefineHi) / 2);
+	uint32_t centre = vfoSweepSnapToStep((uint32_t)((int32_t)f0 + ((int32_t)vfoSweepRefineLo + (int32_t)vfoSweepRefineHi) / 2));
 
 	vfoSweepRefine = VFO_SWEEP_REFINE_OFF;
 
-	if (vfoSweepIsBlocked(centre))
+	// R125-FIX2: і тимчасово пропущений (# / макс.) -- центр той самий, а схил сильного сигналу може лежати за вікном пропуску
+	if (vfoSweepIsBlocked(centre) || vfoSweepIsSkipped(centre))
 	{
 		vfoSweepSkip = vfoSweepSignalEntry(centre);   // інакше огляд ставав би на кожен вимір цього сигналу
 		vfoSweepTune(f0);
@@ -4018,46 +4130,118 @@ static void vfoSweepRefineDone(void)
 	}
 
 	vfoSweepStartListening(centre);
+	vfoSweepMarkListened(centre, vfoSweepRefineMaxLevel);   // R125-FIX2: маркер піку -- над цим сигналом
 }
 
-/* R125-SPECTRUM: один вимір доміру. Завжди true (тік використано; огляд не просувається). */
+/* R125-FIX2: верхній край -- від максимуму вгору. */
+static void vfoSweepRefineBeginUp(void)
+{
+	int k = (vfoSweepRefineMaxK + 1);
+
+	if (vfoSweepRefineKOk(k))
+	{
+		vfoSweepRefine = VFO_SWEEP_REFINE_UP;
+		vfoSweepRefineTuneK(k);
+		return;
+	}
+
+	vfoSweepRefineHi = (int16_t)(vfoSweepRefineMaxK * VFO_SWEEP_REFINE_STEP);   // максимум на межі доміру: краю за нею не шукаємо
+	vfoSweepRefineDone();
+}
+
+/* R125-FIX2: нижній край -- від максимуму вниз. */
+static void vfoSweepRefineBeginDown(void)
+{
+	int k = (vfoSweepRefineMaxK - 1);
+
+	if (vfoSweepRefineKOk(k))
+	{
+		vfoSweepRefine = VFO_SWEEP_REFINE_DOWN;
+		vfoSweepRefineTuneK(k);
+		return;
+	}
+
+	vfoSweepRefineLo = (int16_t)(vfoSweepRefineMaxK * VFO_SWEEP_REFINE_STEP);   // максимум на межі доміру
+	vfoSweepRefineBeginUp();
+}
+
+/* R125-FIX2: почати домір (після підтвердження): прохід від найнижчого дозволеного виміру в межах -25 кГц. */
+static void vfoSweepRefineStart(void)
+{
+	int k = -VFO_SWEEP_REFINE_HALF_K;
+
+	while ((k < 0) && (vfoSweepRefineKOk(k) == false))
+	{
+		k++;   // нижче -- інший діапазон рації або поза «Від–До»
+	}
+
+	vfoSweepRefineMaxLevel = 0;
+	vfoSweepRefineMaxK = (int8_t)k;
+	vfoSweepRefineLo = 0;
+	vfoSweepRefineHi = 0;
+	vfoSweepRefine = VFO_SWEEP_REFINE_SCAN;
+	vfoSweepRefineTuneK(k);
+}
+
+/* R125-FIX2: один вимір доміру (рівень -- на частоті scanSweepCurrentFreq + K x крок). Завжди true (тік використано; огляд не просувається). */
 static bool vfoSweepRefineStep(uint8_t level)
 {
-	bool above = ((vfoSweepThreshold != 255) && (level >= vfoSweepThreshold));
-	uint32_t f0 = uiDataGlobal.Scan.scanSweepCurrentFreq;
+	int k = vfoSweepRefineK;
 
-	if (vfoSweepRefine == VFO_SWEEP_REFINE_DOWN)
+	switch (vfoSweepRefine)
 	{
-		// виміряно f0 + (RefineLo - крок)
-		if (above)
-		{
-			vfoSweepRefineLo -= VFO_SWEEP_REFINE_STEP;
-
-			if ((VFO_SWEEP_REFINE_STEP - vfoSweepRefineLo) <= vfoSweepRefineDownMax())
+		case VFO_SWEEP_REFINE_SCAN:
+			if (level > vfoSweepRefineMaxLevel)
 			{
-				vfoSweepTune((uint32_t)((int32_t)f0 + vfoSweepRefineLo - VFO_SWEEP_REFINE_STEP));
-				return true;
+				vfoSweepRefineMaxLevel = level;
+				vfoSweepRefineMaxK = (int8_t)k;
 			}
-		}
 
-		vfoSweepRefine = VFO_SWEEP_REFINE_UP;
-		vfoSweepTune((uint32_t)((int32_t)f0 + vfoSweepRefineHi + VFO_SWEEP_REFINE_STEP));
-		return true;
+			if (vfoSweepRefineKOk(k + 1))
+			{
+				vfoSweepRefineTuneK(k + 1);
+			}
+			else
+			{
+				vfoSweepRefineBeginDown();   // прохід скінчився (+25 кГц або межа)
+			}
+			break;
+
+		case VFO_SWEEP_REFINE_DOWN:
+			if (vfoSweepRefineBelow(level))
+			{
+				vfoSweepRefineLo = (int16_t)((k + 1) * VFO_SWEEP_REFINE_STEP);   // край -- останній вимір не нижче -6 дБ
+				vfoSweepRefineBeginUp();
+			}
+			else if (vfoSweepRefineKOk(k - 1))
+			{
+				vfoSweepRefineTuneK(k - 1);
+			}
+			else
+			{
+				vfoSweepRefineLo = (int16_t)(k * VFO_SWEEP_REFINE_STEP);   // край не знайдено в межах доміру -- межа доміру
+				vfoSweepRefineBeginUp();
+			}
+			break;
+
+		default:   // VFO_SWEEP_REFINE_UP
+			if (vfoSweepRefineBelow(level))
+			{
+				vfoSweepRefineHi = (int16_t)((k - 1) * VFO_SWEEP_REFINE_STEP);
+				vfoSweepRefineDone();
+			}
+			else if (vfoSweepRefineKOk(k + 1))
+			{
+				vfoSweepRefineTuneK(k + 1);
+			}
+			else
+			{
+				vfoSweepRefineHi = (int16_t)(k * VFO_SWEEP_REFINE_STEP);   // край не знайдено в межах доміру -- межа доміру
+				vfoSweepRefineDone();
+			}
+			break;
 	}
 
-	// VFO_SWEEP_REFINE_UP: виміряно f0 + (RefineHi + крок)
-	if (above)
-	{
-		vfoSweepRefineHi += VFO_SWEEP_REFINE_STEP;
-
-		if ((vfoSweepRefineHi + VFO_SWEEP_REFINE_STEP) <= VFO_SWEEP_REFINE_MAX)
-		{
-			vfoSweepTune((uint32_t)((int32_t)f0 + vfoSweepRefineHi + VFO_SWEEP_REFINE_STEP));
-			return true;
-		}
-	}
-
-	vfoSweepRefineDone();
 	return true;
 }
 
@@ -4079,20 +4263,8 @@ static bool vfoSweepDetect(uint8_t level)
 		}
 
 		vfoSweepConfirmPending = false;
-		// R125: підтверджено -- доміряти краї (С1: перший вимір -- нижній край сигналу) і слухати центр
-		vfoSweepRefineLo = 0;
-		vfoSweepRefineHi = 0;
-
-		if (vfoSweepRefineDownMax() > 0)
-		{
-			vfoSweepRefine = VFO_SWEEP_REFINE_DOWN;
-			vfoSweepTune(f - VFO_SWEEP_REFINE_STEP);
-		}
-		else
-		{
-			vfoSweepRefine = VFO_SWEEP_REFINE_UP;
-			vfoSweepTune(f + VFO_SWEEP_REFINE_STEP);
-		}
+		// R125-FIX2: підтверджено -- домір +-25 кГц за піком (не за порогом) і слухати центр між краями -6 дБ
+		vfoSweepRefineStart();
 		return true;
 	}
 
@@ -4334,6 +4506,14 @@ static void vfoSweepDrawPeakMarker(void)
 		return;
 	}
 
+	// R125-FIX2: з R125 (С4) на N > 1 нижня межа -- від СЕРЕДНЬОГО підвимірів, а стовпчик -- ПІК N вимірів, тож пік шуму стовпчика
+	// переходив «межа + запас» і маркер ставав на шум (залізо: «157.0610» посередині, сигнал -- на краю). Тут маркер -- лише
+	// для рівня не нижче порогу (сигнал, на якому огляд зупинився б або заблокований *).
+	if ((vfoSweepSubSamples() > 1) && (vfoSweepThreshold != 255) && (vfoSweepShownPeakLevel < vfoSweepThreshold))
+	{
+		return;
+	}
+
 	x = vfoSweepShownPeakIndex;
 
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
@@ -4345,6 +4525,13 @@ static void vfoSweepDrawPeakMarker(void)
 			x, (VFO_SWEEP_GRAPH_START_Y + (VFO_SWEEP_LABEL_BAND_H - 2)), true);
 
 	f = vfoSweepFreqForSample(vfoSweepShownPeakIndex);
+
+	// R125-FIX2: маркер над сигналом, який знайшли й доміряли, -- його точна частота (центр, до кроку VFO), а не середина стовпчика
+	// (у «Від–До» з N = 4 стовпчик ~47 кГц)
+	if ((vfoSweepLastFoundFreq != 0) && (vfoSweepSampleForFreq(vfoSweepLastFoundFreq) == vfoSweepShownPeakIndex))
+	{
+		f = vfoSweepLastFoundFreq;
+	}
 
 	// R120-SPECTRUM: прослуховування позначається внизу екрана (vfoSweepDrawLastFound), тут -- лише пік проходу
 	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%04u", (unsigned)(f / 100000), (unsigned)((f % 100000) / 10));   // R119: %u -- unsigned, не uint32_t
@@ -4362,6 +4549,45 @@ static void vfoSweepDrawPeakMarker(void)
 	displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
 	displayPrintAt(x, VFO_SWEEP_GRAPH_START_Y, buffer, FONT_SIZE_1);
 	displayThemeResetToDefault();
+}
+
+/* R125-FIX2: огляд зупинився на сигналі `f` (центр) з рівнем `level` (максимум доміру). Раніше цей вимір у стовпчик і в пік проходу
+ * не потрапляв (vfoSweepDetect повертається ДО запису стовпчика), тож маркер піку показував щось інше. Тепер: стовпчик -- не нижче
+ * цього рівня, пік проходу -- він, маркер -- одразу над ним. */
+static void vfoSweepMarkListened(uint32_t f, uint8_t level)
+{
+	int16_t col = vfoSweepSampleForFreq(f);
+
+	if (col < 0)
+	{
+		return;
+	}
+
+	if (level > vfoSweepSamples[col])
+	{
+		vfoSweepSamples[col] = level;
+	}
+
+	if (level > vfoSweepHold[col])
+	{
+		vfoSweepHold[col] = level;
+	}
+
+	if (level >= vfoSweepPeakLevel)
+	{
+		vfoSweepPeakLevel = level;
+		vfoSweepPeakIndex = col;
+	}
+
+	vfoSweepShownPeakLevel = level;
+	vfoSweepShownPeakIndex = col;
+
+	if (vfoSweepSetOpen == false)
+	{
+		vfoSweepDrawSample(col);
+		vfoSweepDrawPeakMarker();
+		displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
+	}
 }
 #endif
 

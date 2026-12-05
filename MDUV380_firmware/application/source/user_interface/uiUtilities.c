@@ -2359,6 +2359,30 @@ void uiUtilityDrawAprsTxLabel(void)
 }
 #endif
 
+#if defined(ENABLE_FAST_SCAN)
+/* R125-FIX2: напис «Від–До» у шапці спектра (10 Гц -> МГц). Обидві межі кратні 100 кГц -- «153.0-160.5» (11 символів, точність
+ * та сама), інакше «153.000-160.500» (15). Повертає true для короткого запису. */
+static bool headerSweepRangeText(char *buf, uint32_t lo, uint32_t hi)
+{
+	if (((lo % 10000U) == 0) && ((hi % 10000U) == 0))
+	{
+		snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%u.%u-%u.%u", (unsigned)((lo / 100000U) % 1000U), (unsigned)((lo % 100000U) / 10000U),
+				(unsigned)((hi / 100000U) % 1000U), (unsigned)((hi % 100000U) / 10000U));
+		return true;
+	}
+
+	snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%u.%03u-%u.%03u", (unsigned)((lo / 100000U) % 1000U), (unsigned)((lo % 100000U) / 100U),
+			(unsigned)((hi / 100000U) % 1000U), (unsigned)((hi % 100000U) / 100U));
+	return false;
+}
+
+/* R125-FIX2: чи вміщується потужність (лівий край `powerX`) праворуч від напису огляду (правий край `textEnd`) з проміжком 2 px. */
+static bool headerSweepPowerFits(int16_t textEnd, int16_t powerX)
+{
+	return (powerX >= (textEnd + 2));
+}
+#endif
+
 #if defined(DUAL_CHANNEL_ENABLED)
 /* R97-FIX3: шапка екрана «Подвійного прийому» без активності показує ОБРАНИЙ канал (дані з кодплага: режим, смуга, TS, CC, тони, прапорці),
  * а не те, на що рація налаштована цієї миті. ov != NULL -- значення, що інакше беруться з trx*(), читаються з ov; блок S-метра не малюється.
@@ -2411,6 +2435,9 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 	int batteryPercentage = -1;
 	int16_t itemOffset = 0;
 	int16_t modePixelLen = 18; // DMR default length (3 * 6 pixels)
+#if defined(ENABLE_FAST_SCAN)
+	int16_t sweepTextEnd = 0;   // R125-FIX2: правий край напису огляду в шапці
+#endif
 #if defined(PLATFORM_GD77S)
 	const bool aprsIsTXing = false;
 	const bool aprsIsTransmittingOnSameQRG = false;
@@ -2531,9 +2558,9 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 
 		if (uiVFOModeSweepRange(&rangeLo, &rangeHi))
 		{
-			// R125-SPECTRUM: «Від–До» -- межі замість ширини (кГц, як вводяться): «144.000-146.000»
-			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%03u-%u.%03u", (unsigned)((rangeLo / 100000U) % 1000U), (unsigned)((rangeLo % 100000U) / 100U),
-					(unsigned)((rangeHi / 100000U) % 1000U), (unsigned)((rangeHi % 100000U) / 100U));
+			// R125-SPECTRUM: «Від–До» -- межі замість ширини (кГц, як вводяться): «144.000-146.000». R125-FIX2: кратні 100 кГц --
+			// коротко «153.0-160.5» (точність та сама), щоб поряд умістилась потужність; інакше 15 символів, потужність -- нижче не малюється.
+			headerSweepRangeText(buffer, rangeLo, rangeHi);
 		}
 		else if (half >= 100000)
 		{
@@ -2550,6 +2577,9 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 		sprintf(buffer, "+/-%dkHz", (span >> 1));
 #endif
 		displayPrintCore(MODE_TEXT_X_OFFSET, DISPLAY_Y_POS_HEADER, buffer, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+#if defined(ENABLE_FAST_SCAN)
+		sweepTextEnd = (int16_t)(MODE_TEXT_X_OFFSET + (strlen(buffer) * 6));   // R125-FIX2: де кінчається напис огляду (для потужності)
+#endif
 	}
 
 	switch(radioMode)
@@ -2738,6 +2768,10 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 
 	if (isVFOSweepScanning) // Need to shift to the right due to sweep span
 	{
+#if defined(ENABLE_FAST_SCAN)
+		// R125-FIX2: потужність лише якщо не налазить на напис огляду (залізо: «153.000-160.500» -- «5W» поверх «160.500»)
+		if (headerSweepPowerFits(sweepTextEnd, (int16_t)((COLOR_CODE_X_CENTER - 11) - ((strlen(buffer) * 6) >> 1))))
+#endif
 		displayPrintCore((COLOR_CODE_X_CENTER - 11) - ((strlen(buffer) * 6) >> 1), DISPLAY_Y_POS_HEADER, buffer, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 	}
 	else
