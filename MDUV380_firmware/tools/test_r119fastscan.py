@@ -402,7 +402,7 @@ lines = [l for l in YML.splitlines() if "ENABLE_FAST_SCAN" in l]
 check(len(lines) == 1 and "LANGUAGE_UKRAINIAN=1" in lines[0] and "ENABLE_TONE_DEV_FIX=1" in lines[0], "С10: ENABLE_FAST_SCAN=1 лише в рядку build-ukrainian: %d рядків" % len(lines))
 SC = rd(os.path.join(HERE, "syntax_check.sh"))
 check('DEFS_FASTSCAN=("${DEFS_TONEDEV[@]}" -DENABLE_FAST_SCAN)' in SC and 'DEFS_FASTSCANEN=("${DEFS_ENDATA[@]}" -DENABLE_FAST_SCAN)' in SC and
-      re.search(r"^CONFIGS=\(.* FASTSCAN FASTSCANEN\)", SC, re.M) is not None, "С11: syntax_check -- FASTSCAN (як CI) і FASTSCANEN")
+      re.search(r"^CONFIGS=\(.* FASTSCAN FASTSCANEN[ )]", SC, re.M) is not None, "С11: syntax_check -- FASTSCAN (як CI) і FASTSCANEN")
 DISP = rd(os.path.join(SRC, "hardware", "HX8353E_display.c"))
 code = "\n".join(l for l in DISP.splitlines() if not l.lstrip().startswith(("*", "//", "/*")))
 check("stripBuf" not in code.replace("// R119-FASTSCAN: без stripBuf", ""), "С12: stripBuf (1024 Б RAM) прибрано")
