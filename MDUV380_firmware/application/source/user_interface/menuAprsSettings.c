@@ -43,6 +43,9 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AS_D_SRV            59
 #define AS_D_ARS            60
 #define AS_D_REQ            61
+#define AS_D_DTX            62   /* R127-FIX1: «Відпр.:N зб.M» */
+#define AS_D_WHY            63   /* R127-FIX1: «Причина:...» */
+#define AS_D_RX             64   /* R127-FIX1: «Від:ID тип[!]» */
 #define AS_D_IS_SRV(f)      ((f) == AS_D_SRV)
 #else
 #define AS_D_IS_SRV(f)      0
@@ -1007,7 +1010,7 @@ static const uint8_t asRowsPos[] = {
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
-static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ };
+static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX };   /* R127-FIX1: + 3 рядки діагностики */
 #endif
 
 typedef struct
@@ -1145,6 +1148,9 @@ static const char *asLabel(int r)
 		case AS_D_SRV: return DPOS_L_SRV;
 		case AS_D_ARS: return DPOS_L_ARS;
 		case AS_D_REQ: return DPOS_L_REQ;
+		case AS_D_DTX: return DPOS_L_DTX;
+		case AS_D_WHY: return DPOS_L_WHY;
+		case AS_D_RX:  return DPOS_L_RX;
 		default:       break;
 	}
 #endif
@@ -1281,6 +1287,43 @@ static void dposValue(int r, char *b, size_t n)
 			uint8_t a = dmrPosArsState();
 
 			snprintf(b, n, "%s", ARS[(a < 5U) ? a : 0U]);
+			break;
+		}
+		case AS_D_DTX:
+		case AS_D_WHY:
+		case AS_D_RX:
+		{
+			/* R127-FIX1 (рішення 10): діагностика -- див. dmr_pos.h dmrPosDiag() і USAGE §9.7 */
+			static const char *const WHY[] = { DPOS_V_WHY_NONE, DPOS_V_WHY_BUSY, DPOS_V_WHY_VOICE, DPOS_V_WHY_TX, DPOS_V_WHY_BAT };
+			static const char *const RXT[] = { DPOS_V_RX_NONE, DPOS_V_RX_ACK, DPOS_V_RX_REFUSED, DPOS_V_RX_QUERY, DPOS_V_RX_LRRP, DPOS_V_RX_OTHER };
+			uint8_t tx, fail, why, rx;
+			uint32_t peer;
+
+			dmrPosDiag(&tx, &fail, &why, &rx, &peer);
+			if (r == AS_D_DTX)
+			{
+				snprintf(b, n, DPOS_V_DTX_FMT, (unsigned)tx, (unsigned)fail);
+			}
+			else if (r == AS_D_WHY)
+			{
+				if ((why & 0x0FU) == DMR_POS_WHY_ERR)
+				{
+					snprintf(b, n, DPOS_V_WHY_ERR_FMT, (unsigned)(why >> 4));
+				}
+				else
+				{
+					snprintf(b, n, "%s", WHY[((why & 0x0FU) < 5U) ? (why & 0x0FU) : 0U]);
+				}
+			}
+			else if ((rx & 0x7FU) == DMR_POS_RX_NONE)
+			{
+				snprintf(b, n, "%s", DPOS_V_RX_NONE);
+			}
+			else
+			{
+				snprintf(b, n, DPOS_V_RX_FMT, (unsigned long)(peer & 0x00FFFFFFU), RXT[((rx & 0x7FU) <= DMR_POS_RX_OTHER) ? (rx & 0x7FU) : DMR_POS_RX_OTHER],
+						(rx & DMR_POS_RX_DROPPED) ? DPOS_V_RX_DROPPED : "");
+			}
 			break;
 		}
 		default:   /* AS_D_REQ */

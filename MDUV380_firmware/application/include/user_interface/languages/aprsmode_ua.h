@@ -363,4 +363,24 @@
 #define DPOS_V_REQ_MIN       "є (%u хв)"
 #define DPOS_E_RANGE_SRV     "від 1 до 16777215"
 
+/* R127-FIX1 (рішення 10): рядки діагностики групи «DMR-маяк» -- «мітка:значення» <= 18 стовпців */
+#define DPOS_L_DTX           "Відпр."
+#define DPOS_V_DTX_FMT       "%u зб.%u"
+#define DPOS_L_WHY           "Причина"
+#define DPOS_V_WHY_NONE      "-"
+#define DPOS_V_WHY_BUSY      "зайн."
+#define DPOS_V_WHY_VOICE     "голос"
+#define DPOS_V_WHY_TX        "перед."
+#define DPOS_V_WHY_BAT       "бат."
+#define DPOS_V_WHY_ERR_FMT   "помил.%u"
+#define DPOS_L_RX            "Від"
+#define DPOS_V_RX_NONE       "-"
+#define DPOS_V_RX_FMT        "%lu %s%s"
+#define DPOS_V_RX_ACK        "ACK"
+#define DPOS_V_RX_REFUSED    "відм"
+#define DPOS_V_RX_QUERY      "Qry"
+#define DPOS_V_RX_LRRP       "LRRP"
+#define DPOS_V_RX_OTHER      "інше"
+#define DPOS_V_RX_DROPPED    "!"
+
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */
