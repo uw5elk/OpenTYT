@@ -405,7 +405,17 @@ mutant("слухати край (без центру)", "static void vfoSweepRef
        "vfoSweepSnapToStep((uint32_t)((int32_t)f0 + ((int32_t)vfoSweepRefineLo + (int32_t)vfoSweepRefineHi) / 2))", "vfoSweepSnapToStep(f0)")
 mutant("блок без півширини", "static uint32_t vfoSweepSignalEntry(uint32_t centre)",
        "return ((centre & VFO_SWEEP_ENTRY_FREQ_MASK) | (units << VFO_SWEEP_ENTRY_HALF_SHIFT));", "return (centre & VFO_SWEEP_ENTRY_FREQ_MASK);")
-mutant("без тимчасового пропуску", "static bool vfoSweepDetect(uint8_t level)", "&& (vfoSweepIsSkipped(f) == false)", "")
+# R125-FIX2: пропуск перевіряється і в огляді (vfoSweepDetect), і на доміряному центрі (vfoSweepRefineDone) -- мутант прибирає обидва
+if HAVE_GCC:
+    _f = dict(FUNCS)
+    _d, _r = "static bool vfoSweepDetect(uint8_t level)", "static void vfoSweepRefineDone(void)"
+    if (_f[_d].count("&& (vfoSweepIsSkipped(f) == false)") == 1) and (_f[_r].count(" || vfoSweepIsSkipped(centre)") == 1):
+        _f[_d] = _f[_d].replace("&& (vfoSweepIsSkipped(f) == false)", "")
+        _f[_r] = _f[_r].replace(" || vfoSweepIsSkipped(centre)", "")
+        _o = build(_f, "мутант без тимчасового пропуску")
+        check(_o is not None and verdict(_o), "мутант «без тимчасового пропуску» НЕ піймано")
+    else:
+        check(False, "мутант «без тимчасового пропуску»: якір не знайдено")
 mutant("хвіст фіксований 0,8 с", "static void vfoSweepListenTick(uint8_t level)",
        "ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]);", "ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_LISTEN_HANG_MS);")
 mutant("макс. блокує замість пропуску", "static void vfoSweepListenTick(uint8_t level)",
