@@ -407,6 +407,10 @@ typedef enum
 	                                        * прослуховування, 4-7 -- макс.; [2] біт 0 «Від–До»; [3] 0. Межі «Від–До» -- у vfoScanLow/High
 	                                        * (спільні зі сканом VFO). Номер = 20 ЯВНО. Довжину не змінювати. */
 #endif
+#if defined(ENABLE_DMR_POS) && defined(ENABLE_DMR_DATA) && defined(ENABLE_AES) && defined(ENABLE_APRS_RX) && defined(LANGUAGE_BUILD_UKRAINIAN) && !defined(ENABLE_APRS_RX_PROBE)   /* = DMR_POS (dmr_pos_cfg.h) */
+	CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG = 21, /* R127-DMRPOS: DMR-маяк позиції -- 8 Б: [0] версія 1; [1] біт 0 увімкнено, біт 1 після PTT; [2] індекс інтервалу
+	                                        * 5/10/15/30/60 хв; [3] 0; [4..7] ID сервера LE (типово 255999). Формат -- dmr_pos.h. Номер = 21 ЯВНО. Довжину не змінювати. */
+#endif
 } CodeplugCustomDataType_t;
 
 

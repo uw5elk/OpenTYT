@@ -123,6 +123,13 @@ ifeq ($(ENABLE_FAST_SCAN),1)
 DEFS += -DENABLE_FAST_SCAN
 endif
 
+# R127-DMRPOS: DMR-маяк позиції -- Motorola ARS + LRRP на BrandMeister (255999), запасний непрошений звіт, група «DMR-маяк»
+# у «APRS -> Налаштування». Діє лише разом з ENABLE_DMR_DATA, ENABLE_AES і ENABLE_APRS_RX в українській збірці (DMR_POS у
+# functions/dmr_pos_cfg.h); без них прапорець нічого не змінює.
+ifeq ($(ENABLE_DMR_POS),1)
+DEFS += -DENABLE_DMR_POS
+endif
+
 # Українська мова інтерфейсу: окремий кириличний шрифт (HX8353E_charset_UA.h)
 # + скомпільований у прошивку ukrainian.h замість "User"-слоту, що звично
 # пишеться CPS. Той самий підхід, що й LANGUAGE_BUILD_JAPANESE. Стандартний

@@ -342,4 +342,25 @@
 #define APRSM_V_USEPOS_SLOT   "Слот"
 #define APRSM_V_USEPOS_RADIO  "Рація"
 
+/* R127-DMRPOS: група «DMR-маяк» (APRS -> Налаштування) -- Motorola ARS + LRRP на BrandMeister; рядок «мітка:значення» <= 18 стовпців */
+#define DPOS_G_TITLE         "DMR-маяк"
+#define DPOS_L_ON            "Маяк DMR"
+#define DPOS_L_PTT           "Після PTT"
+#define DPOS_L_SRV           "Сервер"
+#define DPOS_T_SRV           "ID сервера"
+#define DPOS_L_ARS           "ARS"
+#define DPOS_L_REQ           "Запит BM"
+#define DPOS_V_YES           "Так"
+#define DPOS_V_NO            "Ні"
+#define DPOS_V_ARS_OFF       "вимк"
+#define DPOS_V_ARS_WAIT      "чекає"
+#define DPOS_V_ARS_REG       "зареєстр."
+#define DPOS_V_ARS_NORESP    "нема відп."
+#define DPOS_V_ARS_REFUSED   "відмова"
+#define DPOS_V_REQ_NONE      "нема"
+#define DPOS_V_REQ_FB        "запасний"
+#define DPOS_V_REQ_SEC       "є (%u с)"
+#define DPOS_V_REQ_MIN       "є (%u хв)"
+#define DPOS_E_RANGE_SRV     "від 1 до 16777215"
+
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */
