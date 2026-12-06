@@ -251,7 +251,7 @@ def main():
 
     # статично: рядки діагностики в меню й мовному файлі (cp1251), ширина <= 18
     menu = base.rd(os.path.join(base.SRC, "user_interface", "menuAprsSettings.c"))
-    check("AS_D_DTX, AS_D_WHY, AS_D_RX }" in menu, "меню: три рядки діагностики в групі «DMR-маяк»")
+    check("AS_D_DTX, AS_D_WHY, AS_D_RX" in menu, "меню: три рядки діагностики в групі «DMR-маяк» (R127-FIX2 додав ще три після них)")
     ua = open(os.path.join(base.INC, "user_interface", "languages", "aprsmode_ua.h"), "rb").read().decode("cp1251")
     import re
     v = dict(re.findall(r'#define (DPOS_\w+)\s+"([^"]*)"', ua))

@@ -62,6 +62,7 @@ STUBS = {
     "functions/dmr_sms.h": "#include <stdint.h>\n" + PORT_DEFS + """
 int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *payload, int len);
 int dmrSmsPosBusy(uint32_t idleMs);
+int dmrSmsTxMode(void);
 """,
     "functions/dmr_data.h": "int dmrDataTxActive(void);\nint dmrDataTxBusy(void);\n",
     "functions/trx.h": """#include <stdint.h>
@@ -169,9 +170,16 @@ int dmrDataTxBusy(void) { return W_dataTx; }
 int dmrSmsPosBusy(uint32_t idleMs) { (void)idleMs; return W_busy; }
 
 static int nTx;
+/* R127-FIX2: модель результату передачі (dmr_data_txr.h): пакет «пішов» одразу; W_txRes -- OK / не прокинувся / тайм-аут */
+static uint8_t  W_txSeq, W_txRes = 1, W_txMode = 2;
+static uint16_t W_wake;
+uint8_t dmrDataTxSeq(void) { return W_txSeq; }
+uint8_t dmrDataTxLastResult(uint16_t *w) { if (w) { *w = W_wake; } return W_txRes; }
+int dmrSmsTxMode(void) { return W_txMode; }
 int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *p, int len)
 {
 	if (W_sendRet != 0) { printf("TXERR t=%u\n", (unsigned)W_now); return W_sendRet; }
+	W_txSeq++;
 	printf("TX t=%u dst=%u port=%u ", (unsigned)W_now, (unsigned)dst, (unsigned)port);
 	for (int i = 0; i < len; i++) printf("%02X", p[i]);
 	printf("\n");
@@ -570,8 +578,8 @@ def static_checks():
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"^CONFIGS=\(.* DMRPOS DMRPOSEN DMRPOSBARE[ )]", sc, re.M) is not None, "Ст8: syntax_check -- DMRPOS/DMRPOSEN/DMRPOSBARE")
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX }" in menu,
-          "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + 3 рядки діагностики R127-FIX1")
+    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_ACK, AS_D_NAM }" in menu,
+          "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + 3 рядки діагностики R127-FIX1 + 3 R127-FIX2")
     check(menu.count("dmrPosCfgSave();") >= 2, "Ст10: блок 21 пишеться при виході з групи й з «Налаштувань»")
     am = rd(os.path.join(SRC, "applicationMain.c"))
     i_rx = am.index("dmrSmsRxTick();")

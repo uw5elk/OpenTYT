@@ -78,6 +78,12 @@ void dmrDataTxDiagReset(void) { }
 uint32_t dmrDataTxLastKeyMs(void) { return 0; }
 uint32_t dmrDataTxLastSlotStartMs(void) { return 0; }
 uint32_t dmrDataTxLastStartMs(void) { return 0; }
+/* R127-FIX2: результат передачі (functions/dmr_data_txr.h) -- модель: тест сам керує лічильником і результатом (типово OK) */
+static uint8_t  s_txrSeq, s_txrRes = 1;
+static uint16_t s_txrWake;
+uint8_t dmrDataTxSeq(void) { return s_txrSeq; }
+uint8_t dmrDataTxLastResult(uint16_t *w) { if (w != NULL) { *w = s_txrWake; } return s_txrRes; }
+const int16_t MELODY_ERROR_BEEP[1] = { 0 };
 void dmrDataTxLoad(const uint8_t *b, uint8_t n) { (void)b; (void)n; }
 void dmrDataTxLoadFast(const uint8_t *b, uint8_t n) { (void)b; (void)n; }
 int  dmrDataTxLoadDelayedEx(const uint8_t *b, uint8_t n, uint16_t d, int f) { (void)b; (void)n; (void)d; (void)f; return 1; }

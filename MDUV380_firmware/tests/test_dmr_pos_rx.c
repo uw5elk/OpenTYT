@@ -107,6 +107,12 @@ void dmrDataTxDiagReset(void) { }
 uint32_t dmrDataTxLastKeyMs(void) { return 0; }
 uint32_t dmrDataTxLastSlotStartMs(void) { return 0; }
 uint32_t dmrDataTxLastStartMs(void) { return ((s_txLoads > 0) && ((s_now - s_txLoadMs) >= 20)) ? (s_txLoadMs + 20) : 0; }
+/* R127-FIX2: результат передачі (functions/dmr_data_txr.h) -- модель: тест сам керує лічильником і результатом (типово OK) */
+static uint8_t  s_txrSeq, s_txrRes = 1;
+static uint16_t s_txrWake;
+uint8_t dmrDataTxSeq(void) { return s_txrSeq; }
+uint8_t dmrDataTxLastResult(uint16_t *w) { if (w != NULL) { *w = s_txrWake; } return s_txrRes; }
+const int16_t MELODY_ERROR_BEEP[1] = { 0 };
 /* ui2: наше SMS -- яку чергу побудовано (перший data-заголовок) і чи швидкий кінець. */
 static uint8_t s_sendHdr0;
 static int     s_sendFast = -1;
@@ -399,6 +405,67 @@ int main(void)
 		CHECK(dmrSmsPosBusy(1500) == 1, "10: блок даних у каналі -- зайнято");
 		mainLoopFor(1500);
 		CHECK(dmrSmsPosBusy(1500) == 0, "10: через 1,5 с після блоку даних -- знову вільно");
+	}
+
+	/* 11. R127-FIX2: відповідь мережі CONFIRMED rate-1/2 (тип 7, [DBSN+CRC9] + 10 Б) на 4005 -- складається й доходить до служби;
+	 * лічильники «заголовків нам» і «квитанцій нам» ростуть. */
+	{
+		uint8_t pt[64], pdu[64], q[12 * BURST_STRIDE];
+		int n = 0, pl = dmrSmsPduBuildIpUdp(ARS_ACK, sizeof ARS_ACK, SERVER, US, 0, 4005, 91, pt);
+		int nNormal = (pl - 6 + 9) / 10, ctPad = nNormal * 10 + 6;
+		uint8_t hdr0, resp0, hdr1, resp1, h[10], p12[12];
+
+		memset(pdu, 0, sizeof pdu);
+		memcpy(pdu, pt, (size_t)pl);
+		uint32_t crc = dmrSmsPduCrc32(pdu, ctPad + 4);
+		pdu[ctPad] = (uint8_t)(crc >> 24); pdu[ctPad + 1] = (uint8_t)(crc >> 16); pdu[ctPad + 2] = (uint8_t)(crc >> 8); pdu[ctPad + 3] = (uint8_t)crc;
+		h[0] = 0x43; h[1] = (uint8_t)((4 << 4) | ((ctPad - pl) & 0x0F));
+		h[2] = (uint8_t)(US >> 16); h[3] = (uint8_t)(US >> 8); h[4] = (uint8_t)US;
+		h[5] = (uint8_t)(SERVER >> 16); h[6] = (uint8_t)(SERVER >> 8); h[7] = (uint8_t)SERVER;
+		h[8] = (uint8_t)(0x80 | (nNormal + 1)); h[9] = 0x88;
+		memcpy(p12, h, 10); dmrSmsPduHdrCrc(h, 10, 0xCCCC, p12 + 10);
+		n = dmrSmsPduAppendBurst(q, n, DTB_DATA_HEADER, p12, 12);
+		for (int b = 0; b <= nNormal; b++)
+		{
+			p12[0] = (uint8_t)(b << 1); p12[1] = 0x5A;   /* DBSN + CRC9 (приймач CRC9 не перевіряє) */
+			memcpy(p12 + 2, pdu + b * 10, 10);
+			n = dmrSmsPduAppendBurst(q, n, DTB_RATE12_DATA, p12, 12);
+		}
+		dmrSmsPosRxCounts(&hdr0, &resp0);
+		s_posCalls = 0;
+		s_now += 2000;
+		feed(q, n); mainLoopFor(3000);
+		dmrSmsPosRxCounts(&hdr1, &resp1);
+		CHECK(s_posCalls == 1 && s_posPort == 4005 && s_posLen == (int)sizeof ARS_ACK && memcmp(s_posBuf, ARS_ACK, sizeof ARS_ACK) == 0,
+				"11: CONFIRMED rate-1/2 від мережі на 4005 -- складено, службі (викликів %d)", s_posCalls);
+		CHECK(hdr1 == (uint8_t)(hdr0 + 1), "11: «заголовків нам» +1 (%u -> %u)", hdr0, hdr1);
+		{
+			uint8_t ack[12];
+			dmrSmsPduAckHeader(US, 2550399u, 0, ack);   /* квитанція нам від будь-кого */
+			dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, ack); mainLoopFor(200);
+			dmrSmsPosRxCounts(&hdr1, &resp1);
+			CHECK(resp1 == (uint8_t)(resp0 + 1), "11: «квитанцій нам» +1 (навіть не від нашого адресата)");
+		}
+	}
+
+	/* 12. R127-FIX2: наше SMS, ретранслятор не прокинувся -- «Ретранслятор не відповідає» (банер) замість тиші; успіх -- без банера */
+	{
+		int notes;
+		s_txModeStored = 2;
+		s_now += 2000; mainLoopFor(10);
+		notes = s_notes;
+		s_txrRes = 2;   /* DMR_DATA_TXR_WAKE_FAILED */
+		CHECK(dmrSmsSend("Hi", BBD_SRC, 0, 0) == 0, "12: SMS поставлено");
+		mainLoopFor(300);
+		CHECK(s_notes == notes, "12: поки передача не скінчилась -- банера нема");
+		s_txrSeq++;
+		mainLoopFor(300);
+		CHECK(s_notes == notes + 1, "12: пробудження не вдалось -- банер «Ретранслятор не відповідає»");
+		s_txrRes = 1; s_now += 2000; mainLoopFor(10);
+		notes = s_notes;
+		CHECK(dmrSmsSend("Hi", BBD_SRC, 0, 0) == 0, "12: друге SMS поставлено");
+		s_txrSeq++; mainLoopFor(300);
+		CHECK(s_notes == notes, "12: успішна передача -- банера нема");
 	}
 
 	printf("%s (%d FAIL)\n", fails ? "ПРОВАЛ" : "OK", fails);
