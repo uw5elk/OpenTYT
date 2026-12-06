@@ -201,13 +201,15 @@ int dmrSmsTxAcked(void);
 #define DMR_SMS_UDP_PAYLOAD_MAX    64      /* найдовше навантаження dmrSmsSendUdp (ARS ~16 Б, звіт LRRP ~30 Б) */
 #include "functions/dmr_pos_cfg.h"   /* DMR_POS (лише макроси) */
 #if defined(DMR_POS)
-/* R127-DMRPOS: UDP-датаграма приватно на dst (порти src = dst = port) шляхом SMS, без шифрування й без «Надісланих»; режим -- за
- * «Режимом TX SMS». 0 -- у черзі; -1 аргументи; -2 передача даних уже йде; -4/-5 -- не влізло. */
+/* R127-DMRPOS: UDP-датаграма приватно на dst (порти src = dst = port) шляхом SMS, без шифрування й без «Надісланих»; R127-FIX3 (рішення 14) --
+ * ЗАВЖДИ unconfirmed rate-1/2. 0 -- у черзі; -1 аргументи; -2 передача даних уже йде; -4/-5 -- не влізло. */
 int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *payload, int len);
 /* R127-DMRPOS: 1 -- шлях даних зайнятий (прийом/квитанція/передача/запис у флеш), пакет маяка зараз не ставити. */
 int dmrSmsPosBusy(uint32_t idleMs);
 /* R127-FIX2: заголовків даних і квитанцій (Response), що прийшли приватно на наш ID, з увімкнення (насичення 255). */
 void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp);
+/* R127-FIX3: тип останньої відповіді (Response DPF=1), адресованої нам, DMR_SMS_RESP_* (dmr_sms_pdu.h); 0 -- ще не було. */
+uint8_t dmrSmsLastResp(void);
 #endif
 
 /* ---- Режим TX SMS (Task #31) ------------------------------------------- *

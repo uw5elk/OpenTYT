@@ -60,6 +60,27 @@ int      dmrSmsPduHdrCrcOk(const uint8_t p12[12], uint16_t mask);
  * o9 = Class(7-6)=00 | Type(5-3)=001 | Status(2-0)=N(S) відправника. */
 void     dmrSmsPduAckHeader(uint32_t to, uint32_t from, uint8_t ns, uint8_t out12[12]);
 
+/* R127-FIX3: розбір Response data header (DPF=1) за o9 (ETSI TS 102 361-1 §9.2.2, TS 102 361-3 табл. 5.7):
+ * Class(7-6) | Type(5-3) | Status(2-0) = N(S) пакета, на який відповідь.
+ *   Class 00, Type 001                      -- ACK («усі блоки прийнято»);
+ *   Class 01 (NACK), Type 000 / 001 / 010 / 011 / 100 / 101 / 110 -- неправильний формат / CRC пакета / пам'ять переповнена /
+ *                                              FSN не по порядку / не можна доставити / пакет не по порядку / недійсний користувач;
+ *   Class 10                                -- SACK (вибіркове: за заголовком іде блок із бітовою картою блоків);
+ *   решта (00 з іншим Type, 11, 01/111)     -- «інше».
+ * Повертає DMR_SMS_RESP_*; статус (N(S)) -- (o9 & 7). Квитанцією («доставлено») вважається ЛИШЕ DMR_SMS_RESP_ACK з нашим N(S). */
+#define DMR_SMS_RESP_NONE       0U   /* відповідей ще не було */
+#define DMR_SMS_RESP_ACK        1U
+#define DMR_SMS_RESP_NACK_FMT   2U
+#define DMR_SMS_RESP_NACK_CRC   3U
+#define DMR_SMS_RESP_NACK_MEM   4U
+#define DMR_SMS_RESP_NACK_FSN   5U
+#define DMR_SMS_RESP_NACK_UNDLV 6U
+#define DMR_SMS_RESP_NACK_SEQ   7U
+#define DMR_SMS_RESP_NACK_USER  8U
+#define DMR_SMS_RESP_SACK       9U
+#define DMR_SMS_RESP_OTHER      10U
+uint8_t  dmrSmsPduRespClass(uint8_t o9);
+
 /* Черга квитанції: preambles CSBK-преамбул (0 = як у стокової, одразу заголовок), потім
  * repeats однакових Response-заголовків. Байти заголовка не залежать від preambles.
  * Повертає кількість burst-ів або -5, якщо не влізло в maxBursts. */

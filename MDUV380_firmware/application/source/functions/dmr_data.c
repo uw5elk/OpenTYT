@@ -16,6 +16,7 @@
 #include "functions/dmr_rctl_tx.h"  // dmrRctlNoteOwnTxEnd (діагностика повороту TX->RX)
 #include "functions/dmr_data_txr.h"   // R127-FIX2: результат передачі (пробудження, усі burst-и)
 #include "functions/rxPowerSaving.h"  // R127-FIX2: вивести приймач з еко-режиму ПЕРЕД ключуванням (як голосовий PTT)
+#include "functions/dmr_pos_cfg.h"    // R127-FIX3: DMR_POS -- таймслот передачі маяка (dmrDataTxSetTs)
 #include <string.h>
 
 #define SYS_BOOTLOADER_ADDR  0x1FFF0000U  // STM32F405 system memory (ROM DFU bootloader)
@@ -76,6 +77,21 @@ static volatile uint8_t s_txDrained;    /* ISR забрав з черги ВСІ
 static uint8_t          s_txProgIdx;    /* s_burstIndex на минулому опитуванні -- таймаут лише без поступу */
 static uint8_t          s_txResult;     /* DMR_DATA_TXR_* останньої завершеної передачі; біт 7 -- у поточній передачі бачили пробудження */
 static uint8_t          s_txSeq;        /* лічильник завершених передач */
+/* R127-FIX3: 1 -- цю передачу почали БЕЗ HRC6000ForceDMRIdleForTx() (ретранслятор активний, HRC6000RepeaterActiveForTx): стан-машина HR-C6000
+ * переходить у TX зі стану RX_1, як голосовий PTT у hang time. Якщо за DMR_DATA_NOFORCE_MAX_MS жоден burst не пішов -- запасний шлях: примусово
+ * IDLE і звичайне пробудження. */
+static uint8_t          s_txNoForce;
+#define DMR_DATA_NOFORCE_MAX_MS  300U
+#if defined(DMR_POS)
+/* R127-FIX3: таймслот для наступної передачі (маяк, квитанція на пакет BM) і той, що треба повернути після неї; -1 -- нема. 2 Б. */
+static int8_t           s_txTsSet = -1;
+static int8_t           s_txTsRestore = -1;
+
+void dmrDataTxSetTs(int ts)
+{
+	s_txTsSet = (int8_t)((ts != 0) ? 1 : 0);
+}
+#endif
 #define TXR_SAW_WAKE    0x80U
 
 /* cleanup1 (2026-10-05): лічильники й мітки часу нижче потрібні лише діагностиці SMS
@@ -188,6 +204,12 @@ static void dmrDataTxFinishPoll(void)
 		s_txProgIdx = s_burstIndex;
 		s_txFinishPolls = 0;
 	}
+	/* R127-FIX3: старт без пробудження не відбувся (синхронізацію з ретранслятором втрачено, слот не підійшов) -- звичайний шлях: IDLE і пробудження. */
+	if (s_txNoForce && (s_burstIndex == 0U) && s_dataTxActive && ((uint32_t)(ticksGetMillis() - s_txKeyMs) >= DMR_DATA_NOFORCE_MAX_MS))
+	{
+		s_txNoForce = 0;
+		HRC6000ForceDMRIdleForTx();
+	}
 	if (!failed && (s_dataTxActive || trxIsTransmitting) && (++s_txFinishPolls < DMR_DATA_TX_FINISH_TIMEOUT))
 	{
 		addTimerCallback(dmrDataTxFinishPoll, DMR_DATA_TX_FINISH_POLL_MS, MENU_ANY, false);
@@ -214,6 +236,14 @@ static void dmrDataTxFinishPoll(void)
 	}
 	dmrDataTxEnd();           // ensure the queue/flags are cleared (idempotent)
 	trxDisableTransmission(); // LED_RED off + trxActivateRx() -> back to RX, like PTT release
+	s_txNoForce = 0;
+#if defined(DMR_POS)
+	if (s_txTsRestore >= 0)
+	{
+		trxSetDMRTimeSlot(s_txTsRestore, false);   /* R127-FIX3: таймслот приймача -- як був до пакета маяка */
+		s_txTsRestore = -1;
+	}
+#endif
 	if (failed)
 	{
 		/* Як після відмови голосу: стан-машину HR-C6000 -- у спокій (slotState IDLE, isWaking NONE), щоб приймач не застряг у WAKE_x/FAILED. */
@@ -251,13 +281,34 @@ static void dmrDataKeyTx(void)
 	DATA_DG(s_dgBurstSeen = 0);
 	s_dataTxActive = 1;
 	s_txFinishPolls = 0;
+#if defined(DMR_POS)
+	/* R127-FIX3: таймслот маяка (каналу), а не захоплений приймачем; повертається в dmrDataTxFinishPoll(). */
+	if (s_txTsSet >= 0)
+	{
+		int cur = trxGetDMRTimeSlot();
+
+		s_txTsRestore = -1;
+		if (cur != s_txTsSet)
+		{
+			s_txTsRestore = (int8_t)cur;
+			trxSetDMRTimeSlot(s_txTsSet, false);
+		}
+		s_txTsSet = -1;
+	}
+#endif
 	// hrc6000Tick() starts the DMR TX only when isWaking == NONE AND slotState == IDLE.
 	// Clearing isWaking alone isn't enough: on a channel with any stray/recent RX the
 	// timeslot ISR keeps slotState in an RX state until END_TICK_TIMEOUT of silence, so
 	// trxSetTX() keys the PA (red LED) but the TX state machine never transitions -> a
 	// stuck carrier with no bursts (and on a busy slot, no RF at all). Force the slot to
 	// IDLE (also clears isWaking) so the next hrc6000Tick() keys deterministically.
-	HRC6000ForceDMRIdleForTx();
+	// R127-FIX3: крім випадку, коли ретранслятор активний і ми синхронізовані (hang time, щойно передав пакет нам): тоді, як голосовий PTT, --
+	// без пробудження, зі стану RX_1 (HRC6000RepeaterActiveForTx). Запасний шлях -- у dmrDataTxFinishPoll() через DMR_DATA_NOFORCE_MAX_MS.
+	s_txNoForce = HRC6000RepeaterActiveForTx() ? 1 : 0;
+	if (s_txNoForce == 0U)
+	{
+		HRC6000ForceDMRIdleForTx();
+	}
 	trxEnableTransmission(); // LEDs + trxSetTX() (sets trxTransmissionEnabled); state machine -> TX_2 sends our bursts
 	// Poll for completion and un-key (the data call has no PTT release to do it).
 	addTimerCallback(dmrDataTxFinishPoll, DMR_DATA_TX_FINISH_POLL_MS, MENU_ANY, false);

@@ -254,6 +254,27 @@ void dmrSmsPduAckHeader(uint32_t to, uint32_t from, uint8_t ns, uint8_t out12[12
 	dmrSmsPduHdrCrc(h, 10, 0xCCCC, out12 + 10);
 }
 
+/* R127-FIX3: клас Response за o9 (див. dmr_sms_pdu.h). Чиста функція -- тести tests/test_dmr_pos_rx.c, tools/test_r127fix3.py. */
+uint8_t dmrSmsPduRespClass(uint8_t o9)
+{
+	uint8_t cls  = (uint8_t)(o9 >> 6);
+	uint8_t type = (uint8_t)((o9 >> 3) & 7U);
+
+	if (cls == 0U)
+	{
+		return (type == 1U) ? DMR_SMS_RESP_ACK : DMR_SMS_RESP_OTHER;
+	}
+	if (cls == 1U)
+	{
+		return (type <= 6U) ? (uint8_t)(DMR_SMS_RESP_NACK_FMT + type) : DMR_SMS_RESP_OTHER;
+	}
+	if (cls == 2U)
+	{
+		return DMR_SMS_RESP_SACK;
+	}
+	return DMR_SMS_RESP_OTHER;
+}
+
 /* Черга квитанції (див. dmr_sms_pdu.h). Преамбула: BD 00 80 <лишилось burst-ів> <до> <від>,
  * CRC ^ 0xA5A5 -- та сама, що перед звичайним повідомленням. */
 int dmrSmsPduBuildAckQueue(uint8_t *q, int maxBursts, uint32_t to, uint32_t from, uint8_t ns,

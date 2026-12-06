@@ -23,6 +23,13 @@
 uint8_t  dmrDataTxSeq(void);
 /* Результат останньої завершеної передачі (DMR_DATA_TXR_*); *wakeMs -- від ключування до AWAKEN, мс, або DMR_DATA_WAKE_*. */
 uint8_t  dmrDataTxLastResult(uint16_t *wakeMs);
+/* R127-FIX3: таймслот ДЛЯ НАСТУПНОЇ передачі даних (0/1), лише раз: dmrDataKeyTx() ставить його (trxSetDMRTimeSlot), а після передачі повертає
+ * таймслот, що був. Визначено лише з DMR_POS (маяк і квитанція на пакети BM); оголошення -- без умов, бо цей заголовок не знає DMR_POS. */
+void     dmrDataTxSetTs(int ts);
+/* R127-FIX3 (HR-C6000.c): ретранслятор зараз активний і ми синхронізовані з його таймслотами -- передачу даних можна почати без пробудження,
+ * як голосовий PTT у hang time. Оголошено тут, а не в HR-C6000.h: той заголовок включають десятки файлів (test_r78 порівнює їхні токени). */
+#include <stdbool.h>
+bool     HRC6000RepeaterActiveForTx(void);
 
 #endif /* ENABLE_DMR_DATA */
 #endif /* _OPENGD77_DMR_DATA_TXR_H_ */
