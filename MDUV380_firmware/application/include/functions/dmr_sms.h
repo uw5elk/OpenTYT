@@ -206,6 +206,8 @@ int dmrSmsTxAcked(void);
 int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *payload, int len);
 /* R127-DMRPOS: 1 -- шлях даних зайнятий (прийом/квитанція/передача/запис у флеш), пакет маяка зараз не ставити. */
 int dmrSmsPosBusy(uint32_t idleMs);
+/* R127-FIX2: заголовків даних і квитанцій (Response), що прийшли приватно на наш ID, з увімкнення (насичення 255). */
+void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp);
 #endif
 
 /* ---- Режим TX SMS (Task #31) ------------------------------------------- *

@@ -29,6 +29,10 @@
 #include "user_interface/uiUtilities.h"  /* ui6: getRtcTime_custom() -- час запису */
 #include "functions/sms_flash_store.h"   /* R106-SMSSTORE: SMS_STORE_FLASH -- сховище у власному кільці секторів флешу */
 #include "functions/dmr_pos.h"           /* R127-DMRPOS: ARS/LRRP (DMR_POS) -- прийом 4005/4001 і квитанція на маяк */
+#include "functions/dmr_data_txr.h"      /* R127-FIX2: результат передачі -- «ретранслятор не відповідає» для SMS */
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+#include "user_interface/languages/txerr_ua.h"
+#endif
 #include <string.h>
 /* R98-FIX2 Д: читання/запис слова peerId сховища. З режимом «Подвійний прийом» (DUAL_CHANNEL_ENABLED) читачі отримують чистий 24-бітний ID
  * (dmrSmsPeerClean знімає біт картки й увесь старший байт), а у сховище йде ID + біт «прийнято на B». Без режиму біт ніколи не пишеться,
@@ -843,6 +847,10 @@ static volatile uint32_t s_txPendingDst DMR_AES_CCM;
 #define SMS_TXK_SMS   0U
 #define SMS_TXK_POS   1U
 static uint8_t s_txKind;
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+static uint8_t s_smsTxSeq;         /* R127-FIX2: dmrDataTxSeq() на момент постановки нашого SMS */
+static uint8_t s_smsTxWait;        /* 1 -- чекаємо результат передачі нашого SMS */
+#endif
 /* N(S) -- 3-бітний лічильник відправлених CONFIRMED SMS (Task #32).
  * s_txNS: поточне значення 0..7; збільшується на 1 щоразу після відправки.
  * s_txNSSent: 0 до першого відправлення (S=1 у першому кадрі), після -- 1. */
@@ -1613,6 +1621,10 @@ int dmrSmsSend(const char *text, uint32_t dst, int group, uint8_t keyId)
 	s_txPendingDst = (txMode != 0) ? dst : 0;
 	s_txAcked = 0;
 	s_txKind = SMS_TXK_SMS;
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+	s_smsTxSeq = dmrDataTxSeq();     /* R127-FIX2: чекаємо результат САМЕ цієї передачі */
+	s_smsTxWait = 1;
+#endif
 	if (txMode != 0) { SMS_DG(s_dgTxConf++); }
 	/* CONFIRMED (режими 1/2) -- типово без термінатора (fix3, доведено M2: інакше наш хвіст
 	 * перекриває квитанцію стокової). Режим 0 -- завжди звичайний кінець (шлях 438ec23). */
@@ -1837,6 +1849,15 @@ int dmrSmsRxExchangeActive(uint32_t idleMs)
  * (s_lastRxBurstMs). На ретрансляторі вільний таймслот, поки ретранслятор у ефірі (розмова на іншому TS, hang time), заповнено burst-ами Idle
  * (тип 9) кожні 60 мс -- за s_lastRxBurstMs канал «зайнятий» хвилинами, і ARS відкладалась без кінця (Г1). Гейт квитанції SMS не змінено. */
 static volatile uint32_t s_posLastDataMs;
+/* R127-FIX2 (діагностика маяка): скільки заголовків даних і квитанцій (Response) прийшло ПРИВАТНО НАМ -- щоб на залізі відрізнити «BM не
+ * відповідає» від «відповідь приходить, але не складається». 2 Б, насичення 255. Пишуться в перериванні (dmrSmsRxBurst). */
+static volatile uint8_t  s_posHdrToUs;
+static volatile uint8_t  s_posRespToUs;
+void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp)
+{
+	*hdr = s_posHdrToUs;
+	*resp = s_posRespToUs;
+}
 /* R127-DMRPOS: чи можна службі маяка ставити пакет. 0 -- можна; 1 -- зайнято: блок даних був менше ніж idleMs тому (хтось передає дані),
  * зібраний PDU чекає на розбір, винні квитанцію (на запит BM вона має піти РАНІШЕ за нашу відповідь), іде будь-яка наша передача даних,
  * чекає запис «Надісланих»/вхідного у флеш. Нова змінна -- лише s_posLastDataMs (4 Б, R127-FIX1). */
@@ -1886,6 +1907,9 @@ void dmrSmsRxBurst(int rxDataType, const uint8_t *p)
 			uint32_t from = ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | p[7];
 			SMS_DG(s_dgRespAll++);
 			if (to == trxDMRID) { SMS_DG(s_dgRespForUs++); }
+#if defined(DMR_POS)
+			if ((to == trxDMRID) && (s_posRespToUs < 255U)) { s_posRespToUs++; }   /* R127-FIX2: діагностика маяка -- квитанцій нам (від будь-кого) */
+#endif
 			if (to == trxDMRID && s_txPendingDst != 0 && from == s_txPendingDst)
 			{
 				SMS_DG(s_dgRespMatch++);
@@ -1909,6 +1933,9 @@ void dmrSmsRxBurst(int rxDataType, const uint8_t *p)
 			s_rxGroup = (p[0] & 0x80) ? 1 : 0;
 			s_rxDst = ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 8) | p[4];
 			s_rxSrc = ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | p[7];
+#if defined(DMR_POS)
+			if ((s_rxGroup == 0U) && (s_rxDst == trxDMRID) && (s_posHdrToUs < 255U)) { s_posHdrToUs++; }   /* R127-FIX2: заголовків даних приватно нам */
+#endif
 			uint8_t nblocks = (uint8_t)(p[8] & 0x7F);
 			s_rxHdrBlocks = nblocks;                                        /* diag5: для «CRC32 не зійшовся» */
 #if defined(ENABLE_SMS_DIAG)
@@ -1967,6 +1994,9 @@ void dmrSmsRxBurst(int rxDataType, const uint8_t *p)
 		const uint8_t *src = p;
 		int blkLen = 12;
 		if (rxDataType == DT_RATE34_DATA) { src = p + 2; blkLen = 16; }
+		/* R127-FIX2: CONFIRMED rate-1/2 (DPF=3, тип 7) -- за ETSI теж [2 байти DBSN+CRC9] + 10 байтів навантаження. Раніше блок брався цілком
+		 * (як unconfirmed), CRC32 такого PDU не сходився ніколи -- confirmed rate-1/2 (напр. від мережі) губився мовчки. Unconfirmed -- як було. */
+		else if (s_rxAckReq) { src = p + 2; blkLen = 10; }
 		if ((int)s_rxLen + blkLen > (int)sizeof s_rxPdu) { SMS_DG(s_dgBlkOvf++); return; }   /* захист від переповнення */
 		/* diag6: службові байти, час і HW-CRC блока -- для знімка, якщо PDU не складеться.
 		 * DBSN (старші 7 бітів першого службового байта) у CONFIRMED rate-3/4 -- порядковий
@@ -2111,6 +2141,19 @@ static int smsFixVerify(const uint8_t *pdu, int len, void *ctx)
 
 void dmrSmsRxTick(void)
 {
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+	/* R127-FIX2: наше SMS через ретранслятор, який не прокинувся (WAKING_MODE_FAILED), -- раніше зникало мовчки. Тепер, як у голосу,
+	 * «Ретранслятор не відповідає» + звук помилки. Запис у «Надісланих» лишається (без «доставлено»). */
+	if (s_smsTxWait && (dmrDataTxSeq() != s_smsTxSeq) && (dmrDataTxBusy() == 0))
+	{
+		s_smsTxWait = 0;
+		if (dmrDataTxLastResult(NULL) == DMR_DATA_TXR_WAKE_FAILED)
+		{
+			uiNotificationShowShort(3000, TXERR_RPT_LINE1 "\n" TXERR_RPT_LINE2, true);
+			soundSetMelody(MELODY_ERROR_BEEP);
+		}
+	}
+#endif
 	dmrSmsTxPersistTick();   /* flush any deferred Sent-folder write once the TX has fully un-keyed */
 	dmrSmsAckTick();         /* відключити квитанцію на вхідне CONFIRMED SMS, коли настав час */
 

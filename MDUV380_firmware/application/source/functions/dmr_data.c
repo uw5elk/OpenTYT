@@ -6,16 +6,21 @@
 
 #if defined(ENABLE_DMR_DATA)
 
+#if !defined(DMR_DATA_HOST_TEST)            // R127-FIX2: хостовий тест (tests/test_dmr_data_wake.c) -- без HAL і перезавантаження в DFU
 #include "main.h"                       // HAL + CMSIS device (SysTick, __set_MSP, SYSCFG)
+#endif
 #include "functions/ticks.h"           // addTimerCallback
 #include "functions/trx.h"             // trxEnableTransmission, trxTransmissionEnabled
 #include "hardware/HR-C6000.h"         // HRC6000ClearIsWakingState
 #include "user_interface/menuSystem.h" // MENU_ANY
 #include "functions/dmr_rctl_tx.h"  // dmrRctlNoteOwnTxEnd (діагностика повороту TX->RX)
+#include "functions/dmr_data_txr.h"   // R127-FIX2: результат передачі (пробудження, усі burst-и)
+#include "functions/rxPowerSaving.h"  // R127-FIX2: вивести приймач з еко-режиму ПЕРЕД ключуванням (як голосовий PTT)
 #include <string.h>
 
 #define SYS_BOOTLOADER_ADDR  0x1FFF0000U  // STM32F405 system memory (ROM DFU bootloader)
 
+#if !defined(DMR_DATA_HOST_TEST)
 /*
  * One-way jump into the STM32 ROM system bootloader. Runs from the main-task
  * timer-callback context (handleTimerCallbacks), NOT an ISR. De-init is done with
@@ -47,6 +52,7 @@ void dmrDataTriggerReboot(void)
 	// Defer ~500 ms so the USB reply to the triggering CPS command is sent first.
 	addTimerCallback(dmrDataRebootToBootloader, 500, MENU_ANY, false);
 }
+#endif /* !DMR_DATA_HOST_TEST */
 
 /* ---- host-parameterised DMR data-frame TX (bring-up harness) ---------------- */
 /* s_bursts -- у CCM, а не в .bss. Розширення з 12 до 18 байт payload'у (rate-3/4)
@@ -62,6 +68,15 @@ static volatile uint8_t s_burstIndex;   /* volatile: dmrDataTxEnd's resets must 
 static volatile uint8_t s_dataTxActive; /* past the active=0 store the ISR gates on           */
 static uint16_t         s_txFinishPolls;
 static volatile uint8_t s_fastEnd;      /* 1 = обірвати передачу відразу після останнього бургста */
+
+/* R127-FIX2: результат передачі -- 9 Б скалярами (.bss). */
+static uint32_t         s_txKeyMs;      /* мить ключування (dmrDataKeyTx) */
+static uint16_t         s_txWakeMs;     /* від ключування до AWAKEN, або DMR_DATA_WAKE_* */
+static volatile uint8_t s_txDrained;    /* ISR забрав з черги ВСІ burst-и (dmrDataTxNextBurst повернула 0 на непорожній черзі) */
+static uint8_t          s_txProgIdx;    /* s_burstIndex на минулому опитуванні -- таймаут лише без поступу */
+static uint8_t          s_txResult;     /* DMR_DATA_TXR_* останньої завершеної передачі; біт 7 -- у поточній передачі бачили пробудження */
+static uint8_t          s_txSeq;        /* лічильник завершених передач */
+#define TXR_SAW_WAKE    0x80U
 
 /* cleanup1 (2026-10-05): лічильники й мітки часу нижче потрібні лише діагностиці SMS
  * (екран «Діагностика» стор. 1-2, розклад затримки квитанції) -- тільки з ENABLE_SMS_DIAG. */
@@ -147,7 +162,33 @@ void dmrDataTxDiagReset(void)
  */
 static void dmrDataTxFinishPoll(void)
 {
-	if ((s_dataTxActive || trxIsTransmitting) && (++s_txFinishPolls < DMR_DATA_TX_FINISH_TIMEOUT))
+	/* R127-FIX2: стан пробудження ретранслятора (RMO). Дані йдуть тією самою послідовністю пробудження, що й голос (HR-C6000.c hrc6000Tick
+	 * -> REPEATER_WAKE_1..3 -> AWAKEN), але WAKING_MODE_FAILED для даних раніше ніхто не перевіряв (R57 §1): рація лишалась у передачі до
+	 * таймауту 3 с, а результат губився мовчки. Тепер: AWAKEN -- запам'ятати час; FAILED -- завершити одразу, результат «не прокинувся». */
+	int waking = HRC6000GetIsWakingState();
+	bool failed = false;
+
+	if (waking == WAKING_MODE_WAITING)
+	{
+		s_txResult |= TXR_SAW_WAKE;
+	}
+	else if ((waking == WAKING_MODE_AWAKEN) && (s_txWakeMs == DMR_DATA_WAKE_NONE) && (s_txResult & TXR_SAW_WAKE))
+	{
+		uint32_t dt = ticksGetMillis() - s_txKeyMs;
+		s_txWakeMs = (uint16_t)((dt >= DMR_DATA_WAKE_UNKNOWN) ? (DMR_DATA_WAKE_UNKNOWN - 1U) : ((dt == 0U) ? 1U : dt));
+	}
+	else if ((waking == WAKING_MODE_FAILED) && s_dataTxActive)
+	{
+		failed = true;
+	}
+	/* R127-FIX2: таймаут -- 3 с БЕЗ ПОСТУПУ (новий burst пішов -- відлік заново). Раніше 3 с від ключування: на сплячому ретрансляторі
+	 * пробудження саме займає до ~1,8 с (claude/wake-measurements.md), і довга черга (SMS 144 симв. ~ 27 burst-ів ~ 1,6 с) обрізалась. */
+	if (s_burstIndex != s_txProgIdx)
+	{
+		s_txProgIdx = s_burstIndex;
+		s_txFinishPolls = 0;
+	}
+	if (!failed && (s_dataTxActive || trxIsTransmitting) && (++s_txFinishPolls < DMR_DATA_TX_FINISH_TIMEOUT))
 	{
 		addTimerCallback(dmrDataTxFinishPoll, DMR_DATA_TX_FINISH_POLL_MS, MENU_ANY, false);
 		return;
@@ -157,8 +198,27 @@ static void dmrDataTxFinishPoll(void)
 		DATA_DG(s_dgTimeout++);
 		DATA_DG(if (!s_dgBurstSeen) { s_dgNoStart++; });   /* ключували, а слот так і не віддав жодного burst-а */
 	}
+	{
+		uint8_t res = s_txDrained ? DMR_DATA_TXR_OK : (failed ? DMR_DATA_TXR_WAKE_FAILED : DMR_DATA_TXR_TIMEOUT);
+
+		if (failed)
+		{
+			s_txWakeMs = DMR_DATA_WAKE_FAILED;
+		}
+		else if ((s_txResult & TXR_SAW_WAKE) && (s_txWakeMs == DMR_DATA_WAKE_NONE))
+		{
+			s_txWakeMs = DMR_DATA_WAKE_UNKNOWN;
+		}
+		s_txResult = res;
+		s_txSeq++;
+	}
 	dmrDataTxEnd();           // ensure the queue/flags are cleared (idempotent)
 	trxDisableTransmission(); // LED_RED off + trxActivateRx() -> back to RX, like PTT release
+	if (failed)
+	{
+		/* Як після відмови голосу: стан-машину HR-C6000 -- у спокій (slotState IDLE, isWaking NONE), щоб приймач не застряг у WAKE_x/FAILED. */
+		HRC6000ForceDMRIdleForTx();
+	}
 
 	// Форк: одразу привести DMR-приймач у чистий стан. Без цього машина станів лишається
 	// в стані "наша передача", і перший бургст, що прилітає одразу за нами (квитанція RCTL
@@ -177,6 +237,16 @@ static void dmrDataTxFinishPoll(void)
 static void dmrDataKeyTx(void)
 {
 	DATA_DG(s_dgKeyTxMs = ticksGetMillis());   /* етап затримки «черга -> ключування» */
+	/* R127-FIX2: приймач (AT1846S + HR-C6000) у еко-режимі може бути ВИМКНЕНИЙ (rxPowerSaving.c, фаза RX_IS_OFF; на STM32 HR-C6000 теж,
+	 * trx.c). Голосовий PTT виводить з еко ДО ключування (applicationMain.c rxPowerSavingSetState перед UI_TX_SCREEN). Дані цього не робили:
+	 * еко-тік бачив trxTransmissionEnabled і кликав trxPowerUpDownRxAndC6000(true), а та при trxTransmissionEnabled одразу повертає false --
+	 * чипи лишались вимкнені, пробудження ретранслятора й burst-и не йшли (маяк за розкладом, R127-FIX1 на залізі). Тут -- як голос. */
+	rxPowerSavingSetState(ECOPHASE_POWERSAVE_INACTIVE);
+	s_txKeyMs = ticksGetMillis();
+	s_txWakeMs = DMR_DATA_WAKE_NONE;
+	s_txDrained = 0;
+	s_txProgIdx = 0;
+	s_txResult = 0;
 	s_burstIndex = 0;
 	DATA_DG(s_dgBurstSeen = 0);
 	s_dataTxActive = 1;
@@ -261,6 +331,20 @@ uint16_t dmrDataTxFinishMs(void)
 	return (uint16_t)((uint32_t)s_txFinishPolls * DMR_DATA_TX_FINISH_POLL_MS);
 }
 
+uint8_t dmrDataTxSeq(void)
+{
+	return s_txSeq;
+}
+
+uint8_t dmrDataTxLastResult(uint16_t *wakeMs)
+{
+	if (wakeMs != NULL)
+	{
+		*wakeMs = s_txWakeMs;
+	}
+	return (uint8_t)(s_txResult & 0x7FU);
+}
+
 int dmrDataTxActive(void)
 {
 	return s_dataTxActive;
@@ -277,6 +361,10 @@ int dmrDataTxNextBurst(uint8_t *dataTypeOut, uint8_t *payload12Out)
 {
 	if (!s_dataTxActive || (s_burstIndex >= s_burstCount))
 	{
+		if (s_dataTxActive && (s_burstCount != 0U) && (s_burstIndex >= s_burstCount))
+		{
+			s_txDrained = 1;   /* R127-FIX2: чергу вичерпано -- усі burst-и пішли */
+		}
 		return 0;
 	}
 	DATA_DG(if (!s_dgBurstSeen) { s_dgBurstSeen = 1; s_dgStarted++; s_dgFirstBurstMs = ticksGetMillis(); });   /* передача реально почалась */
