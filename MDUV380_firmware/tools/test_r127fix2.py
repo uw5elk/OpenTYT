@@ -9,7 +9,7 @@
 3. Служба маяка (СПРАВЖНІ dmr_pos.c, dmr_pos_pdu.c; гарнес test_r127dmrpos):
    Г1 «Відпр.» -- лише пакети, що пішли в ефір; не прокинувся -> невдача «пробудж.», «Пробудж.: FAILED», наступний пакет >= 60 с
    Г2 пішов -- «Відпр.» +1, «Пробудж.» = мс з результату
-   Г3 квитанція: «-» до першого пакета, «нема» на confirmed без квитанції, «є» після link-ACK, «unconf» у режимі без підтвердження
+   Г3 квитанція: «-» до першого пакета; R127-FIX3 (рішення 14) -- маяк завжди unconfirmed: «unconf» при обох режимах SMS
    Г4 екран передачі ще відкритий після PTT -- пакет чекає, причина «перед.»
 4. Залишок відліку TOT (п.4): isTransmittingIgnoringAPRSBeaconing (СПРАВЖНЯ, з uiUtilities.c) -- під час передачі даних «не передаємо»
    для головного екрана; статично -- що саме вона вирішує малювати (відлік TOT, шкала мікрофона замість S-метра).
@@ -94,7 +94,7 @@ int main(int argc, char **argv)
 		enable(0); W_txRes = 1; W_wake = 905; run(16000); dg("ok");
 	}
 	else if (!strcmp(s, "G3")) {
-		enable(0); dg("none"); W_txMode = 2; run(16000); dg("conf"); dmrPosTxAcked(); dg("acked");
+		enable(0); dg("none"); W_txMode = 2; run(16000); dg("conf");
 		W_txMode = 0; rx(4005, "000174"); run(15000); dg("unconf");
 	}
 	else if (!strcmp(s, "G4")) {
@@ -145,8 +145,7 @@ def scenarios(b, report=True):
     tx, rx, mk, st, other = b.run("G3")
     d = dgs(other)
     ok(d.get("none", {}).get("ack") == 0, "Г3: до пакетів -- «-»")
-    ok(d.get("conf", {}).get("ack") == 1, "Г3: confirmed без квитанції -- «нема» (%s)" % d.get("conf"))
-    ok(d.get("acked", {}).get("ack") == 3, "Г3: після link-ACK -- «є»")
+    ok(d.get("conf", {}).get("ack") == 2, "Г3 (R127-FIX3, рішення 14): і при «Режимі TX SMS = З підтв.» пакет маяка unconfirmed -- «unconf» (%s)" % d.get("conf"))
     ok(d.get("unconf", {}).get("ack") == 2, "Г3: режим без підтвердження -- «unconf» (%s)" % d.get("unconf"))
 
     tx, rx, mk, st, other = b.run("G4")
@@ -161,7 +160,6 @@ MUT_POS = [
     ("«Відпр.» за постановкою в чергу (як R127-FIX1)", "		s_posTxSeq = seq;\n		s_st |= ST_OUTCOME;",
      "		s_posTxSeq = seq;\n		if (s_dgTx < 255U) { s_dgTx++; }"),
     ("без затримки на відкритий екран передачі", "	if (menuSystemGetCurrentMenuNumber() == UI_TX_SCREEN)        { return DMR_POS_WHY_TX; }   /* R127-FIX2: екран передачі ще не закрито */\n", ""),
-    ("квитанцію не відмічено", "	s_dgAck = DMR_POS_ACK_YES;             /* R127-FIX2: діагностика «Квит.: є» */\n", ""),
     ("після невдачі без паузи 60 с", "		dgFail((r == DMR_DATA_TXR_WAKE_FAILED) ? DMR_POS_WHY_WAKE : DMR_POS_WHY_TXTO);\n		s_tPkt = now + DP_ERR_GAP_MS;",
      "		dgFail((r == DMR_DATA_TXR_WAKE_FAILED) ? DMR_POS_WHY_WAKE : DMR_POS_WHY_TXTO);"),
 ]
@@ -282,11 +280,11 @@ def main():
     ua = open(os.path.join(INC, "user_interface", "languages", "aprsmode_ua.h"), "rb").read().decode("cp1251")
     v = dict(re.findall(r'#define (DPOS_\w+)\s+"([^"]*)"', ua))
     worst = [v["DPOS_L_WAKE"] + ":" + (v["DPOS_V_WAKE_FMT"] % 65533), v["DPOS_L_WAKE"] + ":" + v["DPOS_V_WAKE_FAILED"],
-             v["DPOS_L_ACK"] + ":" + v["DPOS_V_ACK_UNCONF"], v["DPOS_L_NAM"] + ":" + (v["DPOS_V_NAM_FMT"] % (255, 255)),
+             v["DPOS_L_RESP"] + ":" + v["DPOS_V_RESP_UNDLV"], v["DPOS_L_NAM"] + ":" + (v["DPOS_V_NAM_FMT"] % (255, 255)),
              v["DPOS_L_WHY"] + ":" + v["DPOS_V_WHY_WAKE"], v["DPOS_L_WHY"] + ":" + v["DPOS_V_WHY_TXTO"]]
     check(all(len(w) <= 18 for w in worst), "рядки R127-FIX2 (найгірші) <= 18 стовпців: %s" % [(w, len(w)) for w in worst])
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("AS_D_WAKE, AS_D_ACK, AS_D_NAM }" in menu, "меню: «Пробудж.», «Квит.», «Нам» у групі «DMR-маяк»")
+    check("AS_D_WAKE, AS_D_RESP, AS_D_NAM }" in menu, "меню: «Пробудж.», «Відп.» (R127-FIX3, замість «Квит.»), «Нам» у групі «DMR-маяк»")
 
     print("Перевірок: %d, провалів: %d" % (N[0], len(FAILS)))
     if FAILS:

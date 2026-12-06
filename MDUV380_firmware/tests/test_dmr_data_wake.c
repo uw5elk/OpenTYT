@@ -14,12 +14,18 @@
  *  Е5 повільне пробудження (1,8 с) + довга черга (27 burst-ів, ~1,6 с) = 3,4 с > 3 с -- НЕ обрізається (таймаут без поступу);
  *  Е6 burst-и зупинились посеред черги -- «тайм-аут» через 3 с без поступу;
  *  Е7 лічильник результатів зростає на кожну завершену передачу.
+ * R127-FIX3 (п.3, п.4):
+ *  Е8  ретранслятор активний і синхронізований (HRC6000RepeaterActiveForTx) -- передача БЕЗ HRC6000ForceDMRIdleForTx і без пробудження
+ *      («Downlink Activate»), перший burst -- за ~60 мс (як голосовий PTT у hang time);
+ *  Е9  «активний», але старт без пробудження не стався за 300 мс -- запасний шлях: IDLE і звичайне пробудження, усі burst-и пішли;
+ *  Е10 (DMR_POS) таймслот на одну передачу (dmrDataTxSetTs): під час передачі -- TS каналу, після -- TS приймача як був; одноразово.
  */
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
 #include "functions/dmr_data.h"
 #include "functions/dmr_data_txr.h"
+#include "functions/dmr_pos_cfg.h"   /* R127-FIX3: DMR_POS -- Е10 */
 #include "functions/rxPowerSaving.h"
 #include "functions/trx.h"
 #include "functions/ticks.h"
@@ -41,6 +47,9 @@ uint32_t ticksGetMillis(void) { return s_now; }
 volatile bool trxTransmissionEnabled = false;
 volatile bool trxIsTransmitting = false;
 uint32_t trxDMRID = 2550313;
+static int s_ts, s_tsSets;
+int trxGetDMRTimeSlot(void) { return s_ts; }
+void trxSetDMRTimeSlot(int ts, bool resync) { (void)resync; s_ts = ts; s_tsSets++; }
 static int s_mode = RADIO_MODE_DIGITAL;
 int trxGetMode(void) { return s_mode; }
 volatile int settingsUsbMode = USB_MODE_CPS;
@@ -94,9 +103,14 @@ static int      s_keyed;
 static int      s_burstsSent;
 static int      s_stallAfter = -1;    /* зупинити burst-и після N (Е6) */
 static uint32_t s_lastBurstAt;
+static int      s_repActive;          /* R127-FIX3: ретранслятор зараз активний і ми синхронізовані */
+static int      s_idleForced;         /* HRC6000ForceDMRIdleForTx() кликали -- стан-машина в IDLE -> пробудження */
+static int      s_activeNoStart;      /* Е9: «активний», але старт із RX_1 не відбувається */
+static int      s_tsDuringTx = -1;    /* TS у мить першого burst-а */
 
 int  HRC6000GetIsWakingState(void) { return s_waking; }
-void HRC6000ForceDMRIdleForTx(void) { s_waking = WAKING_MODE_NONE; trxIsTransmitting = false; s_keyed = 0; s_forceIdleCalls++; }
+void HRC6000ForceDMRIdleForTx(void) { s_waking = WAKING_MODE_NONE; trxIsTransmitting = false; s_keyed = 0; s_forceIdleCalls++; s_idleForced = 1; }
+bool HRC6000RepeaterActiveForTx(void) { return (s_rmo && s_repActive) ? true : false; }
 void HRC6000ResetTimeSlotDetection(void) { }
 void HRC6000ClearActiveDMRID(void) { }
 
@@ -114,9 +128,14 @@ static void isrModel(void)
 	}
 	if (!s_keyed)
 	{
+		if (s_rmo && s_repActive && !s_idleForced && s_activeNoStart)
+		{
+			return;                         /* Е9: зі стану RX_1 передача не почалась (нема синхронізації слота) */
+		}
 		s_keyed = 1;
 		s_keyAt = s_now;
-		s_waking = s_rmo ? WAKING_MODE_WAITING : WAKING_MODE_NONE;
+		/* RMO: з IDLE (ForceDMRIdleForTx) -- пробудження; ретранслятор активний і стан не скидали -- одразу передача (case DMR_STATE_RX_1) */
+		s_waking = (s_rmo && (s_idleForced || !s_repActive)) ? WAKING_MODE_WAITING : WAKING_MODE_NONE;
 		s_lastBurstAt = s_now;
 	}
 	if (s_waking == WAKING_MODE_WAITING)
@@ -142,6 +161,7 @@ static void isrModel(void)
 		trxIsTransmitting = true;
 		if (dmrDataTxNextBurst(&t, pl))
 		{
+			if (s_burstsSent == 0) { s_tsDuringTx = s_ts; }
 			s_burstsSent++;
 		}
 		else
@@ -190,6 +210,7 @@ static void reset(void)
 	trxTransmissionEnabled = false; trxIsTransmitting = false;
 	s_waking = WAKING_MODE_NONE; s_keyed = 0; s_burstsSent = 0; s_stallAfter = -1;
 	s_paOn = 0; s_disableCalls = 0; s_forceIdleCalls = 0; s_powerRefused = 0;
+	s_repActive = 0; s_idleForced = 0; s_activeNoStart = 0; s_tsDuringTx = -1;
 	s_now += 5000;
 }
 /* Одна передача: черга з n burst-ів, ключування через 100 мс (dmrDataTxLoad). Повертає мс від Load до кінця передачі. */
@@ -290,6 +311,54 @@ int main(void)
 		reset(); txRun(3, 6000);
 		CHECK((uint8_t)(dmrDataTxSeq() - s0) == 2, "Е7: дві передачі -- лічильник +2");
 	}
+
+	/* Е8: ретранслятор активний (hang time, щойно передав пакет нам) -- без пробудження */
+	{
+		reset();
+		s_repActive = 1;
+		s_wakeAfterMs = 900;
+		uint32_t t0 = s_now;
+		uint32_t first = 0;
+		memset(q, 0x30, sizeof q);
+		dmrDataTxLoadDelayedEx(q, 1, 15, 1);   /* як квитанція SMS: 1 burst, ключування через 15 мс, швидкий кінець */
+		while ((dmrDataTxBusy() || (s_burstsSent == 0)) && ((s_now - t0) < 4000U)) { runFor(1); if (!first && s_burstsSent) { first = s_now - t0; } }
+		CHECK(s_forceIdleCalls == 0 && s_burstsSent == 1, "Е8: ретранслятор активний -- без HRC6000ForceDMRIdleForTx, burst пішов (%d)", s_burstsSent);
+		runFor(50);
+		CHECK(dmrDataTxLastResult(&w) == DMR_DATA_TXR_OK && w == DMR_DATA_WAKE_NONE, "Е8: результат OK, «без пробудження» (Downlink Activate не слали)");
+		CHECK(first > 0 && first <= 15U + 70U, "Е8: перший burst через %u мс після постановки (<= 85 мс)", first);
+	}
+
+	/* Е9: «активний», але зі стану RX_1 старт не відбувся -- запасний шлях через 300 мс */
+	{
+		reset();
+		s_repActive = 1;
+		s_activeNoStart = 1;
+		s_wakeAfterMs = 900;
+		dt = txRun(4, 6000);
+		CHECK(s_forceIdleCalls >= 1 && s_burstsSent == 4, "Е9: через 300 мс -- IDLE і пробудження, усі 4 burst-и пішли (%d)", s_burstsSent);
+		CHECK(dmrDataTxLastResult(&w) == DMR_DATA_TXR_OK && w >= 1195U && w <= 1215U, "Е9: результат OK, пробудження %u мс від ключування (300 + 900)", w);
+	}
+
+#if defined(DMR_POS)
+	/* Е10: таймслот на одну передачу */
+	{
+		reset();
+		s_rmo = 0;
+		s_ts = 0;
+		dmrDataTxSetTs(1);
+		txRun(3, 6000);
+		CHECK(s_tsDuringTx == 1, "Е10: під час передачі -- TS2 каналу (було TS1 приймача)");
+		CHECK(s_ts == 0, "Е10: після передачі -- TS приймача як був (TS1)");
+		s_tsSets = 0; s_burstsSent = 0; s_tsDuringTx = -1;
+		txRun(3, 6000);
+		CHECK(s_tsSets == 0 && s_tsDuringTx == 0, "Е10: одноразово -- наступна передача TS не чіпає");
+		dmrDataTxSetTs(0);
+		s_tsSets = 0;
+		txRun(3, 6000);
+		CHECK(s_tsSets == 0, "Е10: TS уже той самий -- trxSetDMRTimeSlot не кличеться");
+		s_rmo = 1;
+	}
+#endif
 
 	printf("%s (%d FAIL)\n", fails ? "ПРОВАЛ" : "OK", fails);
 	return fails ? 1 : 0;

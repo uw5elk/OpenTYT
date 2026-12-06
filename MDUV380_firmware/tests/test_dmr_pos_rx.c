@@ -5,7 +5,10 @@
  *  - вони не чіпають дедуплікацію SMS (повтор того самого SMS після ARS лишається дублікатом);
  *  - SMS на 4007 -- як і раніше (запис, текст, банер); шифрований PDU на 4001 -- не розбирається як ARS/LRRP;
  *  - «Подвійний прийом», рація на картці B: запит не квитується і не передається службі;
- *  - TX: link-ACK на наш пакет маяка (dmrSmsSendUdp) -> dmrPosTxAcked(), НЕ «SMS доставлено» (банер/прапорець); SMS -- як раніше.
+ *  - TX: пакет маяка (dmrSmsSendUdp) -- R127-FIX3 (рішення 14) ЗАВЖДИ unconfirmed rate-1/2, квитанції не чекає, «SMS доставлено» не чіпає.
+ * R127-FIX3 (п.13-19): розбір Response за o9 (ACK / NACK / SACK, еталони з заліза), «доставлено» лише на ACK з нашим N(S), NACK/SACK ->
+ * повтор SMS 1 раз -> «не доставлено»; наша квитанція на пакет BM `43 4A 26 EA 29 04 BE D7 83 88` -> `01 40 04 BE D7 26 EA 29 00 08`, у TS каналу;
+ * Idle-burst-и ретранслятора (hang time) квитанцію не затримують.
  * Пакети -- справжні: черга, яку будує dmrSmsSendUdp()/dmrSmsPduBuildUnconf() «відправника», подається в dmrSmsRxBurst() (петля TX -> RX).
  * Заглушки заліза -- як у test_dmr_sms_peerb.c.
  */
@@ -33,7 +36,7 @@ static int s_onB;
 bool uiChannelModeDualOnCardB(void) { return s_onB != 0; }
 
 /* ---- служба маяка: лише записуємо, що їй віддав шлях SMS ---- */
-static int      s_posCalls, s_posAcked;
+static int      s_posCalls;
 static uint32_t s_posPeer;
 static uint16_t s_posPort;
 static uint8_t  s_posBuf[128];
@@ -43,7 +46,10 @@ void dmrPosRxUdp(uint32_t peer, uint16_t port, const uint8_t *p, int len)
 	s_posCalls++; s_posPeer = peer; s_posPort = port; s_posLen = len;
 	memcpy(s_posBuf, p, (size_t)((len < (int)sizeof s_posBuf) ? len : (int)sizeof s_posBuf));
 }
-void dmrPosTxAcked(void) { s_posAcked++; }
+/* R127-FIX3: таймслот каналу маяка і «таймслот на одну передачу» (dmr_data) -- модель */
+static int s_chanTs = 1, s_setTs = -1, s_setTsCalls;
+int  dmrPosChannelTs(void) { return s_chanTs; }
+void dmrDataTxSetTs(int ts) { s_setTs = ts; s_setTsCalls++; }
 
 /* ============================ заглушки заліза ============================ */
 static uint32_t s_now = 1000;
@@ -232,7 +238,34 @@ static void feed(const uint8_t *q, int n)
 	mainLoopFor(SLOT_MS);
 }
 
-/* Датаграма від src нам: черга, яку збудувала б справжня dmrSmsSendUdp() на рації src (режим mode: 0 -- без підтв., 2 -- з підтв.). */
+/* R127-FIX3: CONFIRMED rate-1/2 від мережі (так шле BM: `43 4x <ми> <BM> 8N 88`): заголовок DPF=3 + блоки [DBSN+CRC9] + 10 Б, останній -- 6 Б + CRC32. */
+static int buildConfR12(uint8_t *q, uint32_t src, uint32_t dst, uint16_t port, const uint8_t *pl, int len, uint8_t o9)
+{
+	uint8_t pt[96], pdu[96], h[10], p12[12];
+	int n = 0, ptl = dmrSmsPduBuildIpUdp(pl, len, src, dst, 0, port, 91, pt);
+	int nNormal = (ptl > 6) ? ((ptl - 6 + 9) / 10) : 0, ctPad = nNormal * 10 + 6;
+
+	memset(pdu, 0, sizeof pdu);
+	memcpy(pdu, pt, (size_t)ptl);
+	uint32_t crc = dmrSmsPduCrc32(pdu, ctPad + 4);
+	pdu[ctPad] = (uint8_t)(crc >> 24); pdu[ctPad + 1] = (uint8_t)(crc >> 16); pdu[ctPad + 2] = (uint8_t)(crc >> 8); pdu[ctPad + 3] = (uint8_t)crc;
+	h[0] = 0x43; h[1] = (uint8_t)((4 << 4) | ((ctPad - ptl) & 0x0F));
+	h[2] = (uint8_t)(dst >> 16); h[3] = (uint8_t)(dst >> 8); h[4] = (uint8_t)dst;
+	h[5] = (uint8_t)(src >> 16); h[6] = (uint8_t)(src >> 8); h[7] = (uint8_t)src;
+	h[8] = (uint8_t)(0x80 | (nNormal + 1)); h[9] = o9;
+	memcpy(p12, h, 10); dmrSmsPduHdrCrc(h, 10, 0xCCCC, p12 + 10);
+	n = dmrSmsPduAppendBurst(q, n, DTB_DATA_HEADER, p12, 12);
+	for (int b = 0; b <= nNormal; b++)
+	{
+		p12[0] = (uint8_t)(b << 1); p12[1] = 0x5A;   /* DBSN + CRC9 (приймач CRC9 не перевіряє) */
+		memcpy(p12 + 2, pdu + b * 10, 10);
+		n = dmrSmsPduAppendBurst(q, n, DTB_RATE12_DATA, p12, 12);
+	}
+	return n;
+}
+
+/* Датаграма від src нам: mode 0 -- черга справжньої dmrSmsSendUdp() рації src (unconfirmed); mode 2 -- CONFIRMED rate-1/2, як шле BM
+ * (R127-FIX3: наш dmrSmsSendUdp confirmed більше не будує). */
 static int s_capFrom;
 static void datagramFrom(uint32_t src, uint16_t port, const uint8_t *pl, int len, int mode)
 {
@@ -243,9 +276,16 @@ static void datagramFrom(uint32_t src, uint16_t port, const uint8_t *pl, int len
 	trxDMRID = src;
 	s_capN = 0;
 	s_now += 1000;                                         /* модель dmr_data: попередня передача давно скінчилась */
-	CHECK(dmrSmsSendUdp(US, port, pl, len) == 0, "  (відправник %u: dmrSmsSendUdp на порт %u поставлено)", (unsigned)src, (unsigned)port);
-	n = s_capN;
-	memcpy(q, s_cap, (size_t)n * BURST_STRIDE);
+	if (mode == 0)
+	{
+		CHECK(dmrSmsSendUdp(US, port, pl, len) == 0, "  (відправник %u: dmrSmsSendUdp на порт %u поставлено)", (unsigned)src, (unsigned)port);
+		n = s_capN;
+		memcpy(q, s_cap, (size_t)n * BURST_STRIDE);
+	}
+	else
+	{
+		n = buildConfR12(q, src, US, port, pl, len, 0x88);
+	}
 	trxDMRID = US;
 	s_txModeStored = saveMode;
 	/* стан TX «відправника» (той самий модуль: s_txPendingDst = US, s_txKind) прийому не заважає; dmrSmsInit() тут НЕ кличемо -- він скидає дедуплікацію */
@@ -336,7 +376,7 @@ int main(void)
 		CHECK(dmrSmsCount(0) == 1, "7: SMS не додано");
 		s_onB = 0;
 	}
-	/* 8. TX: квитанція на пакет маяка -> dmrPosTxAcked(), не «SMS доставлено»; на SMS -- як раніше */
+	/* 8. TX (R127-FIX3, рішення 14): пакет маяка ЗАВЖДИ unconfirmed -- і при «З підтв.»; відповідь сервера «доставлено» SMS не робить; SMS -- як раніше */
 	{
 		uint8_t ars[16];
 		uint8_t ack[12];
@@ -345,45 +385,44 @@ int main(void)
 
 		s_txModeStored = 2;
 		s_now += 1000;
-		s_posAcked = 0;
-		CHECK(dmrSmsSendUdp(SERVER, DMR_SMS_PORT_ARS, ars, an) == 0, "8: ARS поставлено (CONFIRMED)");
+		CHECK(dmrSmsSendUdp(SERVER, DMR_SMS_PORT_ARS, ars, an) == 0, "8: ARS поставлено");
+		CHECK(s_sendHdr0 == 0x02 && s_sendFast == 0, "8: «Режим TX SMS = З підтв.», а заголовок маяка 0x%02X (unconfirmed 0x02), звичайний кінець", s_sendHdr0);
 		notes = s_notes;
 		mainLoopFor(500);
 		dmrSmsPduAckHeader(US, SERVER, 0, ack);
 		dmrSmsRxDiagBurst(6, 1);
 		dmrSmsRxBurst(6, ack);
 		mainLoopFor(500);
-		CHECK(s_posAcked == 1, "8: link-ACK на ARS -> dmrPosTxAcked() (%d)", s_posAcked);
 		CHECK(s_notes == notes, "8: банера «доставлено» нема");
 		CHECK(dmrSmsCount(1) == 0, "8: у «Надісланих» нічого (маяк туди не пишеться)");
 
 		s_now += 1000;
 		CHECK(dmrSmsSend("Hi", BBD_SRC, 0, 0) == 0, "8: SMS поставлено");
 		mainLoopFor(500);
-		dmrSmsPduAckHeader(US, BBD_SRC, 0, ack);
+		dmrSmsPduAckHeader(US, BBD_SRC, (uint8_t)((s_cap[BURST_STRIDE * 6 + 1 + 9] >> 4) & 7), ack);   /* ACK з N(S) нашого SMS (заголовок -- після 6 преамбул) */
 		dmrSmsRxDiagBurst(6, 1);
 		dmrSmsRxBurst(6, ack);
 		mainLoopFor(3000);
-		CHECK(s_posAcked == 1, "8: квитанція на SMS службі маяка не йде");
 		CHECK(s_notes == notes + 1, "8: банер «доставлено» на SMS -- як раніше");
 		CHECK(dmrSmsCount(1) == 1 && (dmrSmsGet(1, 0)->flags & DMR_SMS_FLAG_DELIVERED), "8: SMS у «Надісланих» позначено «доставлено»");
 	}
-	/* 9. Без підтвердження (режим 0) -- dmrSmsSendUdp квитанції не просить: ACK від сервера не вважається нашим */
+	/* 9. Режим 0 -- так само unconfirmed (побайтно та сама форма заголовка) */
 	{
-		uint8_t ack[12];
 		uint8_t ars[16];
 		int an = dmrPosArsBuildReg(US, DMR_POS_ARS_EVENT_INITIAL, ars);
+		uint8_t h2[12];
 
-		s_txModeStored = 0;
-		s_now += 1000;
-		s_posAcked = 0;
+		s_txModeStored = 2; s_now += 1000;
+		dmrSmsSendUdp(SERVER, DMR_SMS_PORT_ARS, ars, an);
+		for (int i = 0; i < s_capN; i++) { if (s_cap[i * BURST_STRIDE] == DTB_DATA_HEADER) { memcpy(h2, s_cap + i * BURST_STRIDE + 1, 12); break; } }
+		s_txModeStored = 0; s_now += 1000;
 		CHECK(dmrSmsSendUdp(SERVER, DMR_SMS_PORT_ARS, ars, an) == 0 && s_sendFast == 0, "9: режим 0 -- unconfirmed, звичайний кінець");
-		mainLoopFor(300);
-		dmrSmsPduAckHeader(US, SERVER, 0, ack);
-		dmrSmsRxDiagBurst(6, 1);
-		dmrSmsRxBurst(6, ack);
-		mainLoopFor(300);
-		CHECK(s_posAcked == 0, "9: квитанції не чекали -- dmrPosTxAcked() не викликано");
+		{
+			const uint8_t *h0 = NULL;
+			for (int i = 0; i < s_capN; i++) { if (s_cap[i * BURST_STRIDE] == DTB_DATA_HEADER) { h0 = s_cap + i * BURST_STRIDE + 1; break; } }
+			CHECK(h0 != NULL && memcmp(h0, h2, 12) == 0 && h0[0] == 0x02 && (h0[1] & 0xF0) == 0x40,
+					"9: заголовок маяка однаковий при обох режимах SMS (02 4x ..., SAP 4 IP)");
+		}
 	}
 
 	/* 10. R127-FIX1: тиша для маяка -- лише за блоками даних. Burst-и Idle (тип 9), CSBK, заголовки голосу ретранслятора, що йдуть кожні 60 мс,
@@ -466,6 +505,132 @@ int main(void)
 		CHECK(dmrSmsSend("Hi", BBD_SRC, 0, 0) == 0, "12: друге SMS поставлено");
 		s_txrSeq++; mainLoopFor(300);
 		CHECK(s_notes == notes, "12: успішна передача -- банера нема");
+	}
+
+	/* 13. R127-FIX3: клас Response за o9 -- еталони з заліза (MMDVMHost FileLevel=1) */
+	{
+		CHECK(dmrSmsPduRespClass(0x08) == DMR_SMS_RESP_ACK, "13: `00 08` -- ACK, N(S)=0");
+		CHECK(dmrSmsPduRespClass(0x0B) == DMR_SMS_RESP_ACK && (0x0B & 7) == 3, "13: `00 0B` -- ACK, N(S)=3");
+		CHECK(dmrSmsPduRespClass(0x48) == DMR_SMS_RESP_NACK_CRC && dmrSmsPduRespClass(0x49) == DMR_SMS_RESP_NACK_CRC &&
+				dmrSmsPduRespClass(0x4A) == DMR_SMS_RESP_NACK_CRC, "13: `00 48`/`00 49`/`00 4A` -- NACK «CRC пакета» N(S)=0/1/2 (BM на наш confirmed rate-3/4)");
+		CHECK(dmrSmsPduRespClass(0x40) == DMR_SMS_RESP_NACK_FMT && dmrSmsPduRespClass(0x50) == DMR_SMS_RESP_NACK_MEM &&
+				dmrSmsPduRespClass(0x58) == DMR_SMS_RESP_NACK_FSN && dmrSmsPduRespClass(0x60) == DMR_SMS_RESP_NACK_UNDLV &&
+				dmrSmsPduRespClass(0x68) == DMR_SMS_RESP_NACK_SEQ && dmrSmsPduRespClass(0x70) == DMR_SMS_RESP_NACK_USER, "13: NACK -- формат/пам'ять/FSN/недоставка/послідовність/користувач");
+		CHECK(dmrSmsPduRespClass(0x80) == DMR_SMS_RESP_SACK && dmrSmsPduRespClass(0x8A) == DMR_SMS_RESP_SACK, "13: Class 10 -- SACK");
+		CHECK(dmrSmsPduRespClass(0x00) == DMR_SMS_RESP_OTHER && dmrSmsPduRespClass(0x78) == DMR_SMS_RESP_OTHER && dmrSmsPduRespClass(0xC8) == DMR_SMS_RESP_OTHER,
+				"13: Class 00 / Type != 001, NACK Type 111, Class 11 -- «інше»");
+	}
+
+	/* 14-16. SMS «З підтв.»: «доставлено» лише на ACK з НАШИМ N(S); NACK -> повтор того самого пакета 1 раз -> вдруге «не доставлено»; SACK -- так само */
+	{
+		uint8_t r[12], first[DMR_DATA_MAX_BURSTS * BURST_STRIDE];
+		int firstN, notes, cnt0;
+		uint8_t ns;
+
+		s_txModeStored = 2;
+		s_now += 3000; mainLoopFor(10);
+		cnt0 = dmrSmsCount(1);
+		notes = s_notes;
+		CHECK(dmrSmsSend("Test", BBD_SRC, 0, 0) == 0, "14: SMS поставлено");
+		firstN = s_capN; memcpy(first, s_cap, (size_t)firstN * BURST_STRIDE);
+		ns = (uint8_t)((s_cap[BURST_STRIDE * 6 + 1 + 9] >> 4) & 7);
+		mainLoopFor(500);
+		dmrSmsPduAckHeader(US, BBD_SRC, (uint8_t)((ns + 1) & 7), r);   /* ACK, але з чужим N(S) */
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r); mainLoopFor(500);
+		CHECK(s_notes == notes, "14: ACK з чужим N(S) -- не «доставлено»");
+		CHECK(dmrSmsLastResp() == DMR_SMS_RESP_ACK, "14: «Відп.» -- ACK");
+
+		/* NACK CRC з нашим N(S): повтор */
+		s_capN = 0;
+		dmrSmsPduAckHeader(US, BBD_SRC, ns, r); r[9] = (uint8_t)(0x48 | ns); dmrSmsPduHdrCrc(r, 10, 0xCCCC, r + 10);
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r); mainLoopFor(500);
+		CHECK(dmrSmsLastResp() == DMR_SMS_RESP_NACK_CRC, "15: «Відп.» -- NACK:CRC");
+		CHECK(s_capN == firstN && memcmp(s_cap, first, (size_t)firstN * BURST_STRIDE) == 0, "15: NACK -- той самий пакет (той самий N(S)) поставлено ще раз (%d burst-ів)", s_capN);
+		CHECK(s_notes == notes, "15: «доставлено» нема");
+		/* другий NACK -- більше не повторюємо, «не доставлено»; пізній ACK уже не наш */
+		s_capN = 0;
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r); mainLoopFor(500);
+		CHECK(s_capN == 0, "15: другий NACK -- повтору нема");
+		dmrSmsPduAckHeader(US, BBD_SRC, ns, r);
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r); mainLoopFor(500);
+		CHECK(s_notes == notes && dmrSmsCount(1) == cnt0 + 1 && !(dmrSmsGet(1, 0)->flags & DMR_SMS_FLAG_DELIVERED),
+				"16: після двох NACK -- «не доставлено» (пізній ACK не позначає)");
+
+		/* SACK (Class 10) + блок карти: повтор; блок карти не домішується до вхідного PDU */
+		s_now += 3000; mainLoopFor(10);
+		CHECK(dmrSmsSend("Sack", BBD_SRC, 0, 0) == 0, "16: друге SMS поставлено");
+		firstN = s_capN; memcpy(first, s_cap, (size_t)firstN * BURST_STRIDE);
+		ns = (uint8_t)((s_cap[BURST_STRIDE * 6 + 1 + 9] >> 4) & 7);
+		mainLoopFor(300);
+		s_capN = 0;
+		dmrSmsPduAckHeader(US, BBD_SRC, ns, r); r[8] = 0x01; r[9] = (uint8_t)(0x80 | ns); dmrSmsPduHdrCrc(r, 10, 0xCCCC, r + 10);
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r);
+		{
+			uint8_t map[12] = { 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+			dmrSmsRxDiagBurst(7, 1); dmrSmsRxBurst(7, map);
+		}
+		mainLoopFor(500);
+		CHECK(dmrSmsLastResp() == DMR_SMS_RESP_SACK && s_capN == firstN && memcmp(s_cap, first, (size_t)firstN * BURST_STRIDE) == 0,
+				"16: SACK -- «Відп.: SACK», пакет повторено");
+		dmrSmsPduAckHeader(US, BBD_SRC, ns, r);
+		dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, r); mainLoopFor(3000);
+		CHECK(s_notes == notes + 1 && (dmrSmsGet(1, 0)->flags & DMR_SMS_FLAG_DELIVERED), "16: після повтору ACK з нашим N(S) -- «доставлено»");
+	}
+
+	/* 17. Наша квитанція на пакет BM (еталон з заліза): `43 4A 26 EA 29 04 BE D7 83 88` -> `01 40 04 BE D7 26 EA 29 00 08`; у таймслот каналу маяка */
+	{
+		uint8_t q[16 * BURST_STRIDE];
+		uint32_t bm = 0x04BED7u, me = 0x26EA29u;
+		int n, loads;
+
+		trxDMRID = me;
+		n = buildConfR12(q, bm, me, DMR_SMS_PORT_ARS, ARS_ACK, sizeof ARS_ACK, 0x88);
+		CHECK(q[1] == 0x43 && q[3] == 0x26 && q[4] == 0xEA && q[5] == 0x29 && q[6] == 0x04 && q[7] == 0xBE && q[8] == 0xD7 && q[10] == 0x88,
+				"17: заголовок BM `43 4x 26 EA 29 04 BE D7 8N 88`");
+		loads = s_txLoads; s_setTsCalls = 0; s_setTs = -1; s_chanTs = 0;
+		s_now += 3000;
+		feed(q, n);
+		CHECK(s_txLoads == loads + 1, "17: квитанцію поставлено");
+		CHECK(s_txQ[0] == DTB_DATA_HEADER && s_txQ[1] == 0x01 && s_txQ[2] == 0x40 && s_txQ[3] == 0x04 && s_txQ[4] == 0xBE && s_txQ[5] == 0xD7 &&
+				s_txQ[6] == 0x26 && s_txQ[7] == 0xEA && s_txQ[8] == 0x29 && s_txQ[9] == 0x00 && s_txQ[10] == 0x08 && dmrSmsPduHdrCrcOk(s_txQ + 1, 0xCCCC),
+				"17: квитанція побайтно `01 40 04 BE D7 26 EA 29 00 08` + CRC");
+		CHECK(s_setTsCalls == 1 && s_setTs == 0, "17: квитанція на пакет BM -- у таймслот каналу маяка (dmrDataTxSetTs(%d))", s_setTs);
+		trxDMRID = US;
+	}
+
+	/* 18. Квитанція не чекає кінця hang time: після пакета BM ретранслятор шле Idle (тип 9) кожні 60 мс -- квитанція однаково за ~80 мс.
+	 * SMS у DMO (без Idle) -- та сама пауза, що й раніше (тиша від останнього burst-а відправника). */
+	{
+		uint8_t q[16 * BURST_STRIDE];
+		int n = buildConfR12(q, SERVER, US, DMR_SMS_PORT_LRRP, LRRP_REQ, sizeof LRRP_REQ, 0x98);
+		int loads = s_txLoads;
+		uint32_t tEnd, tAck = 0;
+
+		s_now += 3000; mainLoopFor(10);
+		for (int i = 0; i < n; i++)
+		{
+			const uint8_t *b = &q[i * BURST_STRIDE];
+			if ((b[0] & 0xF0) == DTB_DATA_HEADER) { dmrSmsRxDiagBurst(6, 1); dmrSmsRxBurst(6, b + 1); }
+			else { dmrSmsRxDiagBurst(7, 1); dmrSmsRxBurst(7, b + 1); }
+			mainLoopFor(SLOT_MS);
+		}
+		tEnd = s_now - SLOT_MS;
+		for (int i = 0; (i < 50) && (tAck == 0); i++)   /* 3 с hang time: Idle на цьому TS */
+		{
+			if (s_txLoads != loads) { tAck = s_now; break; }
+			dmrSmsRxDiagBurst(9, 1);          /* Idle кожні 60 мс одразу за останнім блоком */
+			for (int k = 0; (k < SLOT_MS) && (tAck == 0); k++) { mainLoopFor(1); if (s_txLoads != loads) { tAck = s_now; } }
+		}
+		CHECK(tAck != 0 && (tAck - tEnd) <= 200U, "18: Idle-burst-и hang time -- квитанція через %u мс після останнього блока (<= 200)", (unsigned)(tAck - tEnd));
+	}
+
+	/* 19. Квитанція на звичайне SMS (не пакет маяка) -- TS не чіпається, навіть одразу після квитанції BM (s_ackPos скидається) */
+	{
+		int loads = s_txLoads;
+		s_setTsCalls = 0;
+		s_now += 3000;
+		attempt(); mainLoopFor(3000);
+		CHECK(s_txLoads == loads + 1 && s_setTsCalls == 0, "19: квитанція на SMS стокової -- без dmrDataTxSetTs (TS як є) (%d)", s_setTsCalls);
 	}
 
 	printf("%s (%d FAIL)\n", fails ? "ПРОВАЛ" : "OK", fails);
