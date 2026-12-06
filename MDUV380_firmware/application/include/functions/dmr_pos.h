@@ -5,7 +5,8 @@
  *
  * Рішення (claude/dmr-aprs-decisions.md): 1 -- інтервал звіту = max(меню, сервер) і один звіт «після PTT», не частіше за інтервал меню;
  * 2 -- ARS + LRRP, Brand = Motorola; 5 -- AES-канал: служба на паузі; 6 -- меню «APRS -> Налаштування», група «DMR-маяк»;
- * 8 -- завжди приватний виклик; 9 -- confirmed/unconfirmed за «Режимом TX SMS».
+ * 8 -- завжди приватний виклик; 9 (ЗМІНЕНО рішенням 14, R127-FIX3) -- маяк ЗАВЖДИ unconfirmed rate-1/2, незалежно від «Режиму TX SMS»;
+ * R127-FIX3: маяк -- лише в таймслот каналу (кодплаг/VFO), не поверх чужої активності на ньому (+2 с).
  *
  * Усе -- лише з DMR_POS (functions/dmr_pos_cfg.h). Без нього заголовок порожній.
  *
@@ -55,7 +56,6 @@ uint16_t dmrPosIntervalMin(uint8_t intIdx);   /* 5/10/15/30/60; поза меж�
 #if defined(DMR_POS)
 void     dmrPosTick(void);                                                  /* головний цикл, поруч із dmrSmsRxTick() */
 void     dmrPosRxUdp(uint32_t peer, uint16_t port, const uint8_t *p, int len); /* з dmrSmsRxTick(): ARS / LRRP, приватно нам */
-void     dmrPosTxAcked(void);                                               /* link-ACK на наш пакет маяка (не «SMS доставлено») */
 void     dmrPosPttReleased(void);                                           /* спад PTT голосової DMR-передачі */
 
 /* Меню «DMR-маяк»: значення в RAM; dmrPosCfgSave() пише блок 21, лише якщо змінилось. */
@@ -100,6 +100,11 @@ void     dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint3
 #define DMR_POS_ACK_UNCONF       2U   /* «unconf»: пакет без підтвердження -- квитанції не буде */
 #define DMR_POS_ACK_YES          3U   /* «є» */
 void     dmrPosDiagTx(uint16_t *wakeMs, uint8_t *ack);
+/* R127-FIX3: з рішенням 14 квитанції на пакет маяка нема ніколи: *ack -- лише DMR_POS_ACK_NOTYET або DMR_POS_ACK_UNCONF (рядок «Квит.» замінено
+ * рядком «Відп.» -- тип останньої відповіді нам, dmrSmsLastResp()). */
+#define DMR_POS_WHY_BUSYTS       8U   /* на таймслоті маяка чужа активність (голос/дані/CSBK, будь-яка TG/ID) або < 2 с після неї */
+int      dmrPosChannelTs(void);                     /* таймслот маяка: з кодплага каналу / VFO (CHANNEL_FLAG_TIMESLOT_TWO), 0 -- TS1, 1 -- TS2 */
+uint32_t HRC6000TsLastActivityMs(int ts);           /* HR-C6000.c: мітка останньої чужої активності на TS (переривання) */
 #endif
 
 #endif /* _OPENGD77_DMR_POS_H_ */

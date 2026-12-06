@@ -46,6 +46,7 @@
 #define DP_ERR_GAP_MS       60000U    /* після помилки постановки */
 #define DP_PTT_DELAY_MS     2000U     /* звіт після PTT */
 #define DP_RX_IDLE_MS       1500U     /* data-burst-ів не було -- канал вільний */
+#define DP_TS_IDLE_MS       2000U     /* R127-FIX3: після чужої активності на таймслоті маяка -- пауза */
 #define DP_ARS_LAST_WAIT_MS 60000U    /* після 5-го повтору -- скільки ще чекати відповіді */
 #define DP_SRV_INT_MIN_S    30U       /* інтервал сервера: межі, як у RadioFoundry */
 
@@ -64,7 +65,7 @@
 #define ST_REPORTED         0x02U     /* звіт уже був (s_tRep чинний) */
 #define ST_STARTED          0x04U     /* перший тік пройшов (затримка старту вже призначена) */
 #define ST_ACTIVE           0x08U     /* служба не на паузі */
-#define ST_LINKACK          0x10U     /* link-ACK на наш останній пакет */
+/* 0x10U -- вільний (R127-FIX3: ST_LINKACK прибрано -- на unconfirmed квитанції нема) */
 #define ST_ARS_SENT         0x20U     /* ARS у дорозі -- чекаємо відповідь до s_tArs */
 #define ST_VOICE_TX         0x40U     /* іде наша голосова передача (спад -> dmrPosPttReleased) */
 #define ST_OUTCOME          0x80U     /* R127-FIX2: чекаємо результат передачі нашого пакета (dmrDataTxSeq) */
@@ -98,7 +99,7 @@ static uint8_t  s_dgRx;               /* остання відповідь на 
 static uint32_t s_dgPeer;             /* ... і від кого */
 /* R127-FIX2: результат останньої передачі пакета маяка -- 4 Б */
 static uint16_t s_dgWake;             /* DMR_DATA_WAKE_NONE «без пробудж.», мс до AWAKEN, DMR_DATA_WAKE_FAILED / _UNKNOWN */
-static uint8_t  s_dgAck;              /* квитанція рівня каналу на останній пакет: DMR_POS_ACK_* */
+static uint8_t  s_dgAck;              /* DMR_POS_ACK_NOTYET -- пакетів ще не було; R127-FIX3: далі завжди DMR_POS_ACK_UNCONF */
 static uint8_t  s_posTxSeq;           /* dmrDataTxSeq() на момент постановки пакета */
 
 #define WHY_GAP             0xFFU     /* лише пауза між власними пакетами -- не причина для показу */
@@ -269,6 +270,9 @@ static uint8_t holdNow(uint32_t now)
 	if (menuSystemGetCurrentMenuNumber() == UI_TX_SCREEN)        { return DMR_POS_WHY_TX; }   /* R127-FIX2: екран передачі ще не закрито */
 	if (batteryIsLowCriticalVoltage())                            { return DMR_POS_WHY_BAT; }
 	if ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0U)       { return DMR_POS_WHY_VOICE; }   /* R127-FIX1: не говоримо поверх чужого голосу */
+	/* R127-FIX3: чужа активність на НАШОМУ таймслоті (голос будь-якої TG/ID, дані, CSBK) -- і коли звук закритий (TG не з групи прийому); пауза 2 с
+	 * після кінця. На залізі 17:30 UTC маяк пішов поверх чужого мережевого виклику (TG 25504). Квитанція на пакет BM цей гейт не проходить -- вона одразу. */
+	if ((uint32_t)(now - HRC6000TsLastActivityMs(dmrPosChannelTs())) < DP_TS_IDLE_MS) { return DMR_POS_WHY_BUSYTS; }
 	if (dmrSmsPosBusy(DP_RX_IDLE_MS))                             { return DMR_POS_WHY_BUSY; }
 	return 0U;
 }
@@ -287,6 +291,13 @@ static uint32_t channelHash(void)
 	return (h != 0U) ? h : 1U;
 }
 
+/* R127-FIX3: таймслот маяка -- з налаштувань каналу / VFO (той самий біт, що в channelHash), а не trxGetDMRTimeSlot(): живий TS змінюють і
+ * захоплення чужого виклику кнопкою (uiChannelMode.c tsSetManualOverride), і перемикання TS. BM відповідає нам у той TS, звідки пакет. */
+int dmrPosChannelTs(void)
+{
+	return ((currentChannelData != NULL) && (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_TIMESLOT_TWO) != 0U)) ? 1 : 0;
+}
+
 static void dgFail(uint8_t why)
 {
 	if (s_dgFail < 255U) { s_dgFail++; }
@@ -298,7 +309,7 @@ static void resetSession(void)
 	s_ars = DMR_POS_ARS_WAIT;
 	s_try = 0U;
 	s_pend = PD_ARS;
-	s_st &= (uint8_t)~(ST_TRIG | ST_ARS_SENT | ST_LINKACK);
+	s_st &= (uint8_t)~(ST_TRIG | ST_ARS_SENT);
 	s_srvIntS = 0U;
 	s_ridLen = 0U;
 }
@@ -311,13 +322,13 @@ static int sendUdp(uint32_t now, uint16_t port, const uint8_t *p, int len)
 	int r = (len > 0) ? dmrSmsSendUdp(s_cfgServer, port, p, len) : -1;
 
 	s_tPkt = now + ((r == 0) ? DP_PKT_GAP_MS : DP_ERR_GAP_MS);
-	s_st &= (uint8_t)~ST_LINKACK;
 	if (r == 0)
 	{
 		/* R127-FIX2: «Відпр.» -- лише коли пакет справді пішов в ефір (результат передачі, posTxOutcome), а не коли його поставлено в чергу */
 		s_posTxSeq = seq;
 		s_st |= ST_OUTCOME;
-		s_dgAck = (dmrSmsTxMode() == 0) ? DMR_POS_ACK_UNCONF : DMR_POS_ACK_NONE;
+		s_dgAck = DMR_POS_ACK_UNCONF;              /* R127-FIX3 (рішення 14): маяк завжди unconfirmed */
+		dmrDataTxSetTs(dmrPosChannelTs());         /* R127-FIX3: у таймслот каналу, не в захоплений приймачем; після передачі -- назад */
 	}
 	else
 	{
@@ -630,12 +641,6 @@ void dmrPosPttReleased(void)
 	{
 		s_tPkt = now + DP_PTT_DELAY_MS;   /* ~2 с після спаду PTT (рішення 1) */
 	}
-}
-
-void dmrPosTxAcked(void)
-{
-	s_dgAck = DMR_POS_ACK_YES;             /* R127-FIX2: діагностика «Квит.: є» */
-	s_st |= ST_LINKACK;                    /* «пакет прийнято» на рівні каналу -- лише для служби; не «SMS доставлено» */
 }
 
 /* ---------------- прийом ---------------- */

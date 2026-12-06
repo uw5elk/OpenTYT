@@ -26,6 +26,7 @@
 #if defined(DMR_POS)
 #include "functions/dmr_sms.h"       /* R127-FIX2: dmrSmsPosRxCounts() */
 #include "functions/dmr_data_txr.h"  /* R127-FIX2: DMR_DATA_WAKE_* */
+#include "functions/dmr_sms_pdu.h"  /* R127-FIX3: DMR_SMS_RESP_* -- рядок «Відп.» */
 #endif
 #if defined(APRS_R66_SHEET)
 #include "user_interface/languages/nameed_ua.h"   /* R66B: NAMED_* (підказка про шпаргалку) */
@@ -51,7 +52,7 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AS_D_WHY            63   /* R127-FIX1: «Причина:...» */
 #define AS_D_RX             64   /* R127-FIX1: «Від:ID тип[!]» */
 #define AS_D_WAKE           65   /* R127-FIX2: «Пробудж.:без / N мс / FAILED» */
-#define AS_D_ACK            66   /* R127-FIX2: «Квит.:є / нема / unconf» */
+#define AS_D_RESP           66   /* R127-FIX3: «Відп.:ACK / NACK:CRC / SACK...» (замість R127-FIX2 «Квит.») */
 #define AS_D_NAM            67   /* R127-FIX2: «Нам:заг.N кв.M» */
 #define AS_D_IS_SRV(f)      ((f) == AS_D_SRV)
 #else
@@ -1017,7 +1018,7 @@ static const uint8_t asRowsPos[] = {
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
-static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_ACK, AS_D_NAM };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3 */
+static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.» */
 #endif
 
 typedef struct
@@ -1159,7 +1160,7 @@ static const char *asLabel(int r)
 		case AS_D_WHY: return DPOS_L_WHY;
 		case AS_D_RX:  return DPOS_L_RX;
 		case AS_D_WAKE: return DPOS_L_WAKE;
-		case AS_D_ACK: return DPOS_L_ACK;
+		case AS_D_RESP: return DPOS_L_RESP;
 		case AS_D_NAM: return DPOS_L_NAM;
 		default:       break;
 	}
@@ -1305,7 +1306,7 @@ static void dposValue(int r, char *b, size_t n)
 		{
 			/* R127-FIX1 (рішення 10): діагностика -- див. dmr_pos.h dmrPosDiag() і USAGE §9.7 */
 			static const char *const WHY[] = { DPOS_V_WHY_NONE, DPOS_V_WHY_BUSY, DPOS_V_WHY_VOICE, DPOS_V_WHY_TX, DPOS_V_WHY_BAT, DPOS_V_WHY_NONE,
-					DPOS_V_WHY_WAKE, DPOS_V_WHY_TXTO };   /* індекс 5 (_ERR) -- окремим форматом нижче */
+					DPOS_V_WHY_WAKE, DPOS_V_WHY_TXTO, DPOS_V_WHY_BUSYTS };   /* індекс 5 (_ERR) -- окремим форматом нижче */
 			static const char *const RXT[] = { DPOS_V_RX_NONE, DPOS_V_RX_ACK, DPOS_V_RX_REFUSED, DPOS_V_RX_QUERY, DPOS_V_RX_LRRP, DPOS_V_RX_OTHER };
 			uint8_t tx, fail, why, rx;
 			uint32_t peer;
@@ -1323,7 +1324,7 @@ static void dposValue(int r, char *b, size_t n)
 				}
 				else
 				{
-					snprintf(b, n, "%s", WHY[((why & 0x0FU) < 8U) ? (why & 0x0FU) : 0U]);
+					snprintf(b, n, "%s", WHY[((why & 0x0FU) < (sizeof(WHY) / sizeof(WHY[0]))) ? (why & 0x0FU) : 0U]);
 				}
 			}
 			else if ((rx & 0x7FU) == DMR_POS_RX_NONE)
@@ -1337,8 +1338,17 @@ static void dposValue(int r, char *b, size_t n)
 			}
 			break;
 		}
+		case AS_D_RESP:
+		{
+			/* R127-FIX3: тип останньої відповіді (Response) нам -- dmr_sms_pdu.h DMR_SMS_RESP_*, USAGE §9.7 */
+			static const char *const RESP[] = { DPOS_V_WHY_NONE, DPOS_V_RESP_ACK, DPOS_V_RESP_FMT, DPOS_V_RESP_CRC, DPOS_V_RESP_MEM, DPOS_V_RESP_FSN,
+					DPOS_V_RESP_UNDLV, DPOS_V_RESP_SEQ, DPOS_V_RESP_USER, DPOS_V_RESP_SACK, DPOS_V_RESP_OTHER };
+			uint8_t c = dmrSmsLastResp();
+
+			snprintf(b, n, "%s", RESP[(c < (sizeof(RESP) / sizeof(RESP[0]))) ? c : DMR_SMS_RESP_OTHER]);
+			break;
+		}
 		case AS_D_WAKE:
-		case AS_D_ACK:
 		case AS_D_NAM:
 		{
 			/* R127-FIX2: результат передачі останнього пакета маяка і що прийшло нам -- див. dmr_pos.h dmrPosDiagTx(), USAGE §9.7 */
@@ -1354,10 +1364,6 @@ static void dposValue(int r, char *b, size_t n)
 			else if (ack == DMR_POS_ACK_NOTYET)
 			{
 				snprintf(b, n, "%s", DPOS_V_WHY_NONE);
-			}
-			else if (r == AS_D_ACK)
-			{
-				snprintf(b, n, "%s", (ack == DMR_POS_ACK_YES) ? DPOS_V_ACK_YES : ((ack == DMR_POS_ACK_UNCONF) ? DPOS_V_ACK_UNCONF : DPOS_V_ACK_NONE));
 			}
 			else if (w == DMR_DATA_WAKE_NONE)
 			{
