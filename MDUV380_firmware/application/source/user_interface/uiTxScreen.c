@@ -27,6 +27,7 @@
  */
 #include "hardware/HR-C6000.h"
 #include "functions/sound.h"
+#include "functions/dmr_ta_pos.h"   // R128-TAPOS (лише DMR_POS)
 #include "functions/dmr_rctl_cfg.h"   // dmrRctlIsInhibited (блок передачі при stun)
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
@@ -215,10 +216,14 @@ menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 			}
 			else
 			{
+#if defined(DMR_POS)
+				dmrTaPosRefresh();   // R128-TAPOS: позиція для «TA Tx = APRS» -- налаштування APRS (або «Локація»), кеш для переривання
+#else
 				if (settingsLocationIsValid())
 				{
 					HRC6000SetTalkerAliasLocation(nonVolatileSettings.location.lat, nonVolatileSettings.location.lon);
 				}
+#endif
 
 				// RADIO_MODE_DIGITAL
 				if (!((slotState >= DMR_STATE_REPEATER_WAKE_1) && (slotState <= DMR_STATE_REPEATER_WAKE_3)) )

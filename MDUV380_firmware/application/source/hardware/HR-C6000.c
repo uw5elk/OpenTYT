@@ -37,6 +37,7 @@
 #include "functions/dmr_rctl_cap.h" // тимчасове захоплення сирих burst для реверсу стокового протоколу
 #include "functions/callReplay.h" // "Переслухати" -- кільцевий буфер RX-голосу (ENABLE_CALL_REPLAY)
 #include "functions/settings.h"
+#include "functions/dmr_ta_pos.h"   // R128-TAPOS: DMR_POS -- позиція для «TA Tx = APRS» з налаштувань APRS (кеш)
 #if defined(USING_EXTERNAL_DEBUGGER)
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
 #endif
@@ -345,6 +346,20 @@ static void hrc6000TriggerPrivateCallQSODataDisplay(void);
 
 static HRC6000_Tone1Config_t savedTone1Config = { .Mode = 0, .Dev = 0, .D1 = 0 };
 
+#if defined(DMR_POS)
+/* R128-TAPOS: позиція для «TA Tx = APRS». Кеш (прапорець + готовий LC 0x08 у hrc.talkAliasLocation) оновлює UI-задача при PTT
+ * (dmrTaPosRefresh() з uiTxScreen.c); переривання/стан-машина HR-C6000 читають лише його -- жодного кодплага/флеша в ISR.
+ * «|| settingsLocationIsValid()» -- як стоково, для передач, що минули екран передачі (кеш не оновлювався). */
+static volatile bool s_taPosCached = false;
+
+static bool hrc6000TaPositionValid(void)
+{
+	return (s_taPosCached || settingsLocationIsValid());
+}
+#else
+#define hrc6000TaPositionValid() settingsLocationIsValid()
+#endif
+
 uint8_t getCurrentTATxFlag(void)
 {
 	uint8_t flag;
@@ -360,7 +375,7 @@ uint8_t getCurrentTATxFlag(void)
 		flag = ((trxGetDMRTimeSlot() == 0) ? taTxFlagTS1 : taTxFlagTS2);
 	}
 
-	if ((flag == TA_TX_APRS) && (settingsLocationIsValid() == false))
+	if ((flag == TA_TX_APRS) && (hrc6000TaPositionValid() == false))
 	{
 		flag = TA_TX_OFF;
 	}
@@ -618,7 +633,7 @@ static void hrc6000TransmitTalkerAlias(void)
 			loopSize = 9;
 		break;
 		case TA_TX_BOTH:
-			loopSize = (settingsLocationIsValid() == false) ? 9 : 11;
+			loopSize = (hrc6000TaPositionValid() == false) ? 9 : 11;
 		break;
 		default:
 			loopSize = 0;// This should not occur as this function should not be called if the flag is TA_TX_OFF
@@ -3456,6 +3471,31 @@ void HRC6000SetTalkerAliasLocation(uint32_t Lat, uint32_t Lon)
 	hrc.talkAliasLocation[5] = (intLat >> 8) & 0xFF;
 	hrc.talkAliasLocation[6] = (intLat >> 0) & 0xFF;
 }
+
+#if defined(DMR_POS)
+/* R128-TAPOS: те саме кодування LC 0x08, що й у HRC6000SetTalkerAliasLocation(), але з мікроградусів (позиція з налаштувань APRS).
+ * valid == false -- позиції нема ніде: «TA Tx = APRS» нічого не шле (як стоково без «Локації»). Викликати лише з UI-задачі. */
+void HRC6000SetTalkerAliasLocationMicro(bool valid, int32_t latU, int32_t lonU)
+{
+	if (valid)
+	{
+		double longDouble = ((double)lonU) / 1000000.0;
+		int32_t intLong = (33554432 * longDouble) / 360;
+		double latDouble = ((double)latU) / 1000000.0;
+		int32_t intLat = (16777216 * latDouble) / 180;
+
+		hrc.talkAliasLocation[0] = (intLong >> 24) & 0x01;
+		hrc.talkAliasLocation[1] = (intLong >> 16) & 0xFF;
+		hrc.talkAliasLocation[2] = (intLong >> 8) & 0xFF;
+		hrc.talkAliasLocation[3] = (intLong ) & 0xFF;
+
+		hrc.talkAliasLocation[4] = (intLat >> 16) & 0xFF;
+		hrc.talkAliasLocation[5] = (intLat >> 8) & 0xFF;
+		hrc.talkAliasLocation[6] = (intLat >> 0) & 0xFF;
+	}
+	s_taPosCached = valid;
+}
+#endif
 
 bool HRC6000IRQHandlerIsRunning(void)
 {
