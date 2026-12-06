@@ -89,6 +89,17 @@ uint16_t dmrPosServerIntervalS(void); /* інтервал, який просит
 #define DMR_POS_RX_OTHER         5U   /* інше / не розібрано */
 #define DMR_POS_RX_DROPPED       0x80U
 void     dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint32_t *peer);
+/* R127-FIX2: результат передачі останнього пакета маяка (dmr_data_txr.h): *wakeMs -- DMR_DATA_WAKE_NONE «без пробудж.», мс до AWAKEN,
+ * DMR_DATA_WAKE_FAILED, DMR_DATA_WAKE_UNKNOWN, або DMR_POS_WAKE_NOTYET (пакетів ще не було); *ack -- DMR_POS_ACK_*.
+ * «Відпр.» (tx у dmrPosDiag) з R127-FIX2 рахує лише пакети, що пішли в ефір ЦІЛКОМ (усі burst-и після пробудження). */
+#define DMR_POS_WHY_WAKE         6U   /* ретранслятор не прокинувся -- пакет не пішов */
+#define DMR_POS_WHY_TXTO         7U   /* передача обірвалась за таймаутом (3 с без поступу) */
+#define DMR_POS_WAKE_NOTYET      0xFFFDU
+#define DMR_POS_ACK_NOTYET       0U   /* «-»: пакетів ще не було */
+#define DMR_POS_ACK_NONE         1U   /* «нема»: confirmed-пакет, квитанції (ще) нема */
+#define DMR_POS_ACK_UNCONF       2U   /* «unconf»: пакет без підтвердження -- квитанції не буде */
+#define DMR_POS_ACK_YES          3U   /* «є» */
+void     dmrPosDiagTx(uint16_t *wakeMs, uint8_t *ack);
 #endif
 
 #endif /* _OPENGD77_DMR_POS_H_ */

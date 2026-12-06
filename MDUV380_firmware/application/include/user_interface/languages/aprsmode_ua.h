@@ -383,4 +383,19 @@
 #define DPOS_V_RX_OTHER      "інше"
 #define DPOS_V_RX_DROPPED    "!"
 
+/* R127-FIX2: рядки діагностики «DMR-маяк» -- результат передачі (пробудження ретранслятора, квитанція), заголовки нам; <= 18 стовпців */
+#define DPOS_V_WHY_WAKE      "пробудж."
+#define DPOS_V_WHY_TXTO      "тайм-аут"
+#define DPOS_L_WAKE          "Пробудж."
+#define DPOS_V_WAKE_NO       "без"
+#define DPOS_V_WAKE_FMT      "%u мс"
+#define DPOS_V_WAKE_FAILED   "FAILED"
+#define DPOS_V_WAKE_UNK      "так"
+#define DPOS_L_ACK           "Квит."
+#define DPOS_V_ACK_NONE      "нема"
+#define DPOS_V_ACK_UNCONF    "unconf"
+#define DPOS_V_ACK_YES       "є"
+#define DPOS_L_NAM           "Нам"
+#define DPOS_V_NAM_FMT       "заг.%u кв.%u"
+
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */

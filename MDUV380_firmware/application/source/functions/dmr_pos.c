@@ -24,6 +24,8 @@
 #include "functions/dmr_pos_pdu.h"
 #include "functions/dmr_sms.h"
 #include "functions/sound.h"              /* R127-FIX1: audioAmpGetStatus() -- у каналі чути чужий голос */
+#include "functions/dmr_data.h"              /* R127-FIX2: dmrDataTxBusy() -- передача ще йде */
+#include "functions/dmr_data_txr.h"          /* R127-FIX2: чим закінчилась наша передача (пробудження, усі burst-и) */
 #include "functions/trx.h"
 #include "functions/ticks.h"
 #include "functions/codeplug.h"
@@ -65,6 +67,7 @@
 #define ST_LINKACK          0x10U     /* link-ACK на наш останній пакет */
 #define ST_ARS_SENT         0x20U     /* ARS у дорозі -- чекаємо відповідь до s_tArs */
 #define ST_VOICE_TX         0x40U     /* іде наша голосова передача (спад -> dmrPosPttReleased) */
+#define ST_OUTCOME          0x80U     /* R127-FIX2: чекаємо результат передачі нашого пакета (dmrDataTxSeq) */
 
 /* ---- налаштування (кеш блоку 21) ---- */
 static uint8_t  s_cfgFlags;
@@ -93,6 +96,10 @@ static uint8_t  s_dgFail;             /* невдач: помилка поста
 static uint8_t  s_dgWhy;              /* остання причина затримки/невдачі: біти 0-3 DMR_POS_WHY_*, біти 4-7 -- код помилки dmrSmsSendUdp (модуль) */
 static uint8_t  s_dgRx;               /* остання відповідь на 4005/4001 нам: DMR_POS_RX_*, біт 7 -- відкинуто */
 static uint32_t s_dgPeer;             /* ... і від кого */
+/* R127-FIX2: результат останньої передачі пакета маяка -- 4 Б */
+static uint16_t s_dgWake;             /* DMR_DATA_WAKE_NONE «без пробудж.», мс до AWAKEN, DMR_DATA_WAKE_FAILED / _UNKNOWN */
+static uint8_t  s_dgAck;              /* квитанція рівня каналу на останній пакет: DMR_POS_ACK_* */
+static uint8_t  s_posTxSeq;           /* dmrDataTxSeq() на момент постановки пакета */
 
 #define WHY_GAP             0xFFU     /* лише пауза між власними пакетами -- не причина для показу */
 
@@ -195,6 +202,12 @@ void dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint32_t 
 	*peer = s_dgPeer;
 }
 
+void dmrPosDiagTx(uint16_t *wakeMs, uint8_t *ack)
+{
+	*wakeMs = (s_dgAck == DMR_POS_ACK_NOTYET) ? DMR_POS_WAKE_NOTYET : s_dgWake;
+	*ack = s_dgAck;
+}
+
 uint8_t dmrPosArsState(void)       { return (s_st & ST_ACTIVE) ? s_ars : DMR_POS_ARS_OFF; }
 uint16_t dmrPosServerIntervalS(void) { return (s_st & ST_TRIG) ? s_srvIntS : 0U; }
 
@@ -253,6 +266,7 @@ static uint8_t holdNow(uint32_t now)
 {
 	if (!timeReached(now, s_tPkt))                                { return WHY_GAP; }
 	if (trxTransmissionEnabled || trxIsTransmitting)              { return DMR_POS_WHY_TX; }
+	if (menuSystemGetCurrentMenuNumber() == UI_TX_SCREEN)        { return DMR_POS_WHY_TX; }   /* R127-FIX2: екран передачі ще не закрито */
 	if (batteryIsLowCriticalVoltage())                            { return DMR_POS_WHY_BAT; }
 	if ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0U)       { return DMR_POS_WHY_VOICE; }   /* R127-FIX1: не говоримо поверх чужого голосу */
 	if (dmrSmsPosBusy(DP_RX_IDLE_MS))                             { return DMR_POS_WHY_BUSY; }
@@ -293,13 +307,17 @@ static void resetSession(void)
 
 static int sendUdp(uint32_t now, uint16_t port, const uint8_t *p, int len)
 {
+	uint8_t seq = dmrDataTxSeq();
 	int r = (len > 0) ? dmrSmsSendUdp(s_cfgServer, port, p, len) : -1;
 
 	s_tPkt = now + ((r == 0) ? DP_PKT_GAP_MS : DP_ERR_GAP_MS);
 	s_st &= (uint8_t)~ST_LINKACK;
 	if (r == 0)
 	{
-		if (s_dgTx < 255U) { s_dgTx++; }
+		/* R127-FIX2: «Відпр.» -- лише коли пакет справді пішов в ефір (результат передачі, posTxOutcome), а не коли його поставлено в чергу */
+		s_posTxSeq = seq;
+		s_st |= ST_OUTCOME;
+		s_dgAck = (dmrSmsTxMode() == 0) ? DMR_POS_ACK_UNCONF : DMR_POS_ACK_NONE;
 	}
 	else
 	{
@@ -451,11 +469,38 @@ static void sendDue(uint32_t now)
 	}
 }
 
+/* R127-FIX2: результат передачі нашого пакета. Пішли всі burst-и -- «Відпр.» +1; ретранслятор не прокинувся / передача обірвалась --
+ * невдача («Причина: пробудж.» / «тайм-аут»), наступний пакет не раніше ніж за 60 с (як після помилки постановки). */
+static void posTxOutcome(uint32_t now)
+{
+	uint16_t w;
+	uint8_t r;
+
+	if (((s_st & ST_OUTCOME) == 0U) || (dmrDataTxSeq() == s_posTxSeq) || (dmrDataTxBusy() != 0))
+	{
+		return;
+	}
+	s_st &= (uint8_t)~ST_OUTCOME;
+	r = dmrDataTxLastResult(&w);
+	s_dgWake = w;
+	if (r == DMR_DATA_TXR_OK)
+	{
+		if (s_dgTx < 255U) { s_dgTx++; }
+	}
+	else
+	{
+		dgFail((r == DMR_DATA_TXR_WAKE_FAILED) ? DMR_POS_WHY_WAKE : DMR_POS_WHY_TXTO);
+		s_tPkt = now + DP_ERR_GAP_MS;
+	}
+}
+
 /* ---------------- головний цикл ---------------- */
 
 void dmrPosTick(void)
 {
 	uint32_t now = ticksGetMillis();
+
+	posTxOutcome(now);
 
 	/* Змінене в меню, а з «Налаштувань» вийшли не через RED (зміна екрана, вимкнення сесії) -- записати тут, поза сесією. */
 	if (((s_cfgState & 0x02U) != 0U) && (aprsModeCfgSessionActive() == false))
@@ -589,6 +634,7 @@ void dmrPosPttReleased(void)
 
 void dmrPosTxAcked(void)
 {
+	s_dgAck = DMR_POS_ACK_YES;             /* R127-FIX2: діагностика «Квит.: є» */
 	s_st |= ST_LINKACK;                    /* «пакет прийнято» на рівні каналу -- лише для служби; не «SMS доставлено» */
 }
 

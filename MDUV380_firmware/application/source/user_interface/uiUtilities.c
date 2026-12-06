@@ -38,6 +38,7 @@
 #include "functions/roaming_gate.h"   /* R74: ROAMING_EFFECTIVE() */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
+#include "functions/dmr_data.h"   /* R127-FIX2: dmrDataTxBusy() -- передача даних не рахується «передачею» для екрана */
 #include "user_interface/uiLocalisation.h"
 #include "hardware/SPI_Flash.h"
 #include "functions/trx.h"
@@ -5855,6 +5856,16 @@ bool txInhibitCheckAndWarn(void)
 
 bool isTransmittingIgnoringAPRSBeaconing(void)
 {
+#if defined(ENABLE_DMR_DATA)
+	/* R127-FIX2: передача ДАНИХ (SMS, маяк DMR, квитанція, RCTL -- dmr_data.c) теж ставить trxTransmissionEnabled, але це не «наша
+	 * голосова передача»: головний екран малював відлік TOT (uiChannelModeUpdateScreen) і шкалу мікрофона замість S-метра
+	 * (uiUtilityRenderHeader), а після кінця передачі даних його ніхто не перемальовував -- лишався червоний залишок. Як і для бікона APRS --
+	 * передачу даних тут не рахуємо. */
+	if (dmrDataTxBusy() != 0)
+	{
+		return false;
+	}
+#endif
 	return (trxTransmissionEnabled && (aprsBeaconingIsTransmitting() == false));
 }
 
