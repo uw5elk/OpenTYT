@@ -715,89 +715,9 @@ static uint8_t smsResolveTxKeyId(void)
 /* ============================ TX ======================================== */
 /* Контрольні суми, IPv4/UDP/TMS, черга burst-ів (stride 19) і режим «Без підтвердження»
  * -- у functions/dmr_sms_pdu.c (чистий код, спільний із хост-тестами). */
-#if defined(ENABLE_SMS_DIAG)
-/* ui2: CONFIRMED rate-1/2 (режим 1) стокова не приймає -- лише експеримент, тільки з ENABLE_SMS_DIAG. */
-/* CRC-9 для Rate-1/2 CONFIRMED data blocks (ETSI TS 102 361-1 §B.3.10).
- * Поліном 0x059, init=0. Дані: payload10[0..9] (MSB кожного байта вперед) + 7-бітний DBSN
- * (MSB вперед). Фінал: (~reg & 0x1FF) ^ 0x0F0 (маска Rate12DataContinuation).
- * Для ЗВИЧАЙНОГО блока payload10 = 10 байт навантаження.
- * Для ОСТАННЬОГО блока payload10 = 6 байт навантаження + 4 байти CRC32 (разом 10 байт). */
-static uint16_t crc9_confirmed(const uint8_t *payload10, uint8_t dbsn)
-{
-	uint16_t reg = 0;
-	for (int i = 0; i < 10; i++)
-	{
-		for (int b = 7; b >= 0; b--)
-		{
-			uint16_t msb = (reg >> 8) & 1;
-			reg = (uint16_t)((reg << 1) & 0x1FF);
-			if (msb ^ ((payload10[i] >> b) & 1)) { reg ^= 0x059; }
-		}
-	}
-	for (int b = 6; b >= 0; b--)
-	{
-		uint16_t msb = (reg >> 8) & 1;
-		reg = (uint16_t)((reg << 1) & 0x1FF);
-		if (msb ^ ((dbsn >> b) & 1)) { reg ^= 0x059; }
-	}
-	return (uint16_t)((~reg & 0x1FF) ^ 0x0F0);
-}
-
-/* Заповнити 12-байтний Rate-1/2 CONFIRMED data block.
- * payload10: 10 байт (нормальний блок: 10 Б навантаження; останній: 6 Б даних + 4 Б CRC32).
- * dbsn: 7-бітний Data Block Sequence Number.
- * Розкладка: [7 біт DBSN][9 біт CRC9 БІТ-РЕВЕРСНУТИЙ][10 байт навантаження]. */
-static void confirmed_block_fill(uint8_t *p12, const uint8_t *payload10, uint8_t dbsn)
-{
-	uint16_t c9 = crc9_confirmed(payload10, dbsn);
-	/* DBSN (7 біт) + CRC9 bit-reversed (9 біт) = 16 біт = 2 байти.
-	 * Байт 0: DBSN[6..0] | CRC9[0] (LSB CRC9 -- перший у потоці).
-	 * Байт 1: CRC9[1..8], де CRC9[1] → біт 7, CRC9[8] → біт 0. */
-	p12[0] = (uint8_t)((dbsn << 1) | (c9 & 1));
-	uint8_t b1 = 0;
-	for (int i = 1; i <= 8; i++) { b1 |= (uint8_t)(((c9 >> i) & 1) << (8 - i)); }
-	p12[1] = b1;
-	memcpy(p12 + 2, payload10, 10);
-}
-#endif /* ENABLE_SMS_DIAG: rate-1/2 CONFIRMED */
-
-/* CRC-9 для Rate-3/4 CONFIRMED data blocks. Той самий poly=0x059, init=0, маска 0x1FF --
- * payload 16 байт.  ETSI TS 102 361-1 §B.3.12 (Rate34DataContinuation).
- * Примітка: Rate-1/2 (§B.3.10) використовує маску 0x0F0 -- вони різні. */
-static uint16_t crc9_r34(const uint8_t *payload16, uint8_t dbsn)
-{
-	uint16_t reg = 0;
-	for (int i = 0; i < 16; i++)
-	{
-		for (int b = 7; b >= 0; b--)
-		{
-			uint16_t msb = (reg >> 8) & 1;
-			reg = (uint16_t)((reg << 1) & 0x1FF);
-			if (msb ^ ((payload16[i] >> b) & 1)) { reg ^= 0x059; }
-		}
-	}
-	for (int b = 6; b >= 0; b--)
-	{
-		uint16_t msb = (reg >> 8) & 1;
-		reg = (uint16_t)((reg << 1) & 0x1FF);
-		if (msb ^ ((dbsn >> b) & 1)) { reg ^= 0x059; }
-	}
-	return (uint16_t)((~reg & 0x1FF) ^ 0x1FF);   /* §B.3.12: маска 0x1FF (не 0x0F0 як у rate-1/2) */
-}
-
-/* Заповнити 18-байтний Rate-3/4 CONFIRMED data block.
- * payload16: 16 байт (нормальний: 16 Б навантаження; останній: 12 Б даних + 4 Б CRC32).
- * dbsn: 7-бітний Data Block Sequence Number.
- * Розкладка: [7 біт DBSN][9 біт CRC9 БІТ-РЕВЕРСНУТИЙ][16 байт навантаження]. */
-static void confirmed_block_fill_r34(uint8_t *p18, const uint8_t *payload16, uint8_t dbsn)
-{
-	uint16_t c9 = crc9_r34(payload16, dbsn);
-	p18[0] = (uint8_t)((dbsn << 1) | (c9 & 1));
-	uint8_t b1 = 0;
-	for (int i = 1; i <= 8; i++) { b1 |= (uint8_t)(((c9 >> i) & 1) << (8 - i)); }
-	p18[1] = b1;
-	memcpy(p18 + 2, payload16, 16);
-}
+/* R129-CRC: CRC-9 і розкладка блока CONFIRMED -- dmrSmsPduCrc9() / dmrSmsPduConfBlock() у dmr_sms_pdu.c (одна функція для rate-1/2 і
+ * rate-3/4, перевіряється хостовими тестами напряму). До R129 тут були дві копії CRC-9 і пакування з РЕВЕРСОМ 9 біт CRC-9 (нотатка ok-dmrlib);
+ * ETSI TS 102 361-1 і RadioFoundry пакують без реверсу: octet0 = DBSN<<1 | crc9>>8, octet1 = crc9 & 0xFF. */
 
 /* DIAGNOSTIC (USB 0x97): lets the host invoke the REAL dmrSmsSend() menu path directly,
  * optionally skipping the Sent-folder flash write, to A/B-test TX behaviour without pushing
@@ -1513,7 +1433,7 @@ static int buildConfirmedQueue(uint8_t *q, int txMode, const uint8_t *ct, int ct
 		{
 			if (n >= DMR_DATA_MAX_BURSTS) { return -5; }
 			uint8_t p12[12];
-			confirmed_block_fill(p12, pdu + b * 10, (uint8_t)b);
+			dmrSmsPduConfBlock(p12, pdu + b * 10, 10, (uint8_t)b, DMR_SMS_CRC9_MASK_R12);
 			n = dmrSmsPduAppendBurst(q, n, DTB_RATE12_DATA, p12, 12);
 		}
 		{
@@ -1523,7 +1443,7 @@ static int buildConfirmedQueue(uint8_t *q, int txMode, const uint8_t *ct, int ct
 			last10[6] = (uint8_t)(crc >> 24); last10[7] = (uint8_t)(crc >> 16);
 			last10[8] = (uint8_t)(crc >> 8);  last10[9] = (uint8_t)crc;
 			uint8_t p12[12];
-			confirmed_block_fill(p12, last10, (uint8_t)nNormal);
+			dmrSmsPduConfBlock(p12, last10, 10, (uint8_t)nNormal, DMR_SMS_CRC9_MASK_R12);
 			n = dmrSmsPduAppendBurst(q, n, DTB_RATE12_DATA, p12, 12);
 		}
 	}
@@ -1537,7 +1457,7 @@ static int buildConfirmedQueue(uint8_t *q, int txMode, const uint8_t *ct, int ct
 		{
 			if (n >= DMR_DATA_MAX_BURSTS) { return -5; }
 			uint8_t p18[18];
-			confirmed_block_fill_r34(p18, pdu + b * 16, (uint8_t)b);
+			dmrSmsPduConfBlock(p18, pdu + b * 16, 16, (uint8_t)b, DMR_SMS_CRC9_MASK_R34);
 			n = dmrSmsPduAppendBurst(q, n, DTB_RATE34_DATA, p18, 18);
 		}
 		{
@@ -1547,7 +1467,7 @@ static int buildConfirmedQueue(uint8_t *q, int txMode, const uint8_t *ct, int ct
 			last16[12] = (uint8_t)(crc >> 24); last16[13] = (uint8_t)(crc >> 16);
 			last16[14] = (uint8_t)(crc >> 8);  last16[15] = (uint8_t)crc;
 			uint8_t p18[18];
-			confirmed_block_fill_r34(p18, last16, (uint8_t)nNormal);
+			dmrSmsPduConfBlock(p18, last16, 16, (uint8_t)nNormal, DMR_SMS_CRC9_MASK_R34);
 			n = dmrSmsPduAppendBurst(q, n, DTB_RATE34_DATA, p18, 18);
 		}
 	}
@@ -1886,6 +1806,17 @@ void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp)
 	*hdr = s_posHdrToUs;
 	*resp = s_posRespToUs;
 }
+/* R129-CRC: як запаковано CRC-9 у вхідних CONFIRMED-блоках (dmrSmsPduCrc9Kind): за ETSI / з реверсом (наш формат до R129) / жодне. Рядок «CRC9»
+ * групи «DMR-маяк»: на залізі показує, як пакує BM (і будь-хто, хто шле нам confirmed), без логу Pi-Star. 3 Б RAM, насичення 99 (рядок <= 18 стовпців), пише ISR. */
+static volatile uint8_t  s_c9Etsi;
+static volatile uint8_t  s_c9Rev;
+static volatile uint8_t  s_c9None;
+void dmrSmsRxCrc9Counts(uint8_t *etsi, uint8_t *rev, uint8_t *none)
+{
+	*etsi = s_c9Etsi;
+	*rev = s_c9Rev;
+	*none = s_c9None;
+}
 /* R127-FIX3: тип останньої відповіді (Response), адресованої нам (DMR_SMS_RESP_*), для рядка «Відп.» групи «DMR-маяк» -- і для маяка, і для SMS. */
 uint8_t dmrSmsLastResp(void)
 {
@@ -2051,6 +1982,16 @@ void dmrSmsRxBurst(int rxDataType, const uint8_t *p)
 		 * (як unconfirmed), CRC32 такого PDU не сходився ніколи -- confirmed rate-1/2 (напр. від мережі) губився мовчки. Unconfirmed -- як було. */
 		else if (s_rxAckReq) { src = p + 2; blkLen = 10; }
 		if ((int)s_rxLen + blkLen > (int)sizeof s_rxPdu) { SMS_DG(s_dgBlkOvf++); return; }   /* захист від переповнення */
+#if defined(DMR_POS)
+		/* R129-CRC: лише рахуємо, як запаковано CRC-9 блока CONFIRMED (рішення про пакет, як і раніше, -- за CRC-32; блоки з «чужим» CRC-9 не
+		 * відкидаються: стокова TYT шле CRC-9 не за ETSI, і її SMS мають доходити далі). */
+		if (s_rxAckReq && (blkLen != 12))
+		{
+			int k = dmrSmsPduCrc9Kind(p, blkLen, (blkLen == 16) ? DMR_SMS_CRC9_MASK_R34 : DMR_SMS_CRC9_MASK_R12);
+			volatile uint8_t *c = (k == DMR_SMS_CRC9_ETSI) ? &s_c9Etsi : ((k == DMR_SMS_CRC9_REV) ? &s_c9Rev : &s_c9None);
+			if (*c < 99U) { (*c)++; }
+		}
+#endif
 		/* diag6: службові байти, час і HW-CRC блока -- для знімка, якщо PDU не складеться.
 		 * DBSN (старші 7 бітів першого службового байта) у CONFIRMED rate-3/4 -- порядковий
 		 * номер блока: 0,1,2... Збирач його НЕ перевіряє (кладе блоки в порядку прибуття),

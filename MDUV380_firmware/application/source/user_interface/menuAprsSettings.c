@@ -55,6 +55,7 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AS_D_RESP           66   /* R127-FIX3: «Відп.:ACK / NACK:CRC / SACK...» (замість R127-FIX2 «Квит.») */
 #define AS_D_NAM            67   /* R127-FIX2: «Нам:заг.N кв.M» */
 #define AS_D_EVT            68   /* R130-EVBCN: «Звіт:після ARS / лише канал / подія / чекає PTT / PTT за N хв» */
+#define AS_D_C9             69   /* R129-CRC: «CRC9:ЕN РM ?K» -- як запаковано CRC-9 у вхідних confirmed-блоках */
 #define AS_D_IS_SRV(f)      ((f) == AS_D_SRV)
 #else
 #define AS_D_IS_SRV(f)      0
@@ -1019,7 +1020,7 @@ static const uint8_t asRowsPos[] = {
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
-static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт» */
+static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт»; R129-CRC: + «CRC9» */
 #endif
 
 typedef struct
@@ -1164,6 +1165,7 @@ static const char *asLabel(int r)
 		case AS_D_RESP: return DPOS_L_RESP;
 		case AS_D_NAM: return DPOS_L_NAM;
 		case AS_D_EVT: return DPOS_L_EVT;
+		case AS_D_C9:  return DPOS_L_C9;
 		default:       break;
 	}
 #endif
@@ -1355,6 +1357,15 @@ static void dposValue(int r, char *b, size_t n)
 			{
 				snprintf(b, n, "%s", EVT[(e < (sizeof(EVT) / sizeof(EVT[0]))) ? e : 0U]);
 			}
+			break;
+		}
+		case AS_D_C9:
+		{
+			/* R129-CRC: як запаковано CRC-9 у вхідних confirmed-блоках -- dmr_sms.h dmrSmsRxCrc9Counts(), USAGE §9.7 */
+			uint8_t ce, cr, cx;
+
+			dmrSmsRxCrc9Counts(&ce, &cr, &cx);
+			snprintf(b, n, DPOS_V_C9_FMT, (unsigned)ce, (unsigned)cr, (unsigned)cx);
 			break;
 		}
 		case AS_D_RESP:

@@ -210,6 +210,8 @@ int dmrSmsPosBusy(uint32_t idleMs);
 void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp);
 /* R127-FIX3: тип останньої відповіді (Response DPF=1), адресованої нам, DMR_SMS_RESP_* (dmr_sms_pdu.h); 0 -- ще не було. */
 uint8_t dmrSmsLastResp(void);
+/* R129-CRC: вхідних CONFIRMED-блоків з CRC-9 за ETSI / з реверсом бітів (наш формат до R129) / жодним, з увімкнення (насичення 99). */
+void dmrSmsRxCrc9Counts(uint8_t *etsi, uint8_t *rev, uint8_t *none);
 #endif
 
 /* ---- Режим TX SMS (Task #31) ------------------------------------------- *

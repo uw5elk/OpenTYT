@@ -42,6 +42,21 @@ int      dmrSmsPduBuildPlaintext(const char *text, int tlen, uint32_t src, uint3
  * out -- щонайменше 28 + plen Б. Повертає довжину IP-пакета. Для TMS дає байт-у-байт те саме, що dmrSmsPduBuildPlaintext до R127. */
 int      dmrSmsPduBuildIpUdp(const uint8_t *payload, int plen, uint32_t src, uint32_t dst, int group,
                              uint16_t port, uint16_t ipid, uint8_t *out);
+/* R129-CRC: CRC-9 блока CONFIRMED-даних (ETSI TS 102 361-1 B.3.10): поліном x^9+x^6+x^4+x^3+1 (0x059), init 0; біти -- len октетів
+ * даних блока (в останньому -- разом із 4 Б CRC-32), потім 7 біт DBSN, MSB першим; результат інвертується і XOR-иться з маскою швидкості. */
+#define DMR_SMS_CRC9_MASK_R12  0x0F0U   /* rate-1/2 */
+#define DMR_SMS_CRC9_MASK_R34  0x1FFU   /* rate-3/4 */
+uint16_t dmrSmsPduCrc9(const uint8_t *data, int len, uint8_t dbsn, uint16_t mask);
+/* R129-CRC: блок CONFIRMED-даних у out (2 + len Б): octet0 = DBSN<<1 | crc9>>8, octet1 = crc9 & 0xFF -- БЕЗ реверсу бітів (як ETSI і
+ * RadioFoundry; до R129 біти CRC-9 тут реверсувались за нотаткою ok-dmrlib), далі len октетів даних. */
+void     dmrSmsPduConfBlock(uint8_t *out, const uint8_t *data, int len, uint8_t dbsn, uint16_t mask);
+/* R129-CRC: як запаковано CRC-9 у вхідному блоці blk (2 + len Б): DMR_SMS_CRC9_ETSI -- за ETSI (як шлемо ми з R129), DMR_SMS_CRC9_REV --
+ * біти реверсовані (як слали ми до R129), DMR_SMS_CRC9_NONE -- жодне (напр. стокова TYT: її CRC-9 не за ETSI). */
+#define DMR_SMS_CRC9_NONE  0
+#define DMR_SMS_CRC9_ETSI  1
+#define DMR_SMS_CRC9_REV   2
+int      dmrSmsPduCrc9Kind(const uint8_t *blk, int len, uint16_t mask);
+
 /* Додати burst у чергу; решта stride обнуляється. Повертає n+1. */
 int      dmrSmsPduAppendBurst(uint8_t *q, int n, uint8_t typeByte, const uint8_t *payload, int plen);
 

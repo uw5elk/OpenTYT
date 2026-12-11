@@ -71,6 +71,49 @@ done:
 	return ((crc & 0xFF) << 24) | ((crc & 0xFF00) << 8) | ((crc >> 8) & 0xFF00) | ((crc >> 24) & 0xFF);
 }
 
+/* R129-CRC: CRC-9 блока CONFIRMED-даних (див. dmr_sms_pdu.h). До R129 -- дві копії в dmr_sms.c (crc9_confirmed / crc9_r34), той самий
+ * алгоритм; значення звірено з еталоном RadioFoundry (поділ поліномів, tools/crc_ref_check.py). */
+uint16_t dmrSmsPduCrc9(const uint8_t *data, int len, uint8_t dbsn, uint16_t mask)
+{
+	uint16_t reg = 0;
+	for (int i = 0; i < len; i++)
+	{
+		for (int b = 7; b >= 0; b--)
+		{
+			uint16_t msb = (uint16_t)((reg >> 8) & 1U);
+			reg = (uint16_t)((reg << 1) & 0x1FFU);
+			if (msb ^ ((data[i] >> b) & 1U)) { reg ^= 0x059U; }
+		}
+	}
+	for (int b = 6; b >= 0; b--)
+	{
+		uint16_t msb = (uint16_t)((reg >> 8) & 1U);
+		reg = (uint16_t)((reg << 1) & 0x1FFU);
+		if (msb ^ ((dbsn >> b) & 1U)) { reg ^= 0x059U; }
+	}
+	return (uint16_t)((~reg & 0x1FFU) ^ mask);
+}
+
+void dmrSmsPduConfBlock(uint8_t *out, const uint8_t *data, int len, uint8_t dbsn, uint16_t mask)
+{
+	uint16_t c9 = dmrSmsPduCrc9(data, len, dbsn, mask);
+	out[0] = (uint8_t)(((dbsn & 0x7FU) << 1) | ((c9 >> 8) & 1U));
+	out[1] = (uint8_t)(c9 & 0xFFU);
+	memcpy(out + 2, data, (size_t)len);
+}
+
+int dmrSmsPduCrc9Kind(const uint8_t *blk, int len, uint16_t mask)
+{
+	uint8_t  dbsn = (uint8_t)(blk[0] >> 1);
+	uint16_t air = (uint16_t)(((blk[0] & 1U) << 8) | blk[1]);
+	uint16_t c9 = dmrSmsPduCrc9(blk + 2, len, dbsn, mask);
+	uint16_t rev = 0;
+	for (int i = 0; i < 9; i++) { rev |= (uint16_t)(((c9 >> i) & 1U) << (8 - i)); }
+	if (air == c9)  { return DMR_SMS_CRC9_ETSI; }
+	if (air == rev) { return DMR_SMS_CRC9_REV; }
+	return DMR_SMS_CRC9_NONE;
+}
+
 /* Програмна перевірка CRC заголовка (див. dmr_sms_pdu.h). Навіщо: апаратний прапорець CRC
  * HR-C6000 для відповіді, що приходить одразу після нашої передачі, буває хибно «невалідним»
  * (так було з квитанцією RCTL-CSBK); тоді рішення приймаємо самі, за тими самими байтами. */

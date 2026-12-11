@@ -416,4 +416,9 @@
 #define DPOS_V_EVT_READY     "чекає PTT"
 #define DPOS_V_EVT_WAIT      "PTT за %u хв"
 
+/* R129-CRC: рядок «CRC9» -- вхідні confirmed-блоки за пакуванням CRC-9: Е -- за ETSI (як шлемо ми з R129), Р -- з реверсом бітів (як слали до R129),
+ * ? -- жодне (стокова TYT); <= 18 стовпців */
+#define DPOS_L_C9            "CRC9"
+#define DPOS_V_C9_FMT        "Е%u Р%u ?%u"
+
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */
