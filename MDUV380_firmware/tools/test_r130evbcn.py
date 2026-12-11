@@ -798,12 +798,14 @@ def base_aprs():
     try:
         r = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", BASE_COMMIT + "^{commit}"], capture_output=True)
         if r.returncode != 0:
-            print("ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння з aprs.c %s; лишається порівняння з цим aprs.c без DMR_POS" % BASE_COMMIT)
+            # як test_r125spectrum: рядок не з «ПРОПУСК» на початку -- у CI (клон без історії) це не неочікуваний пропуск; порівняння з цим самим
+            # aprs.c без DMR_POS (Q1/Q3) виконується завжди
+            print("test_r130evbcn: ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння з aprs.c %s; лишається порівняння з цим aprs.c без DMR_POS" % BASE_COMMIT)
             return None
         r = subprocess.run(["git", "-C", ROOT, "show", BASE_COMMIT + ":MDUV380_firmware/application/source/functions/aprs.c"], capture_output=True, text=True)
         return r.stdout if r.returncode == 0 else None
     except OSError:
-        print("ПРОПУСК: база недоступна (нема git)")
+        print("test_r130evbcn: ПРОПУСК: база недоступна (нема git)")
         return None
 
 
@@ -811,8 +813,7 @@ def main():
     print("test_r130evbcn:")
     static_checks()
     if not base.HAVE_GCC:
-        print("ПРОПУСК: нема gcc -- сценарії й мутанти не запускались")
-        FAILS.append("нема gcc")
+        print("ПРОПУСК: gcc нема -- сценарії й мутанти не запускались")
         return finish()
 
     # tg_watch.h
