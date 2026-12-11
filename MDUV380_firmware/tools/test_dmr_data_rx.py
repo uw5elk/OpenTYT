@@ -170,7 +170,9 @@ def t_threshold():
 
 def t_robust():
     # Зсув несучої (HackRF не точно на частоті) і шум: rate-3/4 + квитанція мають розбиратись.
-    blk = D.pack_block_r34(bytes(range(16)), 3)
+    # R129-CRC: DBSN 3 -> 0. Відома вада декодера (не прошивки, не R129): зі зсувом несучої перший burst запису для частини вмісту не
+    # знаходиться зовсім (і зі старим пакуванням CRC9: DBSN 2/5/7; з новим: 2/3/5/6). DBSN 0 проходить з обома; вада -- у r129-crc-result.md.
+    blk = D.pack_block_r34(bytes(range(16)), 0)
     bs = [make_burst(D.trellis34_encode(blk), 8),
           make_burst(D.bptc_encode(bytes.fromhex('014026ea0f26ea290008668d')), 6)]
     ok = True

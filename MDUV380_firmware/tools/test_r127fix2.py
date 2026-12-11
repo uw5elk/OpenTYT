@@ -284,7 +284,8 @@ def main():
              v["DPOS_L_WHY"] + ":" + v["DPOS_V_WHY_WAKE"], v["DPOS_L_WHY"] + ":" + v["DPOS_V_WHY_TXTO"]]
     check(all(len(w) <= 18 for w in worst), "рядки R127-FIX2 (найгірші) <= 18 стовпців: %s" % [(w, len(w)) for w in worst])
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("AS_D_WAKE, AS_D_RESP, AS_D_NAM }" in menu, "меню: «Пробудж.», «Відп.» (R127-FIX3, замість «Квит.»), «Нам» у групі «DMR-маяк»")
+    check("AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 }" in menu,   # R129-CRC: + «CRC9» останнім
+          "меню: «Пробудж.», «Відп.» (R127-FIX3, замість «Квит.»), «Нам» у групі «DMR-маяк»")
 
     print("Перевірок: %d, провалів: %d" % (N[0], len(FAILS)))
     if FAILS:

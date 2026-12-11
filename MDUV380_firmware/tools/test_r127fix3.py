@@ -291,7 +291,7 @@ def main():
     worst = [v["DPOS_L_RESP"] + ":" + v[k] for k in ("DPOS_V_RESP_UNDLV", "DPOS_V_RESP_USER", "DPOS_V_RESP_FMT", "DPOS_V_RESP_SEQ")] + [v["DPOS_L_WHY"] + ":" + v["DPOS_V_WHY_BUSYTS"]]
     check(all(len(w) <= 18 for w in worst), "рядки R127-FIX3 (найгірші) <= 18 стовпців: %s" % [(w, len(w)) for w in worst])
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("AS_D_WAKE, AS_D_RESP, AS_D_NAM }" in menu and "DPOS_V_WHY_TXTO, DPOS_V_WHY_BUSYTS }" in menu, "меню: «Відп.» замість «Квит.», причина «зайн.TS»")
+    check("AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 }" in menu and "DPOS_V_WHY_TXTO, DPOS_V_WHY_BUSYTS }" in menu, "меню: «Відп.» замість «Квит.», причина «зайн.TS»")
 
     # ---- п.5: справжня hrc6000NoteTsActivity ----
     d0 = run_note(note_src)

@@ -270,10 +270,10 @@ def crc9_r34(payload16, dbsn):
 
 
 def _parse_blk_hdr(b, plen):
-    """byte0[7:1]=DBSN; CRC9: біт0 у byte0[0], біти 1..8 у byte1[7..0] (як confirmed_block_fill_r34)."""
+    """byte0[7:1]=DBSN; CRC9 = byte0[0] (старший біт) + byte1 -- без реверсу (ETSI, RadioFoundry; прошивка з R129-CRC, dmrSmsPduConfBlock).
+    До R129 тут (і в прошивці) біти CRC9 реверсувались."""
     dbsn = (b[0] >> 1) & 0x7F
-    raw9 = ((b[0] & 1) << 8) | b[1]
-    crc_rx = int('{:09b}'.format(raw9)[::-1], 2)
+    crc_rx = ((b[0] & 1) << 8) | b[1]
     return dbsn, crc_rx, bytes(b[2:2 + plen])
 
 
@@ -296,10 +296,7 @@ def check_block_r34(b18):
 def pack_block_r34(payload16, dbsn):
     """Зворотне до check_block_r34 (для тестів)."""
     c9 = crc9_r34(payload16, dbsn)
-    b1 = 0
-    for i in range(1, 9):
-        b1 |= ((c9 >> i) & 1) << (8 - i)
-    return bytes([((dbsn & 0x7F) << 1) | (c9 & 1), b1]) + bytes(payload16)
+    return bytes([((dbsn & 0x7F) << 1) | ((c9 >> 8) & 1), c9 & 0xFF]) + bytes(payload16)
 
 
 # ============================ розбір одного burst-а ========================
