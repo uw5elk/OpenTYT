@@ -31,6 +31,7 @@
 #include "hardware/SPI_Flash.h"   /* R17: ensureCustomRegion() */
 #include "io/buttons.h"
 #include "user_interface/languages/aprsmode_ua.h"
+#include "functions/dmr_pos_cfg.h"   /* R130-EVBCN: DMR_POS -- TG у QSY режиму */
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -58,6 +59,9 @@ typedef struct
 	bool                   nameDirty;      /* ім'я рації змінено, ще не записано */
 	CodeplugChannel_t      chan;           /* «канал» режиму: на нього вказує currentChannelData, поки режим активний */
 	CodeplugChannel_t     *savedChan;
+#if defined(DMR_POS)
+	uint32_t               savedTg;        /* R130-EVBCN: TG каналу, з якого зайшли (груповий виклик цифрового каналу; 0 -- без TG у QSY) */
+#endif
 	bool                   beaconWasRunning;   /* стоковий авто-бікон працював до входу (відновити при виході) */
 	bool                   dirty;
 	bool                   saveFailShown;   /* R17: «Не збережено» уже показано в цьому сеансі */
@@ -728,6 +732,14 @@ static void qsyForChannel(const aprsModeMem_t *m, char *out, size_t cap)
 		wide = (codeplugChannelGetFlag((CodeplugChannel_t *)ch, CHANNEL_FLAG_BW_25K) != 0U);
 	}
 	(void)aprsModeQsyFormat(out, cap, ch->rxFreq, ch->txFreq, kind, val, wide);
+#if defined(DMR_POS)
+	if ((m->savedTg != 0U) && (ch->chMode == RADIO_MODE_DIGITAL) && (out[0] != 0))
+	{
+		size_t l = strlen(out);
+
+		snprintf(out + l, cap - l, " TG%lu", (unsigned long)m->savedTg);   /* R130-EVBCN: «438.800MHz Toff +000 TG2551»; текст коментаря обрізає aprsModeCommentWithQsy() */
+	}
+#endif
 }
 
 #endif /* APRS_R21_QSY */
@@ -922,6 +934,14 @@ bool aprsModeEnter(void)
 	memset(m, 0, sizeof(*m));
 	m->magic = APRS_MODE_MAGIC;
 	m->savedChan = currentChannelData;
+#if defined(DMR_POS)
+	/* R130-EVBCN (рішення 18, 19): активний TG передачі на момент входу -- як і QSY, з каналу користувача; тип виклику -- старший байт
+	 * trxTalkGroupOrPcId (TG_CALL_FLAG / PC_CALL_FLAG). Приватний виклик / аналоговий канал -- без TG. */
+	if ((currentChannelData != NULL) && (currentChannelData->chMode == RADIO_MODE_DIGITAL) && ((trxTalkGroupOrPcId >> 24) == TG_CALL_FLAG))
+	{
+		m->savedTg = (trxTalkGroupOrPcId & 0x00FFFFFFU);
+	}
+#endif
 
 	AM_TRACE(9);   /* перед loadCfg */
 	loadCfg(m);
@@ -1600,7 +1620,9 @@ void aprsModeTick(void)
 	{
 		aprsModeTxResult_t r;
 		aprsModeBcnState_t st;
-#if defined(APRS_R21_QSY)
+#if defined(APRS_R21_QSY) && defined(DMR_POS)
+		char qsy[APRSM_QSY_LEN + 8U];   /* R130-EVBCN: + « TG16777215» (20 + 11 + NUL) */
+#elif defined(APRS_R21_QSY)
 		char qsy[APRSM_QSY_LEN];
 #endif
 

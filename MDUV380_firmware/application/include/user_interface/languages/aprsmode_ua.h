@@ -407,4 +407,13 @@
 #define DPOS_V_RESP_OTHER    "інше"
 #define DPOS_V_WHY_BUSYTS    "зайн.TS"
 
+/* R130-EVBCN: «DMR-маяк» -- звіти лише за подією; «Інтервал» -> «Не частіше» (для звіту після PTT); рядок «Звіт» -- чого чекає звіт; <= 18 стовпців */
+#define DPOS_L_INT           "Не частіше"
+#define DPOS_L_EVT           "Звіт"
+#define DPOS_V_EVT_CHG       "після ARS"
+#define DPOS_V_EVT_NOPTT     "лише канал"
+#define DPOS_V_EVT_EVENT     "подія"
+#define DPOS_V_EVT_READY     "чекає PTT"
+#define DPOS_V_EVT_WAIT      "PTT за %u хв"
+
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */

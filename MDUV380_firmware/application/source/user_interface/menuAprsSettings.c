@@ -54,6 +54,7 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AS_D_WAKE           65   /* R127-FIX2: «Пробудж.:без / N мс / FAILED» */
 #define AS_D_RESP           66   /* R127-FIX3: «Відп.:ACK / NACK:CRC / SACK...» (замість R127-FIX2 «Квит.») */
 #define AS_D_NAM            67   /* R127-FIX2: «Нам:заг.N кв.M» */
+#define AS_D_EVT            68   /* R130-EVBCN: «Звіт:після ARS / лише канал / подія / чекає PTT / PTT за N хв» */
 #define AS_D_IS_SRV(f)      ((f) == AS_D_SRV)
 #else
 #define AS_D_IS_SRV(f)      0
@@ -1018,7 +1019,7 @@ static const uint8_t asRowsPos[] = {
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
-static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.» */
+static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт» */
 #endif
 
 typedef struct
@@ -1151,7 +1152,7 @@ static const char *asLabel(int r)
 	switch (r)
 	{
 		case AS_D_ON:  return DPOS_L_ON;
-		case AS_D_INT: return APRSM_L_BINT;
+		case AS_D_INT: return DPOS_L_INT;     /* R130-EVBCN: «Не частіше» -- звіт після PTT (розкладу нема) */
 		case AS_D_PTT: return DPOS_L_PTT;
 		case AS_D_SRV: return DPOS_L_SRV;
 		case AS_D_ARS: return DPOS_L_ARS;
@@ -1162,6 +1163,7 @@ static const char *asLabel(int r)
 		case AS_D_WAKE: return DPOS_L_WAKE;
 		case AS_D_RESP: return DPOS_L_RESP;
 		case AS_D_NAM: return DPOS_L_NAM;
+		case AS_D_EVT: return DPOS_L_EVT;
 		default:       break;
 	}
 #endif
@@ -1335,6 +1337,23 @@ static void dposValue(int r, char *b, size_t n)
 			{
 				snprintf(b, n, DPOS_V_RX_FMT, (unsigned long)(peer & 0x00FFFFFFU), RXT[((rx & 0x7FU) <= DMR_POS_RX_OTHER) ? (rx & 0x7FU) : DMR_POS_RX_OTHER],
 						(rx & DMR_POS_RX_DROPPED) ? DPOS_V_RX_DROPPED : "");
+			}
+			break;
+		}
+		case AS_D_EVT:
+		{
+			/* R130-EVBCN: чого чекає звіт за подією -- dmr_pos.h dmrPosEvtState(), USAGE §9.7 */
+			static const char *const EVT[] = { DPOS_V_WHY_NONE, DPOS_V_EVT_CHG, DPOS_V_EVT_NOPTT, DPOS_V_EVT_EVENT, DPOS_V_EVT_READY };
+			uint8_t mins;
+			uint8_t e = dmrPosEvtState(&mins);
+
+			if (e == DMR_POS_EVT_WAIT)
+			{
+				snprintf(b, n, DPOS_V_EVT_WAIT, (unsigned)mins);
+			}
+			else
+			{
+				snprintf(b, n, "%s", EVT[(e < (sizeof(EVT) / sizeof(EVT[0]))) ? e : 0U]);
 			}
 			break;
 		}

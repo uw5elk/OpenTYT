@@ -10,9 +10,15 @@
  *    (ручка VFO не дає шквалу); повернення з паузи (аналог, AES, скан, спектр, «Режим APRS», хотспот, CPS, «Подвійний прийом») -- так само;
  *  - без відповіді: повтори через 30 с, 1, 2, 4, 8 хв, далі «нема відповіді» до зміни каналу; відмова -- те саме одразу;
  *  - оновлення реєстрації -- за часом із відповіді (типово 30 хв, подія Refresh); Query від сервера -- реєстрація одразу;
- *  - звіт за запитом сервера -- не частіше max(інтервал меню, інтервал сервера); запасний (рішення 7) -- за інтервалом меню, коли
- *    після прийнятої ARS запиту 60 с нема або ARS «нема відповіді»; «після PTT» -- один звіт через ~2 с, якщо від попереднього
- *    минуло не менше інтервалу меню; Immediate -- одразу;
+ *  - R130-EVBCN (рішення 15, 20): звіти позиції -- ЛИШЕ за подією, розкладу нема (ні за запитом сервера, ні запасних за інтервалом):
+ *    * «після PTT» -- один звіт через ~2 с після спаду голосового PTT, якщо від попереднього звіту минуло не менше інтервалу меню
+ *      («Не частіше», типово 15 хв) АБО після нього змінився канал чи TG (прапорець ST_EVENT);
+ *    * зміна каналу -- один звіт без PTT (PD_CHG), коли після реєстрації ARS є запит сервера (його request-id) або запиту 60 с нема
+ *      (запасний id 00000001, рішення 7), або ARS «нема відповіді» (запасний одразу);
+ *    * Immediate від сервера -- одразу; Triggered Start/Stop -- лише відповідь (0B/11), request-id запам'ятовуємо для звітів вище;
+ *    * зміна TG (tg_watch.h, стабільна 2 с, не під час передачі) -- лише ST_EVENT: без нової ARS, не входить у channelHash;
+ *    без PTT тепер ідуть лише: оновлення ARS (Refresh, за часом з відповіді, типово 30 хв), відповіді на запити сервера і звіт після
+ *    зміни каналу;
  *  - не частіше одного пакета на 10 с, після помилки постановки -- на 60 с; лише коли шлях даних вільний (квитанція на запит
  *    сервера іде раніше за нашу відповідь) і ми не передаємо.
  */
@@ -21,6 +27,7 @@
 #if defined(DMR_POS)
 
 #include <string.h>
+#include "functions/tg_watch.h"           /* R130-EVBCN: зміна TG = подія */
 #include "functions/dmr_pos_pdu.h"
 #include "functions/dmr_sms.h"
 #include "functions/sound.h"              /* R127-FIX1: audioAmpGetStatus() -- у каналі чути чужий голос */
@@ -41,7 +48,7 @@
 #include "interfaces/batteryAndPowerManagement.h"
 
 #define DP_SETTLE_MS        5000U     /* канал простояв -- реєструємось */
-#define DP_FALLBACK_MS      60000U    /* ARS прийнято, запиту нема -- запасний */
+#define DP_FALLBACK_MS      60000U    /* ARS прийнято, запиту нема -- звіт після зміни каналу з запасним id */
 #define DP_PKT_GAP_MS       10000U    /* не частіше одного пакета ARS/LRRP */
 #define DP_ERR_GAP_MS       60000U    /* після помилки постановки */
 #define DP_PTT_DELAY_MS     2000U     /* звіт після PTT */
@@ -58,6 +65,7 @@
 #define PD_REJ              0x10U     /* відповідь 37 0A (s_rejDoc) */
 #define PD_PTT              0x20U     /* звіт після PTT */
 #define PD_ARS_REFRESH      0x40U     /* подія реєстрації -- Refresh (інакше Initial) */
+#define PD_CHG              0x80U     /* R130-EVBCN: один звіт після зміни каналу (коли ARS прийнято / «нема відп.») */
 #define REJ_WITH_RID        0x80U     /* у s_rejDoc: відповідь 37 0A з request-id із s_rid */
 
 /* Прапорці s_st */
@@ -65,7 +73,7 @@
 #define ST_REPORTED         0x02U     /* звіт уже був (s_tRep чинний) */
 #define ST_STARTED          0x04U     /* перший тік пройшов (затримка старту вже призначена) */
 #define ST_ACTIVE           0x08U     /* служба не на паузі */
-/* 0x10U -- вільний (R127-FIX3: ST_LINKACK прибрано -- на unconfirmed квитанції нема) */
+#define ST_EVENT            0x10U     /* R130-EVBCN: після останнього звіту змінився канал або TG -- наступний PTT дає звіт одразу */
 #define ST_ARS_SENT         0x20U     /* ARS у дорозі -- чекаємо відповідь до s_tArs */
 #define ST_VOICE_TX         0x40U     /* іде наша голосова передача (спад -> dmrPosPttReleased) */
 #define ST_OUTCOME          0x80U     /* R127-FIX2: чекаємо результат передачі нашого пакета (dmrDataTxSeq) */
@@ -90,6 +98,7 @@ static uint32_t s_tArs;               /* коли слати ARS / до коли
 static uint32_t s_tReg;               /* коли прийнято ARS (запасний -- через 60 с без запиту) */
 static uint32_t s_tRep;               /* коли пішов останній звіт */
 static uint32_t s_tPkt;               /* раніше цього -- пакетів не ставимо (10 с / 60 с після помилки / 2 с після PTT) */
+static tgWatch_t s_tgw;               /* R130-EVBCN: зміна TG передачі -- подія (12 Б) */
 
 /* R127-FIX1 (рішення 10): постійна діагностика в групі «DMR-маяк» -- 8 Б скалярами, лічильники насичувальні */
 static uint8_t  s_dgTx;               /* пакетів ARS + LRRP поставлено в ефір */
@@ -210,6 +219,26 @@ void dmrPosDiagTx(uint16_t *wakeMs, uint8_t *ack)
 }
 
 uint8_t dmrPosArsState(void)       { return (s_st & ST_ACTIVE) ? s_ars : DMR_POS_ARS_OFF; }
+
+/* R130-EVBCN: рядок «Звіт» групи «DMR-маяк» -- чого чекає звіт за подією (dmr_pos.h DMR_POS_EVT_*). */
+uint8_t dmrPosEvtState(uint8_t *minLeft)
+{
+	uint32_t now = ticksGetMillis();
+	uint32_t intMs;
+	uint32_t left;
+
+	*minLeft = 0U;
+	cfgEnsure();
+	if ((s_st & ST_ACTIVE) == 0U)                               { return DMR_POS_EVT_OFF; }
+	if (s_pend & PD_CHG)                                        { return DMR_POS_EVT_CHG; }
+	if ((s_cfgFlags & DMR_POS_CFG_F_AFTER_PTT) == 0U)           { return DMR_POS_EVT_NOPTT; }
+	if (s_st & ST_EVENT)                                        { return DMR_POS_EVT_EVENT; }
+	intMs = (uint32_t)dmrPosIntervalMin(s_cfgInt) * 60000U;
+	if (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + intMs)) { return DMR_POS_EVT_READY; }
+	left = (s_tRep + intMs) - now;
+	*minLeft = (uint8_t)((left + 59999U) / 60000U);              /* <= 60 */
+	return DMR_POS_EVT_WAIT;
+}
 uint16_t dmrPosServerIntervalS(void) { return (s_st & ST_TRIG) ? s_srvIntS : 0U; }
 
 static int fallbackActive(uint32_t now)
@@ -308,8 +337,9 @@ static void resetSession(void)
 {
 	s_ars = DMR_POS_ARS_WAIT;
 	s_try = 0U;
-	s_pend = PD_ARS;
+	s_pend = (uint8_t)(PD_ARS | PD_CHG);   /* R130-EVBCN: після реєстрації -- один звіт без PTT */
 	s_st &= (uint8_t)~(ST_TRIG | ST_ARS_SENT);
+	s_st |= ST_EVENT;                      /* R130-EVBCN: і наступний PTT -- одразу, якщо звіт після зміни ще не пішов */
 	s_srvIntS = 0U;
 	s_ridLen = 0U;
 }
@@ -347,8 +377,9 @@ static int sendReport(uint32_t now, uint8_t doc, const uint8_t *rid, int ridLen)
 
 	if (!have && (doc != DMR_POS_DOC_IMM_REPORT))
 	{
-		s_tRep = now;                 /* позиції нема -- звіт за тригером не шлемо, наступна спроба через інтервал */
-		s_st |= ST_REPORTED;
+		s_tRep = now;                 /* позиції нема -- звіт за подією не шлемо, подію знято, наступна спроба -- PTT через інтервал */
+		s_st = (uint8_t)((s_st | ST_REPORTED) & ~ST_EVENT);
+		s_pend &= (uint8_t)~PD_CHG;
 		return 0;
 	}
 	n = dmrPosLrrpBuildReport(doc, rid, ridLen, have, la, lo, (utc >= SMS_TIME_VALID_MIN) ? utc : 0U, out);
@@ -356,8 +387,10 @@ static int sendReport(uint32_t now, uint8_t doc, const uint8_t *rid, int ridLen)
 	{
 		if (have)
 		{
+			/* R130-EVBCN: будь-який звіт з позицією (PTT, зміна каналу, Immediate) -- новий відлік «Не частіше», подія і звіт після зміни виконані */
 			s_tRep = now;
-			s_st |= ST_REPORTED;
+			s_st = (uint8_t)((s_st | ST_REPORTED) & ~ST_EVENT);
+			s_pend &= (uint8_t)~PD_CHG;
 		}
 		return 1;
 	}
@@ -391,23 +424,18 @@ static uint32_t menuIntMs(void)
 	return (uint32_t)dmrPosIntervalMin(s_cfgInt) * 60000U;
 }
 
-/* Інтервал звітів: за запитом сервера -- більший з (меню, сервер) (рішення 1); запасний -- меню. */
-static uint32_t reportIntMs(int trig)
+/* R130-EVBCN (рішення 15): розкладу звітів нема -- ні за запитом сервера (Triggered, раніше max(меню, сервер), рішення 1), ні запасних 0x0D за
+ * інтервалом меню (рішення 7). Прибрано reportIntMs() і гілку «настав інтервал» у somethingDue()/sendDue(). Інтервал меню тепер -- лише
+ * «не частіше» для звіту після PTT. Звіт можна слати, коли є кому: діє запит сервера (його request-id) або запасний (fallbackActive:
+ * ARS прийнято 60 с без запиту / «нема відп.», id 00000001). */
+static int reportReady(uint32_t now)
 {
-	uint32_t intMs = menuIntMs();
-
-	if (trig && (((uint32_t)s_srvIntS * 1000U) > intMs))
-	{
-		intMs = (uint32_t)s_srvIntS * 1000U;   /* рішення 1: більший з двох */
-	}
-	return intMs;
+	return ((s_st & ST_TRIG) != 0U) || fallbackActive(now);
 }
 
 /* Чи є що слати зараз (без урахування затримок) -- щоб причину затримки записувати лише тоді, коли вона справді щось затримує. */
 static int somethingDue(uint32_t now)
 {
-	int trig = (s_st & ST_TRIG) ? 1 : 0;
-
 	if ((s_pend & (PD_REJ | PD_START_ANS | PD_STOP_ANS | PD_IMM | PD_PTT)) != 0U)
 	{
 		return 1;
@@ -416,14 +444,10 @@ static int somethingDue(uint32_t now)
 	{
 		return 1;
 	}
-	if (trig || fallbackActive(now))
-	{
-		return (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + reportIntMs(trig))) ? 1 : 0;
-	}
-	return 0;
+	return (((s_pend & PD_CHG) != 0U) && reportReady(now)) ? 1 : 0;
 }
 
-/* Одна передача за тік; порядок: відповіді на запити -> реєстрація -> звіти. */
+/* Одна передача за тік; порядок: відповіді на запити -> реєстрація -> звіти за подією. */
 static void sendDue(uint32_t now)
 {
 	if (s_pend & PD_REJ)
@@ -454,28 +478,24 @@ static void sendDue(uint32_t now)
 		return;
 	}
 
-	/* Звіти: за запитом сервера -- max(меню, сервер); запасний -- меню; після PTT -- один, якщо минуло >= меню. */
+	/* Звіти за подією: після PTT -- один, якщо минуло >= «Не частіше» або була подія (канал / TG); після зміни каналу -- один. */
 	{
-		uint32_t menuMs = menuIntMs();
 		int trig = (s_st & ST_TRIG) ? 1 : 0;
-		int fb = fallbackActive(now);
+		int ready = reportReady(now);
 		static const uint8_t RID_FALLBACK[4] = { 0x00U, 0x00U, 0x00U, 0x01U };
 
 		if (s_pend & PD_PTT)
 		{
 			s_pend &= (uint8_t)~PD_PTT;
-			if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))
+			if (ready && (((s_st & (ST_EVENT | ST_REPORTED)) != ST_REPORTED) || timeReached(now, s_tRep + menuIntMs())))
 			{
 				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
 				return;
 			}
 		}
-		if (trig || fb)
+		if ((s_pend & PD_CHG) && ready)
 		{
-			if (((s_st & ST_REPORTED) == 0U) || timeReached(now, s_tRep + reportIntMs(trig)))
-			{
-				sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);
-			}
+			sendReport(now, DMR_POS_DOC_TRIG_REPORT, trig ? s_rid : RID_FALLBACK, trig ? s_ridLen : 4);   /* невдача постановки -- PD_CHG лишається */
 		}
 	}
 }
@@ -563,8 +583,16 @@ void dmrPosTick(void)
 			s_chHash = h;
 			resetSession();
 			s_tArs = now + delay;
+			tgWatchRebase(&s_tgw, trxTalkGroupOrPcId);   /* R130-EVBCN: TG нового каналу -- не окрема подія (зміна каналу вже подія) */
 			return;
 		}
+	}
+
+	/* R130-EVBCN (рішення 20): ручна зміна TG передачі = подія: наступний PTT дає звіт одразу. Без нової ARS і не в channelHash: для BM реєстрація
+	 * прив'язана до ID/ретранслятора, а не до TG. Подія -- лише коли новий TG простояв 2 с і ми не передаємо (tg_watch.h). */
+	if (tgWatchStep(&s_tgw, trxTalkGroupOrPcId, trxTransmissionEnabled ? 1 : 0, now))
+	{
+		s_st |= ST_EVENT;
 	}
 
 	/* ARS у дорозі без відповіді -- повтор або «нема відповіді». */
@@ -728,6 +756,7 @@ void dmrPosRxUdp(uint32_t peer, uint16_t port, const uint8_t *p, int len)
 			{
 				s_ars = DMR_POS_ARS_REFUSED;
 				s_st &= (uint8_t)~ST_TRIG;
+				s_pend &= (uint8_t)~PD_CHG;    /* R130-EVBCN: відмова -- звіту після зміни каналу не буде */
 				s_tArs = 0U;
 			}
 			else

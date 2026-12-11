@@ -55,6 +55,10 @@
 #if defined(ENABLE_AES)
 #include "crypto/dmr_aes.h"   /* ui8: DMR_AES_CCM -- стан відкладеного PTT-бікона в CCM, не в main RAM */
 #endif
+#include "functions/dmr_pos_cfg.h"   /* R130-EVBCN: DMR_POS -- TG у QSY і зміна TG = подія (лише користувацька збірка; без нього -- як було) */
+#if defined(DMR_POS)
+#include "functions/tg_watch.h"
+#endif
 
 #ifndef AX25_PACKET_BUFFER_SIZE   // хостовий тест test_aprs_frame_ovf.c підставляє малий буфер, щоб дістати гілку переповнення
 #define AX25_PACKET_BUFFER_SIZE        256U
@@ -229,7 +233,29 @@ typedef struct
 	uint16_t rxTone;
 	uint8_t  chMode;
 	bool     wideBW;
+#if defined(DMR_POS)
+	uint32_t qsyTg;   /* R130-EVBCN: номер TG для QSY (aprsQsyTg()); 0 -- без TG */
+#endif
 } aprsChannelSettingsInUse_t;
+
+#if defined(DMR_POS)
+/* R130-EVBCN (рішення 18, 19): TG у рядку QSY -- активний TG передачі (контакт каналу або вибраний вручну), лише для цифрового каналу і лише
+ * груповий виклик: тип -- старший байт trxTalkGroupOrPcId (TG_CALL_FLAG / PC_CALL_FLAG, HR-C6000.h; так розрізняє і uiChannelMode.c).
+ * Приватний виклик, аналоговий канал, TG 0 -- 0 (рядок QSY як стоковий). */
+static uint32_t aprsQsyTg(uint8_t chMode)
+{
+	uint32_t v = trxTalkGroupOrPcId;
+
+	if ((chMode != RADIO_MODE_DIGITAL) || ((v >> 24) != TG_CALL_FLAG))
+	{
+		return 0U;
+	}
+	return (v & 0x00FFFFFFU);
+}
+
+/* R130-EVBCN (рішення 20): зміна TG = зміна каналу для інтервалу бікона (лише nextBeaconTimer). Стан -- 12 Б у RAM (.bss). */
+static tgWatch_t s_aprsTgw;
+#endif
 
 aprsBeaconingData_t aprsBcnData =
 {
@@ -587,6 +613,9 @@ static void enqueuePayload(AX25Encoder_t *encoderData, const char *latStr, const
 #else
 	bool hasComment = (aprsConfig->comment[0] != 0);
 #endif
+#if defined(DMR_POS) && defined(ENABLE_APRS_RX)
+	uint16_t commentCap = (s_modeComment != NULL) ? (uint16_t)APRSM_COMMENT_AIR_MAX : (uint16_t)sizeof(aprsConfig->comment);   /* R130-EVBCN: межа коментаря */
+#endif
 
 	enqueueCharNrzi(encoderData, DT_POS, true);
 	AX_TR(440);   /* позиція: тип даних записано */
@@ -625,7 +654,11 @@ static void enqueuePayload(AX25Encoder_t *encoderData, const char *latStr, const
 		uint32_t fMHz = (uint32_t)(rxFrequency * 1E-3);
 		uint32_t fKHz = (rxFrequency - (fMHz * 1000U));
 		char cssStr[6U] = { ' ', (wideBW ? 'T' : 't'), 'o', 'f', 'f', 0 }; // " Toff"
+#if defined(DMR_POS)
+		char freqStr[33U]; // R130-EVBCN: "FFF.FFFMHz Toff +000 TG16777215 " + 0 (TG -- до 24 біт, 8 цифр)
+#else
 		char freqStr[23U]; // "FFF.FFFMHz Toff +000 "
+#endif
 
 		// There is a limit of 9.90MHz, as the document I found stated (why no 9.99MHz, no idea).
 		if (abs(offsetValue) > 9900)
@@ -652,6 +685,39 @@ static void enqueuePayload(AX25Encoder_t *encoderData, const char *latStr, const
 		snprintf(freqStr, sizeof(freqStr), "%03u.%03uMHz%s %c%03d%c", fMHz, fKHz, cssStr,
 				(offsetValue < 0 ? '-' : '+'), abs((offsetValue / 10)), (hasComment ? ' ' : 0));
 
+#if defined(DMR_POS) && defined(ENABLE_APRS_RX)
+		/* R130-EVBCN (рішення 18): цифровий канал + груповий виклик -- « TG<номер>» після зсуву: «438.800MHz Toff +000 TG2551». Коментар
+		 * позиції в ефірі (QSY + текст) -- не довший за межу APRS101: 43 символи, з курсом/швидкістю (розширення даних нестисненого формату) -- 36;
+		 * стиснений формат курс/швидкість несе в самій позиції -- 43. QSY+TG ідуть цілими, обрізається текст коментаря. Без TG (аналог,
+		 * приватний виклик) -- рядок і коментар як стокові. */
+		if (channelSettings->qsyTg != 0U)
+		{
+			size_t l = strlen(freqStr);
+			uint16_t lim = ((courseAndSpeed != NULL) && (aprsBeaconingStateEnabled(APRS_BEACONING_STATE_COMPRESSED_FORMAT) == false)) ? 36U : 43U;
+
+			if (hasComment && (l > 0U))
+			{
+				l--;   /* без кінцевого пробілу -- його ставимо після TG */
+			}
+			snprintf(freqStr + l, sizeof(freqStr) - l, " TG%lu%c", (unsigned long)channelSettings->qsyTg, (hasComment ? ' ' : 0));
+			l = strlen(freqStr);
+			if (hasComment)
+			{
+				uint16_t room = (l < lim) ? (uint16_t)(lim - l) : 0U;
+
+				if (room < commentCap)
+				{
+					commentCap = room;
+				}
+				if (commentCap == 0U)
+				{
+					hasComment = false;          /* місця на текст нема -- і без кінцевого пробілу (на практиці не буває: QSY+TG <= 31) */
+					freqStr[l - 1U] = 0;
+				}
+			}
+		}
+#endif
+
 		enqueueString(encoderData, freqStr);
 	}
 
@@ -660,7 +726,11 @@ static void enqueuePayload(AX25Encoder_t *encoderData, const char *latStr, const
 	{
 #if defined(ENABLE_APRS_RX)
 		/* межа: коментар режиму -- локальний рядок з нулем (до APRSM_COMMENT_AIR_MAX байт), коментар кодплага -- char[24] без нуля */
+#if defined(DMR_POS)
+		enqueueStringN(encoderData, commentStr, commentCap);   /* R130-EVBCN: та сама межа, крім QSY+TG -- обрізана до залишку */
+#else
 		enqueueStringN(encoderData, commentStr, (s_modeComment != NULL) ? (uint16_t)APRSM_COMMENT_AIR_MAX : (uint16_t)sizeof(aprsConfig->comment));
+#endif
 #else
 		enqueueString(encoderData, aprsConfig->comment);
 #endif
@@ -1748,6 +1818,9 @@ void aprsBeaconingStop(void)
 
 void aprsBeaconingResetTimers(void)
 {
+#if defined(DMR_POS)
+	tgWatchRebase(&s_aprsTgw, trxTalkGroupOrPcId);   /* R130-EVBCN: TG нового каналу -- не окрема подія (таймери й так скидаються) */
+#endif
 	if ((uiDataGlobal.Scan.active == false) && (aprsBcnData.settings.mode != APRS_BEACONING_MODE_OFF))
 	{
 		uint8_t APRSConfigIndex = currentChannelData->aprsConfigIndex;
@@ -1966,6 +2039,9 @@ bool aprsBeaconingSendBeacon(bool fromSatScreen, bool forcedManualBeaconing)
 	channelSettings.txFreq = currentChannelData->txFreq;
 	channelSettings.rxTone = currentChannelData->rxTone;
 	channelSettings.wideBW = trxGetBandwidthIs25kHz();
+#if defined(DMR_POS)
+	channelSettings.qsyTg = aprsQsyTg(channelSettings.chMode);   /* R130-EVBCN: TG -- на момент бікона (з DMR-каналу -- до QSY на частоту APRS) */
+#endif
 
 	/// Build and Send beacon Here
 #if defined(RATE_MESSAGE_FEATURE)
@@ -2299,6 +2375,9 @@ static aprsModeTxResult_t modeTxCommon(const aprsModeEff_t *e, const char *info,
 	channelSettings.txFreq = currentChannelData->txFreq;
 	channelSettings.rxTone = CODEPLUG_CSS_TONE_NONE;
 	channelSettings.wideBW = false;
+#if defined(DMR_POS)
+	channelSettings.qsyTg = 0U;   /* R130-EVBCN: режим APRS -- QSY готовим рядком (qsy), канал режиму аналоговий */
+#endif
 
 	s_modeCall = e->call;
 	s_modeComment = comment;
@@ -2413,6 +2492,9 @@ aprsModeTxResult_t aprsBeaconingSendMessage(const char *info, const char *from)
 	channelSettings.txFreq = currentChannelData->txFreq;
 	channelSettings.rxTone = currentChannelData->rxTone;
 	channelSettings.wideBW = trxGetBandwidthIs25kHz();
+#if defined(DMR_POS)
+	channelSettings.qsyTg = 0U;   /* R130-EVBCN: повідомлення -- без QSY позиції */
+#endif
 
 #if defined(APRS_RX)
 	aprsRxStopForTx();   // приймач APRS -- СИНХРОННО, першим ділом (до QSY, анти-колізії і trxSetTX)
@@ -2638,6 +2720,15 @@ void aprsBeaconingBootSet(const aprsBeaconingSettings_t *src)
 
 void aprsBeaconingTick(uiEvent_t *ev)
 {
+#if defined(DMR_POS)
+	/* R130-EVBCN (рішення 20): ручна зміна TG передачі (стабільна 2 с, не під час передачі / скану / нашого бікона) = як зміна каналу для
+	 * інтервалу: скидається ЛИШЕ nextBeaconTimer -- наступний PTT (режим «PTT») дає бікон одразу з новим QSY. Позиція, затухання й
+	 * таймер перевірки -- не чіпаються (на відміну від aprsBeaconingResetTimers() при зміні каналу). */
+	if (tgWatchStep(&s_aprsTgw, trxTalkGroupOrPcId, (trxTransmissionEnabled || uiDataGlobal.Scan.active || (aprsTxProgress != APRS_TX_IDLE)) ? 1 : 0, ticksGetMillis()))
+	{
+		ticksTimerReset(&aprsBcnData.nextBeaconTimer);
+	}
+#endif
 	if (aprsTxProgress != APRS_TX_IDLE)
 	{
 		aprsBeaconingTxStateTick(ev);
