@@ -4,9 +4,9 @@
 
 СПРАВЖНІ functions/dmr_pos.c і dmr_pos_pdu.c збираються хостовим gcc зі стабами заголовків заліза (модель часу 100 мс на тік,
 модель каналу, «відправка» -- запис у журнал). Сценарії:
-  С1  старт: ARS через 5-15 с; повтори 30 с, 1, 2, 4, 8 хв; «нема відповіді»; далі запасний звіт за інтервалом меню
-  С2  BM: ACK ARS, Triggered 60 с -> відповідь 0B..38 з echo request-id, звіти з id BM за max(меню 10 хв, 60 с), не частіше
-  С3  max, не min: меню 5 хв, сервер 900 с -> звіт кожні 15 хв
+  С1  старт: ARS через 5-15 с; повтори 30 с, 1, 2, 4, 8 хв; «нема відповіді»; далі ОДИН запасний звіт (R130-EVBCN: розкладу нема)
+  С2  BM: ACK ARS, Triggered 60 с -> відповідь 0B..38 з echo request-id, ОДИН звіт з id BM (після зміни каналу / старту), далі без PTT -- нічого
+  С3  R130-EVBCN: сервер просить 900 с -> лише діагностика; один звіт після реєстрації, за 50 хв без PTT -- більше жодного
   С4  оновлення реєстрації 30 хв (F0 40), тригер лишається; ACK «BF 02» -> 60 хв
   С5  ARS Query 00 01 74 -> реєстрація одразу (з правилом 10 с)
   С6  Immediate 05 -> звіт 07 одразу; без позиції -> 07 .. 37 10
@@ -17,11 +17,11 @@
   С10 зміна каналу -> ARS через 5 с; ручка VFO (10 змін за 10 с) -> одна реєстрація
   С11 блок 21: нема / інша версія / поза межами -> типові; запис лише при зміні; авто-запис поза сесією «Налаштувань»
   С12 не частіше одного пакета на 10 с; після помилки постановки -- 60 с
-  С13 request-id 9 Б -> 0B 02 37 0A; одноразовий / тривога -> 37 0A з id; Stop -> 11..38, звіти припиняються (далі запасний)
+  С13 request-id 9 Б -> 0B 02 37 0A; одноразовий / тривога -> 37 0A з id; Stop -> 11..38; без PTT далі звітів нема (R130-EVBCN)
   С14 відмова ARS -> тиша до зміни каналу, без запасного
   С15 лише від сервера: запит від іншого ID -- без відповіді
 Статично: розгалуження в dmr_sms.c до дедуплікації, порт у dmr_aes.c, блок 21 у codeplug.h і custom_region.py, меню, Makefile/CI.
-Мутанти (сценарії мусять їх ловити): довжина ARS з полем; широта без знака; request-id не echo; min замість max; запасний без 60 с;
+Мутанти (сценарії мусять їх ловити): довжина ARS з полем; широта без знака; request-id не echo; запасний без 60 с;
 AES не глушить; розгалуження SMS після дедуплікації; s_txKind ігнорується (два останні -- через tests/test_dmr_pos_rx.c).
 """
 import os
@@ -69,6 +69,7 @@ int dmrSmsTxMode(void);
 #include <stdbool.h>
 enum RADIO_MODE { RADIO_MODE_NONE, RADIO_MODE_ANALOG, RADIO_MODE_DIGITAL };
 extern uint32_t trxDMRID;
+extern uint32_t trxTalkGroupOrPcId;   /* R130-EVBCN: зміна TG = подія */
 extern volatile bool trxTransmissionEnabled;
 extern volatile bool trxIsTransmitting;
 int trxGetMode(void);
@@ -138,6 +139,7 @@ static uint32_t W_rtc = 1796481000U;
 static CodeplugChannel_t W_ch;
 static uint8_t W_blk[8]; static int W_blkValid, W_writes;
 uint32_t trxDMRID = 2550313;
+uint32_t trxTalkGroupOrPcId = 2551;   /* R130-EVBCN: TG передачі (груповий) */
 volatile bool trxTransmissionEnabled, trxIsTransmitting;
 volatile int settingsUsbMode = USB_MODE_CPS;
 CodeplugChannel_t *currentChannelData = &W_ch;
@@ -284,10 +286,10 @@ int main(int argc, char **argv)
 		/* запис лише при зміні */
 		W_blkValid = 0; W_writes = 0; W_session = 1;
 		printf("GET %u %u %u\n", dmrPosGetFlags(), dmrPosGetIntervalIdx(), (unsigned)dmrPosGetServer());
-		dmrPosSetIntervalIdx(1); dmrPosSetFlags(DMR_POS_CFG_F_AFTER_PTT); dmrPosCfgSave(); printf("W same-defaults %d\n", W_writes);
-		dmrPosSetIntervalIdx(2); dmrPosCfgSave(); printf("W change %d\n", W_writes);
+		dmrPosSetIntervalIdx(2); dmrPosSetFlags(DMR_POS_CFG_F_AFTER_PTT); dmrPosCfgSave(); printf("W same-defaults %d\n", W_writes);   /* R130-EVBCN: типовий -- 2 (15 хв) */
+		dmrPosSetIntervalIdx(1); dmrPosCfgSave(); printf("W change %d\n", W_writes);
 		dmrPosCfgSave(); printf("W again %d\n", W_writes);
-		dmrPosSetIntervalIdx(3); dmrPosSetIntervalIdx(2); dmrPosCfgSave(); printf("W back %d\n", W_writes);
+		dmrPosSetIntervalIdx(3); dmrPosSetIntervalIdx(1); dmrPosCfgSave(); printf("W back %d\n", W_writes);
 		dmrPosSetServer(0); dmrPosSetServer(16777216); printf("SRV %u\n", (unsigned)dmrPosGetServer());
 		dmrPosSetServer(3102); run(1000); printf("W in-session %d\n", W_writes); W_session = 0; run(1000); printf("W out-session %d\n", W_writes);
 		printf("BLK"); for (int k = 0; k < 8; k++) printf(" %02X", W_blk[k]); printf("\n");
@@ -405,7 +407,7 @@ def scenarios(b, report=True):
     fb = lrrp(tx, "0D17220400000001")
     ok(len(fb) >= 1 and fb[0][0] > a[-1][0] + 59000, "С1: після «нема відповіді» -- запасний звіт 0D з id 00000001 (%s)" % [x[0] for x in fb])
     ok(all(KYIV_LATLON in x[2] for x in fb), "С1: запасний звіт -- позиція Києва, радіус 10 м")
-    ok(len(fb) >= 2 and 599000 <= fb[1][0] - fb[0][0] <= 601000, "С1: запасний -- за інтервалом меню 10 хв (%s)" % [x[0] for x in fb])
+    ok(len(fb) == 1, "С1: запасний -- один (зміна каналу/старт), за інтервалом меню -- нема (R130-EVBCN) (%s)" % [x[0] for x in fb])
 
     # С2
     tx, rx, mk, st, _ = b.run("S2")
@@ -420,7 +422,7 @@ def scenarios(b, report=True):
        [x[0] - ans[0][0] for x in rep[:1]])
     ok(len(rep) >= 1 and rep[0][2].endswith(KYIV_LATLON) and rep[0][2][18:28] == "1FAB0AE780", "С2: звіт = 0D 17 .. 34 <час 2026-12-05 14:30> 51 Київ 0A 00")
     gaps = [x[0] - y[0] for x, y in zip(rep[1:], rep)]
-    ok(len(rep) == 3 and all(599000 <= g <= 601000 for g in gaps), "С2: звіти за max(10 хв меню, 60 с сервера) = 10 хв (%s)" % gaps)
+    ok(len(rep) == 1, "С2: R130-EVBCN -- за 25 хв без PTT лише один звіт (після реєстрації), за запитом сервера звітів нема (%s)" % gaps)
     ok(st.get("req", {}).get("ars") == 2 and st["req"].get("req") == 1 and st["req"].get("srv") == 60, "С2: стан «зареєстр., запит BM: є (60 с)» (%s)" % st.get("req"))
     ok(not lrrp(tx, "0D172204000000"), "С2: запасного нема, поки є запит")
 
@@ -429,7 +431,7 @@ def scenarios(b, report=True):
     rep = lrrp(tx, "0D1722047FFFFFFF")
     gaps = [x[0] - y[0] for x, y in zip(rep[1:], rep)]
     ok(st.get("end", {}).get("srv") == 900, "С3: сервер просить 900 с (31 87 04) (%s)" % st.get("end"))
-    ok(len(rep) >= 3 and all(899000 <= g <= 901000 for g in gaps), "С3: меню 5 хв, сервер 15 хв -> звіт кожні 15 хв (більший) (%s)" % gaps)
+    ok(len(rep) == 1, "С3: R130-EVBCN -- сервер 15 хв, меню 5 хв: за 50 хв без PTT лише один звіт (після реєстрації) (%s)" % gaps)
 
     # С4
     tx, rx, mk, st, _ = b.run("S4")
@@ -512,9 +514,9 @@ def scenarios(b, report=True):
     for l in other:
         p = l.split()
         o[" ".join(p[:2]) if p[0] in ("CFG", "W") else p[0]] = p[1:] if p[0] not in ("CFG", "W") else p[2:]
-    ok(o.get("CFG none") == ["2", "1", "255999"], "С11: блоку нема -> вимк., після PTT -- так, 10 хв, 255999 (%s)" % o.get("CFG none"))
-    ok(o.get("CFG v2") == ["2", "1", "255999"], "С11: інша версія -> типові")
-    ok(o.get("CFG bad") == ["3", "1", "255999"], "С11: індекс 7 -> типовий; сервер 0 -> типовий; зайві біти прапорців відкинуто (%s)" % o.get("CFG bad"))
+    ok(o.get("CFG none") == ["2", "2", "255999"], "С11: блоку нема -> вимк., після PTT -- так, 15 хв (R130-EVBCN), 255999 (%s)" % o.get("CFG none"))
+    ok(o.get("CFG v2") == ["2", "2", "255999"], "С11: інша версія -> типові")
+    ok(o.get("CFG bad") == ["3", "2", "255999"], "С11: індекс 7 -> типовий; сервер 0 -> типовий; зайві біти прапорців відкинуто (%s)" % o.get("CFG bad"))
     ok(o.get("CFG big") == ["1", "4", "255999"], "С11: сервер > 16777215 -> типовий (%s)" % o.get("CFG big"))
     ok(o.get("CFG ok") == ["1", "3", "2528811"], "С11: чинний блок читається (%s)" % o.get("CFG ok"))
     ok(o.get("W same-defaults") == ["0"], "С11: типові значення без блока -- не пишемо (%s)" % o.get("W same-defaults"))
@@ -523,7 +525,7 @@ def scenarios(b, report=True):
     ok(o.get("SRV") == ["255999"], "С11: сервер 0 / 16777216 не приймається")
     ok(o.get("W in-session") == ["1"] and o.get("W out-session") == ["2"], "С11: змінене -- записано, коли сесія «Налаштувань» закрилась (%s %s)" %
        (o.get("W in-session"), o.get("W out-session")))
-    ok(o.get("BLK") == ["01", "02", "02", "00", "1E", "0C", "00", "00"], "С11: блок 21 = 01 02 02 00 1E0C0000 (3102 LE) (%s)" % o.get("BLK"))
+    ok(o.get("BLK") == ["01", "02", "01", "00", "1E", "0C", "00", "00"], "С11: блок 21 = 01 02 01 00 1E0C0000 (3102 LE) (%s)" % o.get("BLK"))
 
     # С12
     tx, rx, mk, st, _ = b.run("S12")
@@ -541,7 +543,7 @@ def scenarios(b, report=True):
     ok(len(stop) == 1, "С13: Stop -> 11 07 22 04 7FFFFFFF 38")
     trig_after = [x for x in lrrp(tx, "0D1722047FFFFFFF") if x[0] > mk["stop"]]
     ok(len(trig_after) == 0, "С13: після Stop звітів з id BM нема (%d)" % len(trig_after))
-    ok(len([x for x in lrrp(tx, "0D17220400000001") if x[0] > mk["stop"]]) >= 1, "С13: після Stop -- запасний (ARS прийнято, запиту нема)")
+    ok(len([x for x in lrrp(tx, "0D") if x[0] > mk["stop"]]) == 0, "С13: після Stop без PTT -- жодного звіту, і запасного теж (R130-EVBCN)")
 
     # С14
     tx, rx, mk, st, _ = b.run("S14")
@@ -583,8 +585,8 @@ def static_checks():
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"^CONFIGS=\(.* DMRPOS DMRPOSEN DMRPOSBARE[ )]", sc, re.M) is not None, "Ст8: syntax_check -- DMRPOS/DMRPOSEN/DMRPOSBARE")
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM }" in menu,
-          "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + 3 рядки діагностики R127-FIX1 + 3 R127-FIX2 (R127-FIX3: «Квит.» -> «Відп.»)")
+    check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM }" in menu,
+          "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + «Звіт» R130-EVBCN + 3 рядки діагностики R127-FIX1 + 3 R127-FIX2 (R127-FIX3: «Квит.» -> «Відп.»)")
     check(menu.count("dmrPosCfgSave();") >= 2, "Ст10: блок 21 пишеться при виході з групи й з «Налаштувань»")
     am = rd(os.path.join(SRC, "applicationMain.c"))
     i_rx = am.index("dmrSmsRxTick();")
@@ -604,9 +606,6 @@ MUTANTS_POS = [
     ("request-id не echo (відповідь з id запасного)",
      "int n = dmrPosLrrpBuildAnswer((s_pend & PD_STOP_ANS) ? DMR_POS_DOC_STOP_ANSWER : DMR_POS_DOC_START_ANSWER, s_rid, s_ridLen, DMR_POS_RES_OK, out);",
      "static const uint8_t X1[4] = { 0, 0, 0, 1 }; int n = dmrPosLrrpBuildAnswer((s_pend & PD_STOP_ANS) ? DMR_POS_DOC_STOP_ANSWER : DMR_POS_DOC_START_ANSWER, X1, 4, DMR_POS_RES_OK, out);"),
-    ("інтервал min замість max",
-     "if (trig && (((uint32_t)s_srvIntS * 1000U) > intMs))",
-     "if (trig && (((uint32_t)s_srvIntS * 1000U) < intMs))"),
     ("запасний без перевірки 60 с",
      "return ((s_ars == DMR_POS_ARS_REG) && timeReached(now, s_tReg + DP_FALLBACK_MS)) ? 1 : 0;",
      "return (s_ars == DMR_POS_ARS_REG) ? 1 : 0;"),
@@ -623,8 +622,8 @@ MUTANTS_POS = [
      "			s_chHash = h;\n			resetSession();\n			s_tArs = now + delay;",
      "			if (s_chHash == 0U || (s_st & ST_ARS_SENT)) { resetSession(); s_tArs = now + delay; }\n			s_chHash = h;"),
     ("після PTT без перевірки інтервалу меню",
-     "if ((trig || fb) && ((s_st & ST_REPORTED) == 0U || timeReached(now, s_tRep + menuMs)))",
-     "if (trig || fb)"),
+     "if (ready && (((s_st & (ST_EVENT | ST_REPORTED)) != ST_REPORTED) || timeReached(now, s_tRep + menuIntMs())))",
+     "if (ready)"),
     ("запит від будь-кого",
      "|| (peer != s_cfgServer) ||", "||"),
 ]
