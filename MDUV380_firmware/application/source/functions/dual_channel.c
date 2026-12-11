@@ -208,6 +208,8 @@ static struct
 	uint8_t  typeA    : 2;   /* R98-FIX4 Б: DC_TYPE_* поточного A -- у двох вільних бітах того самого байта (розмір структури той самий, 8 Б) */
 } s_dc;
 
+static uint8_t s_dcEditHold;   /* R131-DWEDIT: див. dcSetEditHold() */
+
 void dcLoad(void)
 {
 	dcOnFlashCfg_t raw;
@@ -231,11 +233,19 @@ void dcLoad(void)
 	s_dc.onB = 0U;
 	s_dc.txHold = 0U;
 	s_dc.dirty = 0U;
+	s_dcEditHold = 0U;   /* R131 */
+}
+
+/* R131-DWEDIT: тимчасове «режим невидимий» на час редагування стороннього каналу з «Меню -> Канали -> Змінити» (лише RAM, блок 18 не чіпається):
+ * поки утримання взведене, dcIsEnabled() == false, тож стокова логіка екрана каналу й деталей працює без жодних гілок режиму. */
+void dcSetEditHold(bool hold)
+{
+	s_dcEditHold = (hold ? 1U : 0U);
 }
 
 bool dcIsEnabled(void)
 {
-	return (s_dc.enabled != 0U);
+	return ((s_dc.enabled != 0U) && (s_dcEditHold == 0U));
 }
 
 bool dcPointerB(void)

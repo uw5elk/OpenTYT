@@ -178,6 +178,12 @@ static void ccEdit(void)
 {
 	int ch = ccChannel();
 
+#if defined(DUAL_CHANNEL_ENABLED)
+	if (uiChannelModeDualEditBegin(ch))   // R131-DWEDIT: режим ввімкнено -- «Змінити» не збиває картки A і B (сторонній канал -- стокова частина нижче, стан відновить екран каналу)
+	{
+		return;
+	}
+#endif
 	settingsSet(nonVolatileSettings.overrideTG, 0);   // скинути перевизначення TG
 	settingsSet(nonVolatileSettings.currentZone, (int16_t)(codeplugZonesGetCount() - 1));   // «Всі канали»
 	settingsSet(nonVolatileSettings.currentIndexInTRxGroupList[SETTINGS_CHANNEL_MODE], 0);

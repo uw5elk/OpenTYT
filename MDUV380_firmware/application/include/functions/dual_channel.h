@@ -99,6 +99,7 @@ int dcFindPos(int n, uint16_t ch, dcChanAt_t at, void *ctx);
 /* Стан у звичайній RAM (не CCM): 8 байт. Обнуляється статично (.bss) -- «вимкнено». */
 void     dcLoad(void);                 /* на старті: блок 18 -> RAM */
 bool     dcIsEnabled(void);
+void     dcSetEditHold(bool hold);     /* R131-DWEDIT: RAM-утримання -- dcIsEnabled() == false на час редагування стороннього каналу (блок 18 не чіпається) */
 bool     dcPointerB(void);
 uint16_t dcChannelB(void);
 uint8_t  dcTypeB(void);                /* R98: DC_TYPE_* цілі B */

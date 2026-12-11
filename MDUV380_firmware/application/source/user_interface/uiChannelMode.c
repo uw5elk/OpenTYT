@@ -159,10 +159,15 @@ static bool dualOnVfoNow(void);
 static uint8_t  s_dualTgIdxB;  // R98-FIX5 А2: вибраний ТГ у списку прийому картки B = канал (індекс SETTINGS_CHANNEL_MODE спільний з A -- на час B підставляється цей); скидається при зміні B
 static uint8_t  s_dualBKeep;   // R98-FIX5 А5 (замість s_dualSqlB R98-FIX3): 1 -- робоча копія B (канал) з правками картки (шумодав, потужність, режим, смуга) збережена в пам'яті й не перечитується з кодплага; скидається при зміні B. Оголошено ПЕРЕД рештою: gcc кладе ці змінні в .bss у зворотному порядку, тож байти стають у кінець групи (у вирівнювання), а не між 1- і 2-байтовими
 static uint8_t  s_dualZoneB;   // R98-FIX5 А3: зона картки B, вибрана SK2 + ручкою (номер зони + 1; 0 -- не вибрано: ручка на B ходить по поточній зоні, як раніше)
+static uint8_t  s_dualEdOn;    // R131-DWEDIT: 1 -- триває редагування СТОРОННЬОГО каналу з «Меню -> Канали -> Змінити»; після деталей dualEditRestoreIfDue() повертає зону, «останній канал», ТГ і картки (2 байти -- у s_dualEdZone/s_dualEdAll, 4 -- у s_dualEdOvr)
 static void dualBReset(void);
 static void dualZoneStepB(int dir) __attribute__((noinline));   // R98-FIX5: запис зони (188 Б) на стеку -- лише на час кроку, не в кадрі uiChannelMode()
 static uint32_t s_dualKeyMs;   // час останньої клавіші на екрані каналу: чергування відновлюється через 1 с тиші (не між PRESS і SHORTUP)
 static int16_t  s_dualTgIdxA;  // вибраний ТГ у списку прийому каналу A: завантаження B може скинути спільний індекс, повертаємо його з A
+static int16_t  s_dualEdZone;   // R131-DWEDIT: зона до редагування (nonVolatileSettings.currentZone)
+static int16_t  s_dualEdAll;    // R131-DWEDIT: «останній канал» зони «Всі канали» до редагування (ccEdit() його перезаписує й зберігає)
+static uint32_t s_dualEdOvr;    // R131-DWEDIT: overrideTG до редагування (ccEdit() його скидає)
+static void dualEditRestoreIfDue(void);
 static bool     s_dualQuiet;   // R97-FIX4/5: придушити uiChannelModeUpdateScreen() на час обробки клавіші в режимі (S-метр звичайного екрана не спалахує); скидається наприкінці handleEvent()
 static bool dualEntryKey(uiEvent_t *ev);
 static bool dualIsSquelchKey(const uiEvent_t *ev);
@@ -339,6 +344,9 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 	else
 	{
 		menuChannelExitStatus = MENU_STATUS_SUCCESS;
+#if defined(DUAL_CHANNEL_ENABLED)
+		dualEditRestoreIfDue();   // R131-DWEDIT: після деталей стороннього каналу з «Меню -> Канали -> Змінити»
+#endif
 
 #if defined(PLATFORM_GD77S)
 		uiChannelModeHeartBeatActivityForGD77S(ev);
@@ -4291,6 +4299,129 @@ static void dualAutoResume(void)
 
 	dcSetTxHold(false);
 	(void)dualStart(hold);
+}
+
+// R131-DWEDIT: «Меню -> Канали -> канал -> Змінити» при ввімкненому режимі. Стокова ccEdit() (menuCodeplug.c) ставить зону «Всі канали», «останній канал» = цей канал,
+// скидає overrideTG і індекс ТГ та очищає канальний буфер, а картка A у режимі -- це «останній канал зони» (dualChannelA()), тож A ставала б цим каналом
+// (для каналу B -- A == B, колишній A втрачався). Рішення власника 2026-12-11: «Змінити» не міняє ні A, ні B, ні зону, для БУДЬ-ЯКОГО каналу списку.
+//  * канал картки A або B (канал, не VFO): без жодних змін зони/«останнього каналу»/ТГ/буферів -- рація стає на цю картку (вказівник теж), деталі редагують
+//    її робочу копію (з незбереженими правками картки), збереження йде в номер каналу картки; функція сама відкриває деталі й повертає true.
+//  * сторонній канал: повертає false -- стокова ccEdit() іде далі, але перед цим стан запам'ятовано, режим «невидимий» (dcSetEditHold: dcIsEnabled() == false,
+//    екран каналу й деталі працюють стоково), а після виходу з деталей dualEditRestoreIfDue() (перший виклик uiChannelMode()) усе повертає. Незбережені правки
+//    карток (потужність, ТС, CC зі швидкого меню) при цьому губляться: буфери перечитуються з кодплага (рішення власника 2026-12-11).
+bool uiChannelModeDualEditBegin(int ch)
+{
+	if (dcIsEnabled() == false)
+	{
+		return false;   // режим вимкнено (або редагування вже триває): стокова ccEdit()
+	}
+
+	bool isA = ((dcAIsVfo() == false) && (ch == (int)dualChannelA()));
+	bool isB = ((dcBIsVfo() == false) && (ch == (int)dcChannelB()));
+
+	if (directChannelNumber != 0)
+	{
+		directChannelNumber = 0;   // набір цифр режиму (номер/частота) не переходить у деталі (як dualDisable())
+		freqEnterReset();
+	}
+
+	if (isA || isB)
+	{
+		bool toB = (isB && ((isA == false) || dcPointerB()));   // той самий канал на обох картках -- картка з вказівником
+
+		dcSetPointerB(toB);
+
+		if (dcIsOnB() != toB)
+		{
+			dualTune(toB);
+		}
+
+		uiDataGlobal.Scan.active = false;
+		uiDataGlobal.Scan.scanType = SCAN_TYPE_NORMAL_STEP;
+		uiDataGlobal.Scan.state = SCAN_STATE_SCANNING;
+		scanNextChannelReady = false;
+		dcSetTxHold(false);
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		menuSystemPopAllAndDisplaySpecificRootMenu(UI_CHANNEL_MODE, true);
+		menuSystemPushNewMenu(MENU_CHANNEL_DETAILS);
+		return true;
+	}
+
+	// сторонній канал: запам'ятати стан, який стокова ccEdit() перезапише
+	if (dcIsOnB())
+	{
+		if (dcBIsVfo() == false)
+		{
+			s_dualTgIdxB = (uint8_t)nonVolatileSettings.currentIndexInTRxGroupList[SETTINGS_CHANNEL_MODE];   // вибір B (SK1 + ручка) -- зберегти (як dualTune(false))
+		}
+	}
+	else
+	{
+		s_dualTgIdxA = nonVolatileSettings.currentIndexInTRxGroupList[SETTINGS_CHANNEL_MODE];
+	}
+
+	s_dualEdZone = nonVolatileSettings.currentZone;
+	s_dualEdAll = codeplugGetLastUsedChannelInZone(-1);
+	s_dualEdOvr = nonVolatileSettings.overrideTG;
+
+	// скинути «рація на B» (канальний буфер очистить сама ccEdit()): dualBufHoldsB() = dcIsOnB() && канальний буфер -- без скидання dcIsOnB() наступний dualTune()
+	// після відновлення виконав би dualSwapBufs() над буфером, який стокове завантаження вже переписало
+	dcSetOnB(false);
+	s_dualBKeep = 0U;   // робоча копія B губиться (буфери перечитуються); s_dualTgIdxB лишаємо -- вибір ТГ B переживає редагування
+	uiDataGlobal.Scan.active = false;
+	uiDataGlobal.Scan.scanType = SCAN_TYPE_NORMAL_STEP;
+	uiDataGlobal.Scan.state = SCAN_STATE_SCANNING;
+	scanNextChannelReady = false;
+	dcSetTxHold(false);
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	s_dualEdOn = 1U;
+	dcSetEditHold(true);
+	return false;
+}
+
+// R131-DWEDIT: після виходу з деталей стороннього каналу -- повернути те, що перезаписала стокова ccEdit(): зону, «останній канал» «Всіх каналів», overrideTG, ТГ A;
+// A читається з кодплага знову, режим повертається (вказівник картки не чіпали). Викликається на початку кожного виклику uiChannelMode() (не першого запуску: перший
+// запуск екрана каналу в ccEdit() іде ДО відкриття деталей).
+static void dualEditRestoreIfDue(void)
+{
+	if (s_dualEdOn == 0U)
+	{
+		return;
+	}
+
+	s_dualEdOn = 0U;
+	dcSetEditHold(false);
+
+	if (dcIsEnabled() == false)
+	{
+		return;   // режим тим часом вимкнено -- повертати нічого
+	}
+
+	settingsSet(nonVolatileSettings.currentZone, s_dualEdZone);
+	settingsSet(nonVolatileSettings.overrideTG, s_dualEdOvr);
+	settingsSet(nonVolatileSettings.currentIndexInTRxGroupList[SETTINGS_CHANNEL_MODE], s_dualTgIdxA);
+	codeplugSetLastUsedChannelInZone(-1, s_dualEdAll);
+	(void)codeplugSaveLastUsedChannelInZone();
+	uiChannelInitializeCurrentZone();
+	settingsSaveIfNeeded(true);
+
+	dcSetOnB(false);
+	s_dualBKeep = 0U;
+	lastHeardClearLastID();
+	currentChannelData = &channelScreenChannelData;
+	channelScreenChannelData.rxFreq = 0U;   // A -- свіжо з кодплага
+
+	if (dcAIsVfo())
+	{
+		dualTune(false);   // A = VFO: ізольоване налаштування VFO (канальний буфер порожній -- наступний вхід перечитає зону)
+	}
+	else
+	{
+		uiChannelModeLoadChannelData(false, false);
+	}
+
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	uiChannelModeUpdateScreen(0);
 }
 
 // R97-FIX5: режим ввімкнено, чергування призупинене клавішею (набір номера або пауза DUAL_RESUME_QUIET_MS) і ми на екрані каналу --

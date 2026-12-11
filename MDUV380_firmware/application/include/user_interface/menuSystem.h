@@ -265,6 +265,7 @@ void uiChannelModeDualRenderHeader(bool forceBattery);   /* R97-FIX7: шапка
 bool uiChannelModeDualScreenShown(void);   /* R97-FIX5: екран «Подвійного прийому» на дисплеї (чергування або пауза після клавіші) -- стоковий S-метр шапки не малюється (uiUtilities.c) */
 bool uiChannelModeDualOnCardB(void);   /* R98-FIX2 Д: режим ввімкнено і рація стоїть на B != A -- вхідне SMS DMR отримує біт «прийнято на B» (dmr_sms.c) */
 bool uiChannelModeDualOnVfo(void);   /* R98-FIX1 Г: режим ввімкнено і обраний (рація стоїть на) B = VFO -- меню з кореня екрана каналу мають діяти на VFO, а не на канальний буфер */
+bool uiChannelModeDualEditBegin(int ch);   /* R131-DWEDIT: «Меню -> Канали -> Змінити» (menuCodeplug.c ccEdit) при ввімкненому режимі: true -- деталі відкрито на картці A/B, false -- стокова ccEdit() після збереження стану */
 int uiChannelModeDualTsBucket(void);   /* R98-FIX1 Г: «відро» ТС-перекриття для меню контактів/«Останні»: VFO A/B обраного VFO, інакше CHANNEL_CHANNEL */
 bool uiChannelModeDualDetailsShown(void);   /* R98-FIX1 В2: режим ввімкнено і показано панель деталей (SK1) -- стоковий екран деталей обраного каналу без S-метра шапки (uiUtilities.c) */
 #define CHANNEL_ROOT_TS_BUCKET() uiChannelModeDualTsBucket()   /* R98-FIX1 Г: відро ТС-перекриття для меню з кореня екрана каналу */
