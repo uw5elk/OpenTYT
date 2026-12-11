@@ -244,7 +244,7 @@ def main():
 
     have_gcc = subprocess.run(["which", "gcc"], capture_output=True).returncode == 0
     if not have_gcc:
-        print("ПРОПУЩЕНО: gcc нема -- справжній код не перевірено")
+        print("ПРОПУСК: gcc нема -- справжній код не перевірено")
     else:
         # 2. Справжній dmrSmsSend «З підтв.» проти RF
         out = run_fw()
@@ -261,7 +261,10 @@ def main():
 
     # 4. Unconfirmed rate-1/2 (маяк, SMS «Без підтв.») -- функції як у базі
     if subprocess.run(["git", "-C", FW, "cat-file", "-e", BASE + "^{commit}"], capture_output=True).returncode != 0:
-        print("ПРОПУСК: база недоступна (CI/клон без історії)")
+        # як test_r130evbcn / test_r125spectrum: рядок не з «ПРОПУСК» на початку -- у CI (клон без історії) це не неочікуваний пропуск;
+        # unconfirmed-шлях і так перевіряється байт-у-байт tests/test_dmr_sms_unconf.c (438ec23), а confirmed -- справжнім кодом вище.
+        print("test_r129crc: ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння dmrSmsPduBuildUnconf/dmrSmsSendUdp/dmrSmsPduCrc32 з %s;"
+              " лишається test_dmr_sms_unconf.c (байт-у-байт)" % BASE)
     else:
         bp, bs = git_show("application/source/functions/dmr_sms_pdu.c"), git_show("application/source/functions/dmr_sms.c")
         cp, cs = rd(PDU_C), rd(SMS_C)
