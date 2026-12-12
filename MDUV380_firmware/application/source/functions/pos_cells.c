@@ -217,6 +217,20 @@ void posCellsBoot(void)
 	if (posCellsLoad(&b))
 	{
 		posCellsMirror(&b, false);   /* на старті кешів ще нема що скидати: aprs.c й екрани ініціалізуються з «Локації» пізніше */
+		return;
+	}
+
+	/* R132-FIX1: блока комірок ще нема, а стара «Локація» задана -- переносимо її в комірку 1 і робимо активною, щоб не лишалось координат, яких
+	 * не видно в списку. Лише коли блока нема зовсім: блок іншої версії не перезаписуємо. */
+	uint8_t probe = 0U;
+	uint32_t lat = nonVolatileSettings.location.lat;
+	uint32_t lon = nonVolatileSettings.location.lon;
+
+	if ((codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS, &probe, (int)sizeof(probe)) == false) && posCellCoordsValid(lat, lon))
+	{
+		posCellsSetCoords(&b, 0, lat, lon);
+		(void)posCellsSetActive(&b, 0);
+		(void)posCellsStore(&b);
 	}
 }
 

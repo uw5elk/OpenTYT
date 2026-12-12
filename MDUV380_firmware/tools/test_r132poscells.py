@@ -164,6 +164,13 @@ int main(void)
 			posCellsBoot();
 			printf("BOOT %08X %08X %d\n", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, g_inval + g_setcur + g_clearSat);
 		}
+		else if (strcmp(cmd, "BOOTOLD") == 0)
+		{
+			unsigned la, lo; scanf("%x %x", &la, &lo);
+			nonVolatileSettings.location.lat = la; nonVolatileSettings.location.lon = lo; g_writes = 0;
+			posCellsBoot(); int w = g_writes; posCellsBoot();
+			printf("BOOTOLD %08X %08X %d %d %d ", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, w, g_writes - w, g_flashHas); hexdump(g_flash, 130); printf("\n");
+		}
 		else if (strcmp(cmd, "OPS") == 0)
 		{
 			posCellsBlock_t b; posCellsDefault(&b);
@@ -272,6 +279,13 @@ def scenarios(exe):
     ln = run_host(exe, "NOFLASH\nLOADSTORE\n")
     p = ln[1].split()
     out["ls_none"] = (p[1], int(p[2]), int(p[3]), bytes.fromhex(p[4]))
+    # R132-FIX1: перенесення старої «Локації»
+    p = run_host(exe, "NOFLASH\nBOOTOLD %x %x\n" % KYIV)[1].split()
+    out["migr"] = (int(p[1], 16), int(p[2], 16), int(p[3]), int(p[4]), bytes.fromhex(p[6]))
+    p = run_host(exe, "NOFLASH\nBOOTOLD 7f000000 0\n")[1].split()
+    out["migr_empty"] = (p[3], p[5])
+    p = run_host(exe, "FLASH " + bytes(bad_ver).hex() + "\nBOOTOLD %x %x\n" % KYIV)[1].split()
+    out["migr_badver"] = (p[3], bytes.fromhex(p[6]) == bytes(bad_ver))
     # OPS
     ln = run_host(exe, "OPS\n")[0].split()
     out["ops"] = ln[1:]
@@ -467,6 +481,11 @@ def main():
     check(len(re.findall(r"ENABLE_POS_CELLS=1", yml)) == 1, "П10: build.yml -- ENABLE_POS_CELLS=1 рівно в одному job (build-ukrainian)")
     sy = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"CONFIGS=\(.* POSCELLS POSCELLSEN POSCELLSBARE[ )]", sy) is not None, "П10: syntax_check -- POSCELLS/POSCELLSEN/POSCELLSBARE")
+    la, lo, w1, w2, blk = sc["migr"]
+    check((la, lo) == KYIV and (w1, w2) == (1, 0) and blk[:2] == b"\x01\x00" and struct.unpack_from("<II", blk, 10) == KYIV,
+          "R132-FIX1: блока нема, «Локація» задана -> комірка 1 активна з тими ж координатами, один запис")
+    check(sc["migr_empty"] == ("0", "0"), "R132-FIX1: «Локації» нема -> блок не пишеться")
+    check(sc["migr_badver"] == ("0", True), "R132-FIX1: блок іншої версії не перезаписується")
     rt = rd(os.path.join(FW, "tests", "run_tests.sh"))
     check("test_r132poscells" in rt, "П10: test_r132poscells у tests/run_tests.sh")
     check("ENABLE_POS_CELLS" not in rd(os.path.join(INC, "functions", "aprs_rx_cfg.h")), "П10: типові прапорці без POS_CELLS")
@@ -484,6 +503,7 @@ def main():
         ("0xFF обриває назву", "while ((k < POSC_NAME_LEN) && (b->cell[i].name[k] != 0))", "while ((k < POSC_NAME_LEN) && (b->cell[i].name[k] != 0) && ((uint8_t)b->cell[i].name[k] != 0xFFU))"),
         ("версія не перевіряється", "(raw[0] != POSC_VERSION)", "(false)"),
         ("старт без блока затирає Локацію", "if (posCellsLoad(&b))\n\t{\n\t\tposCellsMirror(&b, false);", "posCellsLoad(&b);\n\t{\n\t\tposCellsMirror(&b, false);"),
+        ("стара Локація не переноситься", "posCellsSetCoords(&b, 0, lat, lon);", ""),
         ("порожня активна дає координати", "if ((b->active >= POSC_COUNT) || (posCellIsValid(b, b->active) == false))", "if (b->active >= POSC_COUNT)"),
     ]
     for name, a, bb in mutants:
@@ -525,6 +545,7 @@ def quiet_run(mexe, name):
     caught |= run_host(mexe, "ACT " + ea2.hex() + "\n")[0].split()[1] != "0"
     b = run_host(mexe, "FLASH " + ea2.hex() + "\nBOOT\n")[1].split()
     caught |= b[1:3] != ["7F000000", "00000000"]
+    caught |= sc["migr"][4][:2] != b"\x01\x00"
     check(caught, "мутант «%s»: пійманий" % name)
 
 

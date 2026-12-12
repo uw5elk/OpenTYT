@@ -65,7 +65,7 @@ void posCellsNameOut(const posCellsBlock_t *b, uint8_t i, char *out);        /* 
 bool posCellsLoad(posCellsBlock_t *b);                                       /* false -- блока нема (b = типовий) */
 bool posCellsStore(const posCellsBlock_t *b);                                /* пише, лише якщо у флеші не те саме; true -- записано або вже таке саме */
 void posCellsMirror(const posCellsBlock_t *b, bool resetCaches);             /* активна -> стокова «Локація»; resetCaches -- скинути кеші позиції */
-void posCellsBoot(void);                                                     /* на старті після завантаження налаштувань: блок є -> дзеркало */
+void posCellsBoot(void);                                                     /* на старті після завантаження налаштувань: блок є -> дзеркало; нема, а стара «Локація» задана -> вона стає активною коміркою 1 */
 
 #endif /* POS_CELLS */
 #endif /* _OPENGD77_POS_CELLS_H_ */
