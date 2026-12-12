@@ -411,6 +411,11 @@ typedef enum
 	CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG = 21, /* R127-DMRPOS: DMR-маяк позиції -- 8 Б: [0] версія 1; [1] біт 0 увімкнено, біт 1 після PTT; [2] індекс інтервалу
 	                                        * 5/10/15/30/60 хв; [3] 0; [4..7] ID сервера LE (типово 255999). Формат -- dmr_pos.h. Номер = 21 ЯВНО. Довжину не змінювати. */
 #endif
+#if defined(ENABLE_POS_CELLS) && defined(LANGUAGE_BUILD_UKRAINIAN) && defined(ENABLE_APRS_RX) && !defined(ENABLE_APRS_RX_PROBE)   /* = POS_CELLS (pos_cells_cfg.h) */
+	CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS = 22, /* R132-POSCELLS: «Моя позиція» -- 8 комірок (назва + широта + довгота), одна активна -- 130 Б: [0] версія 1; [1] індекс активної 0..7
+	                                        * (0xFF -- нема); [2..129] 8 x (назва 8 Б cp1251; lat uint32 LE; lon uint32 LE) у fixed32 «Локації» (1e-5 градуса). Формат -- pos_cells.h.
+	                                        * Номер = 22 ЯВНО. Довжину не змінювати. */
+#endif
 } CodeplugCustomDataType_t;
 
 

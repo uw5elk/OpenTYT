@@ -74,6 +74,7 @@
 #endif
 #if defined(ENABLE_DUAL_CHANNEL)
 #include "functions/tone_reply.h"     // R99-TONE: «Тон-відгук» (custom-data блок №19)
+#include "functions/pos_cells.h"      // R132-POSCELLS: «Моя позиція» -- 8 комірок (custom-data блок №22)
 #include "functions/dual_channel.h"   // R97: «Подвійний прийом» (custom-data блок №18)
 #endif
 #if defined(ENABLE_AES)
@@ -523,6 +524,9 @@ void applicationMainTask(void)
 	toneReplyLoad();          // R99-TONE: «Тон-відгук» -- частота/тривалість/затримка з блоку 19; після старту ВИМКНЕНО
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)
+#if defined(POS_CELLS)
+	posCellsBoot();           // R132-POSCELLS: активна комірка «Моя позиція» -> стокова «Локація» (блока нема -- «Локація» як є)
+#endif
 	dcLoad();                 // R97: «Подвійний прийом» -- увімкнено/покажчик/канал B із custom-data блоку 18 (немає блоку -- вимкнено)
 #endif
 #if defined(VOLUME_LOW)
