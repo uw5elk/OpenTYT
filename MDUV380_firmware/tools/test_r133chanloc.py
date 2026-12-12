@@ -5,7 +5,7 @@
   2  листання вгору/вниз (справжній код із handleEvent) -- по колу без пропусків і дублікатів;
   3  відмальовка (справжні chDetailsMenuOffset() і menuGetMenuOffset()): на екрані нема схованих, виділений пункт на середньому рядку;
   4  швидка клавіша (справжня гілка з handleEvent): на видимий пункт -- той самий номер; на сховану координату -- перший пункт, її дія не виконується;
-  5  не-UA: препроцесований menuChannelDetails.c такий самий, як у базі;
+  5  не-UA: у препроцесованому menuChannelDetails.c нема коду R133, стокові виклики меню на місці (без історії git);
   6  CPS: у формі каналу нема Latitude/Longitude/Use Location; правка кожного поля форми й копія каналу не міняють байтів координат і прапорця;
   7  мутанти: кожна перевірка ловить зламаний варіант.
 Запуск: python3 tools/test_r133chanloc.py"""
@@ -26,7 +26,6 @@ import test_cps_edit as tce      # noqa: E402
 
 APP = os.path.join(FW, "application")
 REL = "application/source/user_interface/menuChannelDetails.c"
-BASE = os.environ.get("R133_BASE", "0e5cbfd")
 HIDDEN = ["CH_DETAILS_USE_LOCATION", "CH_DETAILS_LOCATION_LAT", "CH_DETAILS_LOCATION_LON"]
 FORM_HIDDEN = ["Latitude", "Longitude", "Use Location"]
 FAILS = []
@@ -204,27 +203,34 @@ def test_firmware(src):
     check(re.search(r"static const uint8_t chDetailsVisibleItems\[\]", src) is not None, "таблиця const (флеш), без .bss/CCM")
 
 
-def test_non_ua(src):
-    r = subprocess.run(["git", "-C", FW, "show", "%s:MDUV380_firmware/%s" % (BASE, REL)], capture_output=True, text=True)
-    if r.returncode != 0:
-        print("ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння не-UA з %s" % BASE)
-        return
+def non_ua_problems(src):
+    """Без історії git (CI клонує лише останній коміт): у не-UA після препроцесора нема нічого нового, а стокові виклики на місці."""
     incs, cfgs = cmt.load_configs(FW)
-
-    def pp(text, defs):
-        p = subprocess.run(["gcc", "-E", "-P", "-std=gnu11", "-w"] + incs + defs + ["-xc", "-"], cwd=FW, input=text, capture_output=True, text=True)
-        return [l for l in p.stdout.split("\n") if l.strip()] if p.returncode == 0 else None
-
-    done = 0
+    bad, done = [], 0
     for name, defs in cfgs:
         if any("LANGUAGE_BUILD_UKRAINIAN" in d for d in defs):
             continue
-        a, b = pp(src, defs), pp(r.stdout, defs)
-        if b is None:
+        p = subprocess.run(["gcc", "-E", "-P", "-std=gnu11", "-w"] + incs + defs + ["-xc", "-"], cwd=FW, input=src, capture_output=True, text=True)
+        if p.returncode != 0:
+            bad.append("%s: препроцесор: %s" % (name, p.stderr[:200]))
             continue
         done += 1
-        check(a == b, "%s (не-UA): препроцесований menuChannelDetails.c такий самий, як у базі" % name)
-    check(done > 0, "є хоча б одна не-UA конфігурація для порівняння")
+        if re.search(r"chDetails(VisibleItems|ItemAt|ItemPosition|MenuOffset|Neighbour)", p.stdout):
+            bad.append("%s: у не-UA є код R133" % name)
+        for call in ("menuGetMenuOffset(NUM_CH_DETAILS_ITEMS, i)", "menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_DETAILS_ITEMS)",
+                     "menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_CH_DETAILS_ITEMS)"):
+            if call not in p.stdout:
+                bad.append("%s: нема стокового виклику %s" % (name, call))
+    if done == 0:
+        bad.append("нема жодної не-UA конфігурації")
+    return bad
+
+
+def test_non_ua(src):
+    bad = non_ua_problems(src)
+    check(not bad, "не-UA: меню каналу стокове: %s" % "; ".join(bad[:3]))
+    old = "#if defined(LANGUAGE_BUILD_UKRAINIAN)\n/* R133-CHANLOC"
+    check(old in src and bool(non_ua_problems(src.replace(old, "#if 1\n/* R133-CHANLOC"))), "мутант «сховано й у не-UA» ловиться")
 
 
 def form_columns(src):
