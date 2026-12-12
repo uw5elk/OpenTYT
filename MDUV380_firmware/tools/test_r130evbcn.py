@@ -753,7 +753,7 @@ def static_checks():
     usage = rd(os.path.join(ROOT, "USAGE.md"))
     testing = rd(os.path.join(ROOT, "TESTING.md"))
     check(all(("EB%d" % k) in testing for k in range(1, 9)), "Ст14: TESTING.md -- блок EB1-EB8")
-    check("R130-EVBCN" in usage and "TG2551" in usage, "Ст15: USAGE -- маяк за подією, TG у QSY")
+    check("Звіт іде **лише за подією**" in usage and "TG2551" in usage, "Ст15: USAGE -- маяк за подією, TG у QSY")
     rt_sh = rd(os.path.join(FW, "tests", "run_tests.sh"))
     check(" test_r130evbcn" in rt_sh, "Ст16: test_r130evbcn у tests/run_tests.sh")
 
