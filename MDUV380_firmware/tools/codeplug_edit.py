@@ -38,12 +38,13 @@ APRS_FLAG_SILENT = 0x08          # CODEPLUG_APRS_CONFIG_FLAG_BEACONING_SILENTLY
 # Ключ форми -> індекс поля за cps_csv.APRS_FIELDS (для кодування). Прапорці й назва обробляються окремо.
 _APRS_TEXT_FIELDS = (("ssid", 1, "SSID"), ("via1", 2, "Via1"), ("via1_ssid", 3, "Via1 SSID"), ("via2", 4, "Via2"), ("via2_ssid", 5, "Via2 SSID"),
                      ("icon_table", 6, "Icon table"), ("icon", 7, "Icon"), ("comment", 8, "Comment"), ("ambiguity", 9, "Ambiguity"),
-                     ("lat", 11, "Latitude"), ("lon", 12, "Longitude"), ("tx_freq", 13, "TX Frequency"))
-_APRS_FLAG_FIELDS = (("use_position", 10, "Use position"), ("qsy", 14, "Transmit QSY"), ("baud300", 15, "300 бод"))
+                     ("tx_freq", 13, "TX Frequency"))
+# R132-POSCELLS: координати (lat/lon) і прапорець «Use position» ПРИБРАНО з форми профілю APRS -- позиція береться лише з «Інфо рації -> Локація»
+# (8 комірок, блок 22; панель «Позиції»). Байти lat/lon/USE_POSITION у записі профілю НЕ стираються й не переписуються цією формою.
+_APRS_FLAG_FIELDS = (("qsy", 14, "Transmit QSY"), ("baud300", 15, "300 бод"))
 
 APRS_LABELS = {"name": "назва", "ssid": "SSID", "via1": "Via1", "via1_ssid": "Via1 SSID", "via2": "Via2", "via2_ssid": "Via2 SSID",
-               "icon_table": "таблиця символів", "icon": "символ", "comment": "коментар", "ambiguity": "неточність", "use_position": "позиція",
-               "lat": "широта", "lon": "довгота", "tx_freq": "частота TX", "qsy": "QSY", "baud300": "300 бод", "silent": "без звуку"}
+               "icon_table": "таблиця символів", "icon": "символ", "comment": "коментар", "ambiguity": "неточність", "tx_freq": "частота TX", "qsy": "QSY", "baud300": "300 бод", "silent": "без звуку"}
 
 
 class CodeplugEditError(cl.CpsError):
@@ -152,15 +153,15 @@ def aprs_values(rec):
     d = cc.aprs_decode(rec, ".")
     flags = rec[61]
     return {"name": cc.readable_text(rec[:APRS_NAME_LEN]), "ssid": d[1], "via1": d[2], "via1_ssid": d[3], "via2": d[4], "via2_ssid": d[5],
-            "icon_table": d[6], "icon": d[7], "comment": d[8], "ambiguity": d[9], "use_position": bool(flags & APRS_FLAG_POSITION),
-            "lat": d[11], "lon": d[12], "tx_freq": d[13], "qsy": bool(flags & APRS_FLAG_QSY), "baud300": bool(flags & APRS_FLAG_300),
+            "icon_table": d[6], "icon": d[7], "comment": d[8], "ambiguity": d[9],
+            "tx_freq": d[13], "qsy": bool(flags & APRS_FLAG_QSY), "baud300": bool(flags & APRS_FLAG_300),
             "silent": bool(flags & APRS_FLAG_SILENT)}
 
 
 def new_aprs_values():
     """Типові значення нового слота (форма «Додати»)."""
     return {"name": "", "ssid": "0", "via1": "WIDE1", "via1_ssid": "1", "via2": "WIDE2", "via2_ssid": "1", "icon_table": "0", "icon": "29",
-            "comment": "", "ambiguity": "0", "use_position": False, "lat": "0.0000", "lon": "0.0000", "tx_freq": "0", "qsy": False,
+            "comment": "", "ambiguity": "0", "tx_freq": "0", "qsy": False,
             "baud300": False, "silent": False}
 
 

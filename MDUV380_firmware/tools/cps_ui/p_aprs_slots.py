@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Блок «Станція (слоти)» панелі «Кодплаг → APRS»: до 8 APRS-конфігів станції ДОКУМЕНТА (CodeplugAPRSConfig_t, 64 Б на слот): назва, SSID, шляхи,
-символ, коментар, позиція, неточність, частота TX й прапорці (300 бод / без звуку / позиція / QSY). Формати й довжини полів не змінено --
+"""Блок «Станція (профілі APRS)» панелі «Кодплаг → APRS»: до 8 APRS-конфігів станції ДОКУМЕНТА (CodeplugAPRSConfig_t, 64 Б на слот): назва, SSID, шляхи,
+символ, коментар, неточність, частота TX й прапорці (300 бод / без звуку / QSY); координат тут НЕМАЄ (R132-POSCELLS: позиція -- панель «Позиції»). Формати й довжини полів не змінено --
 кодування ті самі, що й в імпорті CSV (codeplug_edit.py). Правки лягають у документ; у рацію -- лише дією «Записати в рацію».
 Символ задається двома числами (як у кодплазі) -- і графічно: «Обрати символ...» відкриває сітку тих самих іконок, що малює рація (CPS-fix3 V2).
 Бікон (режим, інтервал, потужність) і шумодав приймача -- у сусідньому блоці тієї ж панелі (p_aprs.py): вони пишуться в рацію напряму, поза кодплагом."""
@@ -20,8 +20,8 @@ from .panel import HINT_NO_DOC
 TEXT_FIELDS = (("name", "Назва (до 8 байтів)", 12), ("ssid", "SSID (0..15)", 5), ("via1", "Via 1", 8), ("via1_ssid", "Via 1 SSID (0..15)", 5),
                ("via2", "Via 2", 8), ("via2_ssid", "Via 2 SSID (0..15)", 5), ("icon_table", "Таблиця символів (0 основна, 1 додаткова)", 6),
                ("icon", "Символ (індекс = код - 33, 0..93)", 6), ("comment", "Коментар (до 24 символів)", 30), ("ambiguity", "Неточність позиції (0..7)", 5),
-               ("lat", "Широта, ° (±90)", 12), ("lon", "Довгота, ° (±180)", 12), ("tx_freq", "Частота TX, МГц (0 -- не задано)", 12))
-FLAG_FIELDS = (("use_position", "Використовувати позицію з цього конфіга"), ("qsy", "Додавати QSY-інформацію (частоту)"),
+               ("tx_freq", "Частота TX, МГц (0 -- не задано)", 12))
+FLAG_FIELDS = (("qsy", "Додавати QSY-інформацію (частоту)"),
                ("baud300", "300 бод (замість 1200)"), ("silent", "Без звуку при передачі бікона"))
 
 
@@ -29,7 +29,7 @@ class StationBlock(ttk.LabelFrame):
     """Рамка в панелі APRS: працює з документом (host.doc), сама нічого в рацію не пише."""
 
     def __init__(self, parent, host):
-        super().__init__(parent, text="Станція (слоти) -- частина документа")
+        super().__init__(parent, text="Станція (профілі APRS) -- частина документа")
         self.host = host
         self.shell = host.shell
         self.vars = {k: tk.StringVar() for k, _l, _w in TEXT_FIELDS}
@@ -52,9 +52,9 @@ class StationBlock(ttk.LabelFrame):
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         side = ttk.Frame(top)
         side.pack(side="left", padx=8, anchor="n")
-        self.new_button = ttk.Button(side, text="Новий слот", command=self._on_new)
+        self.new_button = ttk.Button(side, text="Новий профіль", command=self._on_new)
         self.new_button.pack(fill="x", pady=2)
-        self.del_button = ttk.Button(side, text="Видалити слот", command=self._on_delete)
+        self.del_button = ttk.Button(side, text="Видалити профіль", command=self._on_delete)
         self.del_button.pack(fill="x", pady=2)
 
         bar = ttk.Frame(self)
@@ -65,7 +65,7 @@ class StationBlock(ttk.LabelFrame):
         self.reload_button.pack(side="left", padx=8)
         self.msg = ttk.Label(self, text="", wraplength=620, justify="left")
         self.msg.pack(anchor="w", padx=8, pady=(0, 4))
-        self.form = ttk.LabelFrame(self, text="Слот")
+        self.form = ttk.LabelFrame(self, text="Профіль APRS")
         self.form.pack(fill="x", padx=8, pady=6)
         self.entries = {}
         for key, label, width in TEXT_FIELDS:
@@ -119,7 +119,7 @@ class StationBlock(ttk.LabelFrame):
         nums = self._symbol_numbers()
         img, color = None, gt.P["muted"]
         if nums is None:
-            text, color = "Символ у слоті не розпізнано. Оберіть його: «Обрати символ...».", gt.P["warn"]
+            text, color = "Символ у профілі не розпізнано. Оберіть його: «Обрати символ...».", gt.P["warn"]
         else:
             if asym.is_known(*nums):
                 img = asym.photo_raw(self, nums[0], nums[1], scale=2)
@@ -259,13 +259,13 @@ class StationBlock(ttk.LabelFrame):
         try:
             d.edit_aprs_slot(self.current, self._values())
         except ced.CodeplugEditError as e:
-            messagebox.showerror("APRS-слот", str(e), parent=self.shell)
+            messagebox.showerror("Профіль APRS", str(e), parent=self.shell)
             return
         if self._new_mode:                       # новий слот зайняв наступний за останнім
             self._new_mode = False
             self.current = len(d.image.aprs()) - 1
         self.on_document_changed()
-        self.shell.set_status("APRS-слот змінено в документі.", "ok")
+        self.shell.set_status("Профіль APRS змінено в документі.", "ok")
 
     def _on_delete(self):
         """Те саме, що видалення зони / списку прийому (table_edit.delete_entity + gd.delete_choice): є канали з посиланням на слот -- вибір
@@ -276,19 +276,19 @@ class StationBlock(ttk.LabelFrame):
         slot = self.current
         prob = te.aprs_delete_problem(d.image, slot)
         if prob:
-            messagebox.showerror("APRS-слот", prob, parent=self.shell)
+            messagebox.showerror("Профіль APRS", prob, parent=self.shell)
             return
         name = cc.readable_text(dict(d.image.aprs())[slot][:8])
         refs = te.references(d.image, "aprs", slot)
-        cascade = gd.delete_choice(self.shell, "APRS-слот №%d" % (slot + 1), name, refs.text() if refs else None)
+        cascade = gd.delete_choice(self.shell, "Профіль APRS №%d" % (slot + 1), name, refs.text() if refs else None)
         if cascade is None:
             return
         try:
             res = te.delete_entity(d.image, "aprs", slot, cc.system_decimal_point(), cascade=cascade)
             d.apply(res)
         except te.TableEditError as e:
-            messagebox.showerror("APRS-слот", "\n".join(e.problems), parent=self.shell)
+            messagebox.showerror("Профіль APRS", "\n".join(e.problems), parent=self.shell)
             return
         self.current = None
         self.on_document_changed()
-        self.shell.set_status("APRS-слот видалено з документа.", "ok")
+        self.shell.set_status("Профіль APRS видалено з документа.", "ok")
