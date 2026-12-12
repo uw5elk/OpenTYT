@@ -9,6 +9,9 @@
 #include "functions/settings.h"
 #include "functions/aprs.h"
 #include "user_interface/menuSystem.h"
+#include "user_interface/uiGlobals.h"
+#include "functions/trx.h"
+#include "functions/aprs_mode.h"
 
 _Static_assert(POSC_LAT_EMPTY == SETTINGS_UNITIALISED_LOCATION_LAT, "empty cell lat must equal the stock invalid latitude");   /* порожня комірка = стокова недійсна широта */
 _Static_assert(sizeof(posCellsBlock_t) == POSC_BLOCK_LEN, "pos cells block must be 130 bytes");   /* блок комірок -- 130 Б */
@@ -85,6 +88,34 @@ bool posCellsParse(const uint8_t *raw, int len, posCellsBlock_t *b)
 bool posCellIsValid(const posCellsBlock_t *b, uint8_t i)
 {
 	return ((i < POSC_COUNT) && posCellCoordsValid(b->cell[i].lat, b->cell[i].lon));
+}
+
+static uint8_t s_usedCell = POSC_NONE;    /* R134-CHCELL: комірка, віддзеркалена в «Локацію» останньою */
+static uint8_t s_lastProfile = 0xFFU;     /* R134-CHCELL: профіль APRS каналу, для якого вже перераховано */
+
+uint8_t posCellsChannelCell(void)
+{
+	CodeplugAPRSConfig_t cfg;
+
+	if ((currentChannelData == NULL) || (currentChannelData->aprsConfigIndex == 0U) ||
+			(codeplugAPRSGetDataForIndex(currentChannelData->aprsConfigIndex, &cfg) == false))
+	{
+		return POSC_NONE;
+	}
+	/* reserved[0] запису профілю: 1..8 -- комірка, будь-що інше -- не вибрана */
+	return (((cfg.reserved[0] >= 1U) && (cfg.reserved[0] <= POSC_COUNT)) ? (uint8_t)(cfg.reserved[0] - 1U) : (uint8_t)POSC_NONE);
+}
+
+uint8_t posCellsEffective(const posCellsBlock_t *b)
+{
+	uint8_t i = posCellsChannelCell();
+
+	return (posCellIsValid(b, i) ? i : b->active);   /* комірка профілю порожня -- діє активна */
+}
+
+uint8_t posCellsUsedCell(void)
+{
+	return s_usedCell;
 }
 
 bool posCellsActiveCoords(const posCellsBlock_t *b, uint32_t *lat, uint32_t *lon)
@@ -193,10 +224,17 @@ bool posCellsStore(const posCellsBlock_t *b)
 void posCellsMirror(const posCellsBlock_t *b, bool resetCaches)
 {
 	uint32_t lat, lon;
+	uint8_t i = posCellsEffective(b);
 
-	if (posCellsActiveCoords(b, &lat, &lon) == false)
+	s_usedCell = i;
+	if (posCellIsValid(b, i))
 	{
-		lat = POSC_LAT_EMPTY;   /* активної нема / порожня -> позиції нема (як на чистій рації) */
+		lat = b->cell[i].lat;
+		lon = b->cell[i].lon;
+	}
+	else
+	{
+		lat = POSC_LAT_EMPTY;   /* нема ні комірки профілю, ні активної -> позиції нема (як на чистій рації) */
 		lon = 0U;
 	}
 	settingsSet(nonVolatileSettings.location.lat, lat);
@@ -207,6 +245,44 @@ void posCellsMirror(const posCellsBlock_t *b, bool resetCaches)
 		menuSatelliteScreenClearPredictions(false);
 		aprsBeaconingInvalidateFixedPosition();
 		aprsBeaconingSetCurrentLocation(settingsLocationGetLatitude(), settingsLocationGetLongitude());
+	}
+}
+
+void posCellsTick(void)
+{
+	posCellsBlock_t b;
+	uint32_t lat, lon;
+	uint8_t profile, i;
+
+	if (currentChannelData == NULL)
+	{
+		return;
+	}
+	profile = (uint8_t)currentChannelData->aprsConfigIndex;
+	if (profile == s_lastProfile)
+	{
+		return;
+	}
+	/* не міняти позицію під час сканування, передачі, «Режиму APRS» (у нього свій тимчасовий «канал») і на екрані супутників */
+	if (uiDataGlobal.Scan.active || trxTransmissionEnabled || trxIsTransmitting || aprsModeIsActive() || (menuSystemGetCurrentMenuNumber() == MENU_SATELLITE))
+	{
+		return;
+	}
+	s_lastProfile = profile;
+	if (posCellsLoad(&b) == false)
+	{
+		return;
+	}
+	i = posCellsEffective(&b);
+	lat = (posCellIsValid(&b, i) ? b.cell[i].lat : POSC_LAT_EMPTY);
+	lon = (posCellIsValid(&b, i) ? b.cell[i].lon : 0U);
+	if ((lat != nonVolatileSettings.location.lat) || (lon != nonVolatileSettings.location.lon))
+	{
+		posCellsMirror(&b, true);
+	}
+	else
+	{
+		s_usedCell = i;
 	}
 }
 

@@ -163,7 +163,7 @@ bool posCellsUiCommit(uint32_t lat, uint32_t lon)
 	}
 	(void)posCellsLoad(&b);
 	posCellsSetCoords(&b, cur, lat, lon);
-	wasActive = (b.active == cur);
+	wasActive = ((b.active == cur) || (posCellsChannelCell() == cur));
 	if (posCellsStore(&b) == false)
 	{
 		uiNotificationShowShort(1500, POSC_MSG_ERR, true);
@@ -322,7 +322,7 @@ posUiResult_t posCellsUiEvent(uiEvent_t *ev)
 		bool wasActiveClr;
 
 		(void)posCellsLoad(&b);
-		wasActiveClr = (b.active == cur);
+		wasActiveClr = ((b.active == cur) || (posCellsChannelCell() == cur));
 		posCellsClear(&b, cur);   /* стерта активна комірка сама скидає «активна» */
 		if (posCellsStore(&b))
 		{

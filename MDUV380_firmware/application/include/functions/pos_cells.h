@@ -62,6 +62,10 @@ void posCellsSetName(posCellsBlock_t *b, uint8_t i, const char *name);       /* 
 void posCellsNameOut(const posCellsBlock_t *b, uint8_t i, char *out);        /* out >= 9 Б, завершений нулем */
 
 /* Флеш і налаштування. */
+uint8_t posCellsChannelCell(void);                                           /* R134-CHCELL: комірка 0..7 з профілю APRS поточного каналу, інакше POSC_NONE */
+uint8_t posCellsEffective(const posCellsBlock_t *b);                         /* комірка профілю, якщо вона задана й не порожня, інакше активна */
+uint8_t posCellsUsedCell(void);                                              /* яку комірку віддзеркалено останньою */
+void posCellsTick(void);                                                     /* головний цикл: канал з іншим профілем -> інша комірка */
 bool posCellsLoad(posCellsBlock_t *b);                                       /* false -- блока нема (b = типовий) */
 bool posCellsStore(const posCellsBlock_t *b);                                /* пише, лише якщо у флеші не те саме; true -- записано або вже таке саме */
 void posCellsMirror(const posCellsBlock_t *b, bool resetCaches);             /* активна -> стокова «Локація»; resetCaches -- скинути кеші позиції */

@@ -12,6 +12,7 @@ import codeplug_edit as ced
 import cps_csv as cc
 import gui_dialogs as gd
 import gui_theme as gt
+import pos_cells_cfg as pc
 import table_edit as te
 
 from .layout import FitTable
@@ -81,12 +82,42 @@ class StationBlock(ttk.LabelFrame):
             e = ttk.Entry(f, textvariable=self.vars[key], width=width)
             e.pack(side="left")
             self.entries[key] = e
+        # R134-CHCELL: яку комірку «Позиції» бере канал із цим профілем
+        self.cell_var = tk.StringVar(value="0")
+        f = ttk.Frame(self.form)
+        f.pack(fill="x", padx=8, pady=2)
+        ttk.Label(f, text="Позиція (комірка з «Позиції»)", width=32).pack(side="left")
+        self.cell_box = ttk.Combobox(f, state="readonly", width=20)
+        self.cell_box.pack(side="left")
+        self.cell_box.bind("<<ComboboxSelected>>", self._on_cell)
         self.checks = {}
         for key, label in FLAG_FIELDS:
             c = ttk.Checkbutton(self.form, text=label, variable=self.flags[key], command=self._validate)
             c.pack(anchor="w", padx=8, pady=1)
             self.checks[key] = c
         self.on_document_changed()
+
+    # --- комірка позиції (R134-CHCELL) ---
+
+    def _cell_labels(self):
+        d = self.doc
+        payload = d.region.read_block(None, pc.TYPE_POS_CELLS, pc.PAYLOAD_LEN) if d is not None and d.region is not None else None
+        cells = (pc.parse_payload(payload) if payload else pc.default_state())["cells"]
+        out = ["Активна комірка"]
+        for i, c in enumerate(cells):
+            name = c["name"] or ("порожня" if c["lat"] == pc.EMPTY_LAT else "без назви")
+            out.append("%d: %s" % (i + 1, name))
+        return out
+
+    def _show_cell(self):
+        labels = self._cell_labels()
+        self.cell_box.config(values=labels)
+        v = self.cell_var.get()
+        self.cell_box.current(int(v) if v.isdigit() and int(v) < len(labels) else 0)
+
+    def _on_cell(self, _e=None):
+        self.cell_var.set(str(self.cell_box.current()))
+        self._validate()
 
     # --- символ (Y1): лише іконка, підпис під нею й «Обрати символ...»; чисел для вводу нема ---
 
@@ -208,6 +239,8 @@ class StationBlock(ttk.LabelFrame):
                 self.vars[key].set(str(values.get(key, "")))
             for key, _l in FLAG_FIELDS:
                 self.flags[key].set(bool(values.get(key, False)))
+            self.cell_var.set(str(values.get("pos_cell", "0")))
+            self._show_cell()
         finally:
             self._loading = False
         self._update_symbol()
@@ -215,6 +248,7 @@ class StationBlock(ttk.LabelFrame):
     def _values(self):
         v = {k: self.vars[k].get() for k, _l, _w in TEXT_FIELDS}
         v.update({k: bool(self.flags[k].get()) for k, _l in FLAG_FIELDS})
+        v["pos_cell"] = self.cell_var.get()
         return v
 
     # --- перевірка й застосування ---

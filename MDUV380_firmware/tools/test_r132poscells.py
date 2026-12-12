@@ -82,6 +82,10 @@ typedef enum { CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS = 22 } CodeplugCustomDataType
 extern uint8_t g_flash[130]; extern int g_flashHas; extern int g_writes;
 static inline bool codeplugGetOpenGD77CustomDataBounded(int t, uint8_t *d, int n) { (void)t; if (!g_flashHas) return false; memcpy(d, g_flash, n < 130 ? n : 130); return true; }
 static inline bool codeplugSetOpenGD77CustomData(int t, uint8_t *d, int n) { (void)t; (void)n; memcpy(g_flash, d, 130); g_flashHas = 1; g_writes++; return true; }
+typedef struct { uint8_t aprsConfigIndex; } CodeplugChannel_t;
+typedef struct { uint8_t reserved[2]; } CodeplugAPRSConfig_t;
+extern CodeplugChannel_t *currentChannelData; extern uint8_t g_profCell[9];
+static inline bool codeplugAPRSGetDataForIndex(int i, CodeplugAPRSConfig_t *c) { if (i < 1 || i > 8) return false; c->reserved[0] = g_profCell[i]; return true; }
 '''
 STUB_SETTINGS = r'''
 #pragma once
@@ -101,8 +105,28 @@ void aprsBeaconingInvalidateFixedPosition(void); void aprsBeaconingSetCurrentLoc
 '''
 STUB_MENU = r'''
 #pragma once
-extern int g_clearSat;
+extern int g_clearSat; extern int g_menu;
+#define MENU_SATELLITE 7
+static inline int menuSystemGetCurrentMenuNumber(void) { return g_menu; }
 void menuSatelliteScreenClearPredictions(bool b);
+'''
+
+STUB_GLOBALS = r'''
+#pragma once
+#include <stdbool.h>
+typedef struct { struct { bool active; } Scan; } uiStub_t;
+extern uiStub_t uiDataGlobal;
+'''
+STUB_TRX = r'''
+#pragma once
+#include <stdbool.h>
+extern bool trxTransmissionEnabled, trxIsTransmitting;
+'''
+STUB_APRSMODE = r'''
+#pragma once
+#include <stdbool.h>
+extern int g_aprsMode;
+static inline bool aprsModeIsActive(void) { return g_aprsMode != 0; }
 '''
 
 HARNESS = r'''
@@ -113,6 +137,12 @@ HARNESS = r'''
 #include "functions/pos_cells.h"
 #include "functions/settings.h"
 #include "functions/aprs.h"
+#include "functions/codeplug.h"
+#include "user_interface/menuSystem.h"
+#include "user_interface/uiGlobals.h"
+#include "functions/trx.h"
+#include "functions/aprs_mode.h"
+CodeplugChannel_t *currentChannelData; uint8_t g_profCell[9]; int g_menu, g_aprsMode; uiStub_t uiDataGlobal; bool trxTransmissionEnabled, trxIsTransmitting;
 uint8_t g_flash[130]; int g_flashHas, g_writes; nvStub_t nonVolatileSettings; int g_inval, g_setcur, g_clearSat; double g_curLat, g_curLon;
 void aprsBeaconingInvalidateFixedPosition(void) { g_inval++; }
 void aprsBeaconingSetCurrentLocation(double a, double b) { g_setcur++; g_curLat = a; g_curLon = b; }
@@ -171,6 +201,15 @@ int main(void)
 			posCellsBoot(); int w = g_writes; posCellsBoot();
 			printf("BOOTOLD %08X %08X %d %d %d ", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, w, g_writes - w, g_flashHas); hexdump(g_flash, 130); printf("\n");
 		}
+		else if (strcmp(cmd, "CHAN") == 0)
+		{
+			/* CHAN <профіль каналу> <байт комірки профілю> <блокування: 0 нема, 1 скан, 2 передача, 3 режим APRS, 4 супутники> */
+			static CodeplugChannel_t ch; unsigned prof, cell, lock; scanf("%u %u %u", &prof, &cell, &lock);
+			currentChannelData = &ch; ch.aprsConfigIndex = (uint8_t)prof; if (prof < 9) g_profCell[prof] = (uint8_t)cell;
+			uiDataGlobal.Scan.active = (lock == 1); trxTransmissionEnabled = (lock == 2); g_aprsMode = (lock == 3); g_menu = (lock == 4) ? MENU_SATELLITE : 0;
+			g_setcur = 0; posCellsTick();
+			printf("CHAN %08X %08X %u %d\n", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, posCellsUsedCell(), g_setcur);
+		}
 		else if (strcmp(cmd, "OPS") == 0)
 		{
 			posCellsBlock_t b; posCellsDefault(&b);
@@ -203,7 +242,7 @@ def build_host(src_text, tmp, name="pc_host"):
     f32 = func(uiu, "double latLonFixed32ToDouble(uint32_t fixedVal)") + "\n" + func(uiu, "uint32_t latLonDoubleToFixed32(double value)")
     stubs = os.path.join(tmp, "stubs")
     for rel, body in (("functions/codeplug.h", STUB_CODEPLUG), ("functions/settings.h", STUB_SETTINGS), ("functions/aprs.h", STUB_APRS),
-                      ("user_interface/menuSystem.h", STUB_MENU)):
+                      ("user_interface/menuSystem.h", STUB_MENU), ("user_interface/uiGlobals.h", STUB_GLOBALS), ("functions/trx.h", STUB_TRX), ("functions/aprs_mode.h", STUB_APRSMODE)):
         p = os.path.join(stubs, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").write(body)
@@ -286,6 +325,11 @@ def scenarios(exe):
     out["migr_empty"] = (p[3], p[5])
     p = run_host(exe, "FLASH " + bytes(bad_ver).hex() + "\nBOOTOLD %x %x\n" % KYIV)[1].split()
     out["migr_badver"] = (p[3], bytes.fromhex(p[6]) == bytes(bad_ver))
+    # R134-CHCELL: профіль APRS каналу вибирає комірку
+    two = payload_hex(0, [(b"A",) + KYIV, (b"B", 0x1800AFD2, 0x0B00AAAA)] + [EMPTYC] * 6)
+    steps = ["CHAN 0 0 0", "CHAN 1 2 0", "CHAN 2 0 0", "CHAN 3 5 0", "CHAN 4 2 1", "CHAN 4 2 2", "CHAN 4 2 3", "CHAN 4 2 4", "CHAN 4 2 0", "CHAN 0 0 0"]
+    ln = run_host(exe, "FLASH " + two.hex() + "\nBOOT\n" + "\n".join(steps) + "\n")[2:]
+    out["chan"] = [(int(x.split()[1], 16), int(x.split()[3])) for x in ln]
     # OPS
     ln = run_host(exe, "OPS\n")[0].split()
     out["ops"] = ln[1:]
@@ -486,6 +530,9 @@ def main():
           "R132-FIX1: блока нема, «Локація» задана -> комірка 1 активна з тими ж координатами, один запис")
     check(sc["migr_empty"] == ("0", "0"), "R132-FIX1: «Локації» нема -> блок не пишеться")
     check(sc["migr_badver"] == ("0", True), "R132-FIX1: блок іншої версії не перезаписується")
+    a_, b_ = KYIV[0], 0x1800AFD2
+    want = [(a_, 0), (b_, 1), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (b_, 1), (a_, 0)]
+    check(sc["chan"] == want, "R134-CHCELL: комірка профілю / активна / блокування (скан, передача, режим APRS, супутники): %r" % sc["chan"])
     rt = rd(os.path.join(FW, "tests", "run_tests.sh"))
     check("test_r132poscells" in rt, "П10: test_r132poscells у tests/run_tests.sh")
     check("ENABLE_POS_CELLS" not in rd(os.path.join(INC, "functions", "aprs_rx_cfg.h")), "П10: типові прапорці без POS_CELLS")
@@ -504,6 +551,8 @@ def main():
         ("версія не перевіряється", "(raw[0] != POSC_VERSION)", "(false)"),
         ("старт без блока затирає Локацію", "if (posCellsLoad(&b))\n\t{\n\t\tposCellsMirror(&b, false);", "posCellsLoad(&b);\n\t{\n\t\tposCellsMirror(&b, false);"),
         ("стара Локація не переноситься", "posCellsSetCoords(&b, 0, lat, lon);", ""),
+        ("профіль каналу не вибирає комірку", "return (posCellIsValid(b, i) ? i : b->active);", "return b->active;"),
+        ("скан міняє позицію", "if (uiDataGlobal.Scan.active || ", "if ("),
         ("порожня активна дає координати", "if ((b->active >= POSC_COUNT) || (posCellIsValid(b, b->active) == false))", "if (b->active >= POSC_COUNT)"),
     ]
     for name, a, bb in mutants:
@@ -546,6 +595,7 @@ def quiet_run(mexe, name):
     b = run_host(mexe, "FLASH " + ea2.hex() + "\nBOOT\n")[1].split()
     caught |= b[1:3] != ["7F000000", "00000000"]
     caught |= sc["migr"][4][:2] != b"\x01\x00"
+    caught |= sc["chan"][1][0] != 0x1800AFD2 or sc["chan"][4][0] != KYIV[0]
     check(caught, "мутант «%s»: пійманий" % name)
 
 

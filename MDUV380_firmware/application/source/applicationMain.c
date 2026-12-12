@@ -688,6 +688,9 @@ void applicationMainTask(void)
 		tick_com_request();
 		handleTimerCallbacks();
 		batteryUpdate();
+#if defined(POS_CELLS)
+		posCellsTick();           // R134-CHCELL: профіль APRS каналу вибирає комірку позиції
+#endif
 
 		// Ignore any input when APRS is TXing (avoiding changing the channel in the middle of a packet).
 		if ((currentChannelData->aprsConfigIndex == 0) ||

@@ -1488,19 +1488,18 @@ static void dposStep(int r, int dir)
 static bool asPosInfo(char *b, size_t n)
 {
 	posCellsBlock_t blk;
-	uint32_t la, lo;
 
 	b[0] = 0;
 	if (settingsLocationIsValid() == false)
 	{
 		return false;
 	}
-	if (posCellsLoad(&blk) && posCellsActiveCoords(&blk, &la, &lo))
+	if (posCellsLoad(&blk) && posCellIsValid(&blk, posCellsUsedCell()))
 	{
-		posCellsNameOut(&blk, blk.active, b);
+		posCellsNameOut(&blk, posCellsUsedCell(), b);
 		if (b[0] == 0)
 		{
-			snprintf(b, n, "#%u", (unsigned)blk.active + 1U);
+			snprintf(b, n, "#%u", (unsigned)posCellsUsedCell() + 1U);
 		}
 	}
 	else

@@ -44,7 +44,8 @@ _APRS_TEXT_FIELDS = (("ssid", 1, "SSID"), ("via1", 2, "Via1"), ("via1_ssid", 3, 
 _APRS_FLAG_FIELDS = (("qsy", 14, "Transmit QSY"), ("baud300", 15, "300 бод"))
 
 APRS_LABELS = {"name": "назва", "ssid": "SSID", "via1": "Via1", "via1_ssid": "Via1 SSID", "via2": "Via2", "via2_ssid": "Via2 SSID",
-               "icon_table": "таблиця символів", "icon": "символ", "comment": "коментар", "ambiguity": "неточність", "tx_freq": "частота TX", "qsy": "QSY", "baud300": "300 бод", "silent": "без звуку"}
+               "icon_table": "таблиця символів", "icon": "символ", "comment": "коментар", "ambiguity": "неточність", "tx_freq": "частота TX", "qsy": "QSY", "baud300": "300 бод", "silent": "без звуку", "pos_cell": "комірка позиції"}
+APRS_POS_CELL = 59              # R134-CHCELL: reserved[0] запису профілю -- комірка позиції 1..8 (інше -- не вибрана)
 
 
 class CodeplugEditError(cl.CpsError):
@@ -155,14 +156,15 @@ def aprs_values(rec):
     return {"name": cc.readable_text(rec[:APRS_NAME_LEN]), "ssid": d[1], "via1": d[2], "via1_ssid": d[3], "via2": d[4], "via2_ssid": d[5],
             "icon_table": d[6], "icon": d[7], "comment": d[8], "ambiguity": d[9],
             "tx_freq": d[13], "qsy": bool(flags & APRS_FLAG_QSY), "baud300": bool(flags & APRS_FLAG_300),
-            "silent": bool(flags & APRS_FLAG_SILENT)}
+            "silent": bool(flags & APRS_FLAG_SILENT),
+            "pos_cell": str(rec[APRS_POS_CELL] if 1 <= rec[APRS_POS_CELL] <= 8 else 0)}
 
 
 def new_aprs_values():
     """Типові значення нового слота (форма «Додати»)."""
     return {"name": "", "ssid": "0", "via1": "WIDE1", "via1_ssid": "1", "via2": "WIDE2", "via2_ssid": "1", "icon_table": "0", "icon": "29",
             "comment": "", "ambiguity": "0", "tx_freq": "0", "qsy": False,
-            "baud300": False, "silent": False}
+            "baud300": False, "silent": False, "pos_cell": "0"}
 
 
 def _aprs_encode(old_rec, v, problems, warnings):
@@ -199,6 +201,11 @@ def _aprs_encode(old_rec, v, problems, warnings):
             cc._aprs_encode_field(rec, idx, ("1" if v.get(key) else "0") if key == "baud300" else ("True" if v.get(key) else "False"))
         except ValueError as e:
             problems.append("%s: %s" % (label, e))
+    cell = str(v.get("pos_cell", "0")).strip() or "0"
+    if not (cell.isdigit() and int(cell) <= 8):
+        problems.append("комірка позиції: має бути 0..8")
+    elif cell != (aprs_values(old_rec)["pos_cell"] if old_rec else "0"):     # незмінене поле -- байт як був
+        rec[APRS_POS_CELL] = int(cell)
     rec[61] = (rec[61] | APRS_FLAG_SILENT) if v.get("silent") else (rec[61] & ~APRS_FLAG_SILENT & 0xFF)
     return bytes(rec)
 
