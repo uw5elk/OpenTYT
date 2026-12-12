@@ -42,6 +42,11 @@
 #include "functions/rxPowerSaving.h"
 #include "user_interface/uiHotspot.h"
 #include "interfaces/gps.h"
+// R135-HOTSPOT: новий екран і зміна потужності -- лише українська збірка з кольоровим екраном
+#if defined(LANGUAGE_BUILD_UKRAINIAN) && defined(HAS_COLOURS)
+#define HOTSPOT_UI_R135
+#include "user_interface/languages/hotspot_ua.h"
+#endif
 
 // Uncomment the following to enable demo screen, access it with function events
 //#define DEMO_SCREEN
@@ -97,6 +102,11 @@ typedef struct
 #else
 	bool doubleHeight;
 #endif
+#if defined(HOTSPOT_UI_R135)
+	uint32_t lastSrcId;    // останній виклик цієї сесії Hotspot (0 -- ще не було)
+	uint32_t lastTgOrPcId; // його група / ID приватного виклику з прапорцем у старшому байті
+	uint8_t shownPower;    // рівень потужності, намальований на екрані
+#endif
 } hostpotData_t;
 
 static hostpotData_t hotspotData =
@@ -128,6 +138,10 @@ static hostpotData_t hotspotData =
 
 static bool handleEvent(uiEvent_t *ev);
 static uint16_t getBatteryAverageInMillivolts(void);
+#if defined(HOTSPOT_UI_R135)
+static void hsuiStartScreen(void);
+static void hsuiPowerChanged(void);
+#endif
 
 #if defined(DEMO_SCREEN)
 bool demoScreen = false;
@@ -174,11 +188,17 @@ menuStatus_t menuHotspotMode(uiEvent_t *ev, bool isFirstRun)
 		hotspotData.doubleHeight = UI_USES_DOUBLE_HEIGHT();
 #endif
 
+#if defined(HOTSPOT_UI_R135)
+		hotspotData.lastSrcId = 0;
+		hotspotData.lastTgOrPcId = 0;
+		hsuiStartScreen();
+#else
 		displayClearBuf();
 		displayPrintCenteredDoubleHeight(0, "Hotspot", FONT_SIZE_3, hotspotData.doubleHeight);
 		displayPrintCenteredDoubleHeight(GET_Y_POS_WHEN_DOUBLE_HEIGHT_ENABLED(32), "Waiting for", FONT_SIZE_3, hotspotData.doubleHeight);
 		displayPrintCenteredDoubleHeight(GET_Y_POS_WHEN_DOUBLE_HEIGHT_ENABLED(48), "Pi-Star", FONT_SIZE_3, hotspotData.doubleHeight);
 		displayRender();
+#endif
 
 		hotspotInit();
 
@@ -226,6 +246,14 @@ menuStatus_t menuHotspotMode(uiEvent_t *ev, bool isFirstRun)
 		uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
 	}
 
+#if defined(HOTSPOT_UI_R135)
+	// MMDVMHost / BlueDV може задати потужність уже після перемальовування (SET_FREQ) -- показуємо актуальну
+	if (hotspotMmdvmHostIsConnected && (trxTransmissionEnabled == false) && (hotspotData.shownPower != trxGetPowerLevel()))
+	{
+		uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
+	}
+#endif
+
 	return MENU_STATUS_SUCCESS;
 }
 
@@ -255,6 +283,441 @@ void menuHotspotRestoreSettings(void)
 #endif
 }
 
+#if defined(HOTSPOT_UI_R135)
+/*
+ * R135-HOTSPOT: макет «A, кольорова смуга» для екрана 160x128. Кольори -- лише з теми рації (нових елементів теми нема).
+ * Ширини символів: FONT_SIZE_1 -- 6, FONT_SIZE_3 -- 8, FONT_SIZE_4 -- 16 px.
+ */
+#define HSUI_W1                  6
+#define HSUI_W3                  8
+#define HSUI_W4                  16
+#define HSUI_TEXT_LEN            21 // 20 символів FONT_SIZE_3 (ширина екрана) + NUL
+
+static void hsuiColour(themeItem_t item)
+{
+	displayThemeApply(item, THEME_ITEM_COLOUR_NONE);
+}
+
+static void hsuiPrint(int16_t x, int16_t y, const char *text, ucFont_t font, themeItem_t colour)
+{
+	hsuiColour(colour);
+	displayPrintCore(x, y, text, font, TEXT_ALIGN_LEFT, false);
+}
+
+static void hsuiPrintCentred(int16_t y, const char *text, ucFont_t font, themeItem_t colour)
+{
+	hsuiColour(colour);
+	displayPrintCore(0, y, text, font, TEXT_ALIGN_CENTER, false);
+}
+
+// Текст, що закінчується перед xEnd.
+static void hsuiPrintRight(int16_t xEnd, int16_t y, const char *text, int16_t charWidth, ucFont_t font, themeItem_t colour)
+{
+	hsuiPrint(xEnd - ((int16_t)strlen(text) * charWidth), y, text, font, colour);
+}
+
+// Смуга стану: назва ліворуч, батарея праворуч.
+static void hsuiHeader(const char *title, themeItem_t barColour, themeItem_t textColour)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	hsuiColour(barColour);
+	displayFillRect(0, 0, DISPLAY_SIZE_X, 18, false);
+	hsuiPrint(4, 1, title, FONT_SIZE_3, textColour);
+
+	if (settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
+	{
+		int volts, mvolts;
+		const int16_t xV = 156 - ((4 * HSUI_W1) + 3);
+
+		getBatteryVoltage(&volts, &mvolts);
+
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%2d", volts);
+		hsuiPrint(xV, 5, buffer, FONT_SIZE_1, textColour);
+		displayDrawRect(xV + (2 * HSUI_W1), 5 + 5, 2, 2, true);
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%1dV", mvolts);
+		hsuiPrint(xV + (2 * HSUI_W1) + 3, 5, buffer, FONT_SIZE_1, textColour);
+	}
+	else
+	{
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%%", getBatteryPercentage());
+		hsuiPrintRight(156, 5, buffer, HSUI_W1, FONT_SIZE_1, textColour);
+	}
+
+	hotspotData.batteryUpdateTimeout = ticksGetMillis();
+	hotspotData.batteryAverageMillivolts = getBatteryAverageInMillivolts();
+}
+
+// SK1: версія прошивки хотспота -- під смугою стану.
+static void hsuiVersionLine(void)
+{
+	char buffer[22];
+
+	snprintf(buffer, sizeof(buffer), "%s", &HOTSPOT_VERSION_STRING[12]);
+	hsuiPrintCentred(25, buffer, FONT_SIZE_1, THEME_ITEM_FG_DEFAULT);
+}
+
+/*
+ * Позивний та ім'я абонента одним рядком «CALL Ім'я» -- той самий вибір, що в updateContactLine(): пріоритет «контакт кодплагу /
+ * база DMR ID / Talker Alias». Коли в голові списку почутих інший абонент -- лише база DMR ID. Невідомий -- "ID:...".
+ */
+static void hsuiContactText(uint32_t srcId, char *out, size_t outLen)
+{
+	if ((LinkHead->id == srcId) && (LinkHead->contact[0] != 0))
+	{
+		const char *text = LinkHead->contact;
+
+		if ((LinkHead->talkGroupOrPcId >> 24) != PC_CALL_FLAG)
+		{
+			switch (nonVolatileSettings.contactDisplayPriority)
+			{
+				case CONTACT_DISPLAY_PRIO_CC_DB_TA:
+				case CONTACT_DISPLAY_PRIO_DB_CC_TA:
+					if ((strncmp(LinkHead->contact, "ID:", 3) == 0) && (LinkHead->talkerAlias[0] != 0))
+					{
+						text = LinkHead->talkerAlias;
+					}
+					break;
+
+				case CONTACT_DISPLAY_PRIO_TA_CC_DB:
+				case CONTACT_DISPLAY_PRIO_TA_DB_CC:
+					if (LinkHead->talkerAlias[0] != 0)
+					{
+						text = LinkHead->talkerAlias;
+					}
+					break;
+			}
+		}
+
+		snprintf(out, outLen, "%s", text);
+	}
+	else
+	{
+		dmrIdDataStruct_t currentRec;
+
+		if (dmrIDLookup(srcId, &currentRec))
+		{
+			snprintf(out, outLen, "%s", currentRec.text);
+		}
+		else
+		{
+			snprintf(out, outLen, "ID:%u", (unsigned int)srcId);
+		}
+	}
+}
+
+// Розбір на позивний (до першого пробілу) та ім'я. Обидва буфери -- HSUI_TEXT_LEN.
+static void hsuiCaller(uint32_t srcId, char *call, char *name)
+{
+	char text[MAX_DMR_ID_CONTACT_TEXT_LENGTH];
+	char *p = text;
+
+	call[0] = 0;
+	name[0] = 0;
+	hsuiContactText(srcId, text, sizeof(text));
+
+	if (strncmp(text, "ID:", 3) == 0)
+	{
+		snprintf(call, HSUI_TEXT_LEN, "ID %u", (unsigned int)srcId);
+		return;
+	}
+
+	while (*p == ' ')
+	{
+		p++;
+	}
+
+	char *space = strchr(p, ' ');
+
+	if (space != NULL)
+	{
+		*space++ = 0;
+		while (*space == ' ')
+		{
+			space++;
+		}
+		snprintf(name, HSUI_TEXT_LEN, "%.20s", space);
+		chomp(name);
+	}
+
+	snprintf(call, HSUI_TEXT_LEN, "%.20s", p);
+}
+
+// «TG 91» / «PC 123»; група 0 -- порожній рядок (як у стоковому: «TG 0» не показуємо).
+static void hsuiDestination(uint32_t tgOrPcId, char *out, size_t outLen)
+{
+	uint32_t id = tgOrPcId & 0x00FFFFFF;
+
+	out[0] = 0;
+
+	if (id != 0)
+	{
+		snprintf(out, outLen, "%.10s %u", (((tgOrPcId >> 24) == PC_CALL_FLAG) ? currentLanguage->pc : currentLanguage->tg), (unsigned int)id);
+	}
+}
+
+static void hsuiPowerAndCC(char *out, size_t outLen, const char *prefix, const char *gap)
+{
+	uint8_t power = trxGetPowerLevel(); // та, з якою рація справді передаватиме
+
+	hotspotData.shownPower = power;
+
+	snprintf(out, outLen, "%sCC%s%u%s%s%s", prefix, ((prefix[0] != 0) ? " " : ""), trxGetDMRColourCode(), gap, getPowerLevel(power), getPowerLevelUnit(power));
+}
+
+// Очікування виклику.
+static void hsuiIdleScreen(void)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	char right[HSUI_TEXT_LEN];
+
+	hsuiHeader(HSUI_TITLE_IDLE, THEME_ITEM_BG_MENU_NAME, THEME_ITEM_FG_MENU_NAME);
+
+	if (hotspotData.displayFWVersion)
+	{
+		hsuiVersionLine();
+	}
+	else
+	{
+		hsuiPrintCentred(21, ((hotspotModemState == STATE_POCSAG) ? "<POCSAG>" : HSUI_WAIT_CALL), FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+	}
+
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%05u", (unsigned int)(hotspotFreqRx / 100000), (unsigned int)(hotspotFreqRx % 100000));
+	hsuiPrintCentred(40, buffer, FONT_SIZE_4, THEME_ITEM_FG_RX_FREQ);
+
+	hsuiPowerAndCC(buffer, SCREEN_LINE_BUFFER_SIZE, HSUI_MHZ "  ", "  ");
+	hsuiPrintCentred(73, buffer, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+
+	// Рамка «останній виклик»
+	hsuiColour(THEME_ITEM_FG_DECORATION);
+	displayDrawRect(4, 93, 152, 31, true);
+
+	const char *label = ((hotspotMmdvmQSOInfoIP[0] != 0) ? hotspotMmdvmQSOInfoIP : HSUI_LAST_CALL);
+	const char *host = ((nonVolatileSettings.hotspotType == HOTSPOT_TYPE_BLUEDV) ? "BlueDV" : "MMDVM");
+
+	hsuiPrint(9, 95, label, FONT_SIZE_1, THEME_ITEM_FG_ZONE_NAME);
+
+	// довга IP-адреса важливіша за назву програми
+	if ((9 + (((int)strlen(label) + 1) * HSUI_W1)) <= (151 - ((int)strlen(host) * HSUI_W1)))
+	{
+		hsuiPrintRight(151, 95, host, HSUI_W1, FONT_SIZE_1, THEME_ITEM_FG_CHANNEL_CONTACT);
+	}
+
+	if (hotspotData.lastSrcId != 0)
+	{
+		char call[HSUI_TEXT_LEN];
+		char name[HSUI_TEXT_LEN];
+		ucFont_t callFont = FONT_SIZE_3;
+		ucFont_t rightFont = FONT_SIZE_3;
+		int callWidth = HSUI_W3;
+		int rightWidth = HSUI_W3;
+
+		hsuiCaller(hotspotData.lastSrcId, call, name);
+		hsuiDestination(hotspotData.lastTgOrPcId, right, sizeof(right));
+
+		// не вміщуються поруч -- спершу меншим шрифтом група, потім і позивний
+		if ((int)((strlen(call) * callWidth) + (strlen(right) * rightWidth) + HSUI_W1) > (151 - 9))
+		{
+			rightFont = FONT_SIZE_1;
+			rightWidth = HSUI_W1;
+
+			if ((int)((strlen(call) * callWidth) + (strlen(right) * rightWidth) + HSUI_W1) > (151 - 9))
+			{
+				callFont = FONT_SIZE_1;
+				callWidth = HSUI_W1;
+				call[(151 - 9 - HSUI_W1 - ((int)strlen(right) * rightWidth)) / HSUI_W1] = 0;
+			}
+		}
+
+		hsuiPrint(9, ((callFont == FONT_SIZE_3) ? 106 : 110), call, callFont, THEME_ITEM_FG_DEFAULT);
+		hsuiPrintRight(151, ((rightFont == FONT_SIZE_3) ? 106 : 110), right, rightWidth, rightFont, THEME_ITEM_FG_CHANNEL_CONTACT);
+	}
+}
+
+/*
+ * Виклик: fromRadio == false -- мережа -> ефір, true -- передає рація (ми приймаємо й віддаємо в мережу).
+ * srcId == 0 -- абонент ще невідомий; cwId -- передається CW ID.
+ */
+static void hsuiCallScreen(bool fromRadio, uint32_t srcId, uint32_t tgOrPcId, bool cwId)
+{
+	const themeItem_t stateColour = (fromRadio ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_WARNING_NOTIFICATION);
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	char right[HSUI_TEXT_LEN];
+	char call[HSUI_TEXT_LEN];
+	char name[HSUI_TEXT_LEN];
+	uint32_t freq = (fromRadio ? hotspotFreqRx : hotspotFreqTx);
+
+	call[0] = 0;
+	name[0] = 0;
+
+	hsuiHeader((fromRadio ? HSUI_TITLE_RF : HSUI_TITLE_NET), stateColour, THEME_ITEM_BG);
+
+	if ((cwId == false) && (srcId != 0))
+	{
+		hsuiCaller(srcId, call, name);
+
+		if (hotspotData.displayFWVersion == false)
+		{
+			if ((strlen(call) * HSUI_W4) <= DISPLAY_SIZE_X)
+			{
+				hsuiPrintCentred(21, call, FONT_SIZE_4, THEME_ITEM_FG_DEFAULT);
+			}
+			else
+			{
+				hsuiPrintCentred(29, call, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+			}
+		}
+
+		if (name[0] != 0)
+		{
+			char idText[12];
+
+			snprintf(idText, sizeof(idText), "%u", (unsigned int)srcId);
+
+			int nameWidth = (int)strlen(name) * HSUI_W3;
+			int width = nameWidth + HSUI_W1 + ((int)strlen(idText) * HSUI_W1);
+
+			if (width <= DISPLAY_SIZE_X) // коротке ім'я -- поруч ще й ID
+			{
+				int16_t x = (DISPLAY_SIZE_X - width) / 2;
+
+				hsuiPrint(x, 53, name, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+				hsuiPrint(x + nameWidth + HSUI_W1, 59, idText, FONT_SIZE_1, THEME_ITEM_FG_ZONE_NAME);
+			}
+			else
+			{
+				hsuiPrintCentred(53, name, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+			}
+		}
+	}
+
+	if (hotspotData.displayFWVersion)
+	{
+		hsuiVersionLine();
+	}
+	else if (cwId)
+	{
+		hsuiPrintCentred(29, "<Tx CW ID>", FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+	}
+
+	// Рамка з групою чи приватним викликом
+	hsuiColour(THEME_ITEM_FG_DECORATION);
+	displayDrawRect(4, 72, 152, 34, true);
+
+	hsuiDestination((cwId ? 0 : tgOrPcId), right, sizeof(right));
+
+	if (right[0] != 0)
+	{
+		if ((strlen(right) * HSUI_W4) <= 150)
+		{
+			hsuiPrintCentred(73, right, FONT_SIZE_4, stateColour);
+		}
+		else
+		{
+			hsuiPrintCentred(81, right, FONT_SIZE_3, stateColour);
+		}
+	}
+
+	// Низ: частота (T -- наша передача, R -- наш прийом), колірний код і потужність
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%c %u.%03u", (fromRadio ? 'R' : 'T'), (unsigned int)(freq / 100000), (unsigned int)((freq % 100000) / 100));
+	hsuiPrint(4, 110, buffer, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+
+	int leftEnd = 4 + ((int)strlen(buffer) * HSUI_W3) + 4; // щонайменше 4 px між частинами
+
+	hsuiPowerAndCC(right, sizeof(right), "", "  ");
+
+	if ((156 - ((int)strlen(right) * HSUI_W3)) < leftEnd)
+	{
+		hsuiPowerAndCC(right, sizeof(right), "", " ");
+	}
+
+	if ((156 - ((int)strlen(right) * HSUI_W3)) < leftEnd)
+	{
+		hsuiPrintRight(156, 114, right, HSUI_W1, FONT_SIZE_1, THEME_ITEM_FG_ZONE_NAME);
+	}
+	else
+	{
+		hsuiPrintRight(156, 110, right, HSUI_W3, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+	}
+}
+
+// Перший екран режиму: від MMDVMHost / BlueDV ще нічого не прийшло.
+static void hsuiStartScreen(void)
+{
+	displayClearBuf();
+	hsuiHeader(HSUI_TITLE_IDLE, THEME_ITEM_BG_MENU_NAME, THEME_ITEM_FG_MENU_NAME);
+	hsuiPrintCentred(40, HSUI_WAIT_LINK, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+	hsuiPrintCentred(64, ((nonVolatileSettings.hotspotType == HOTSPOT_TYPE_BLUEDV) ? "BlueDV" : "Pi-Star"), FONT_SIZE_4, THEME_ITEM_FG_DEFAULT);
+	displayThemeResetToDefault();
+	displayRender();
+}
+
+void uiHotspotUpdateScreen(uint8_t rxCommandState)
+{
+	const bool rfCall = ((rxCommandState == HOTSPOT_RX_START) || (rxCommandState == HOTSPOT_RX_START_LATE));
+
+	hotspotCurrentRxCommandState = rxCommandState;
+
+	displayClearBuf();
+
+	if (trxTransmissionEnabled)
+	{
+		uint32_t srcId = trxDMRID;
+
+		// Заголовка виклику ще не було: trxDMRID -- наш власний ID, групи нема -- абонента не показуємо
+		if (((trxTalkGroupOrPcId & 0x00FFFFFF) == 0) && (LinkHead->id != srcId))
+		{
+			srcId = 0;
+		}
+
+		if ((hotspotCwKeying == false) && (srcId != 0) && ((trxTalkGroupOrPcId & 0x00FFFFFF) != 0))
+		{
+			hotspotData.lastSrcId = srcId;
+			hotspotData.lastTgOrPcId = trxTalkGroupOrPcId;
+		}
+
+		hsuiCallScreen(false, srcId, trxTalkGroupOrPcId, hotspotCwKeying);
+	}
+	else if (rfCall)
+	{
+		uint32_t tgOrPcId = (hotspotRxedDMR_LC.dstId & 0x00FFFFFF) | ((uint32_t)((hotspotRxedDMR_LC.FLCO == 0) ? TG_CALL_FLAG : PC_CALL_FLAG) << 24);
+
+		if ((hotspotRxedDMR_LC.srcId != 0) && (hotspotRxedDMR_LC.dstId != 0))
+		{
+			hotspotData.lastSrcId = hotspotRxedDMR_LC.srcId;
+			hotspotData.lastTgOrPcId = tgOrPcId;
+		}
+
+		hsuiCallScreen(true, hotspotRxedDMR_LC.srcId, tgOrPcId, false);
+	}
+	else
+	{
+		hsuiIdleScreen();
+	}
+
+	displayThemeResetToDefault();
+	displayRender();
+
+	if ((trxTransmissionEnabled && (hotspotCwKeying == false)) || rfCall)
+	{
+		displayLightTrigger(false);
+	}
+}
+
+// SK2 + вгору/вниз: загальна потужність рації, як на екрані каналу (у Hotspot потужність каналу не діє).
+static void hsuiPowerChanged(void)
+{
+	hotspotPowerLevel = trxGetPowerLevel();
+
+	// hotspotExit() повертає збережений рівень -- це має бути НОВЕ значення
+	if (hotspotSavedPowerLevel != POWER_UNSET)
+	{
+		hotspotSavedPowerLevel = nonVolatileSettings.txPowerLevel;
+	}
+
+	uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
+}
+#else
 static void displayContactInfo(uint8_t y, char *text, size_t maxLen)
 {
 	// Max for TalkerAlias is 37: TA 27 (in 7bit format) + ' [' + 6 (Maidenhead)  + ']' + NULL
@@ -494,6 +957,7 @@ void uiHotspotUpdateScreen(uint8_t rxCommandState)
 		displayLightTrigger(false);
 	}
 }
+#endif // HOTSPOT_UI_R135
 
 static bool handleEvent(uiEvent_t *ev)
 {
@@ -557,6 +1021,32 @@ static bool handleEvent(uiEvent_t *ev)
 		hotspotCurrentRxCommandState = prevRxCmd;
 		return true;
 	}
+
+#if defined(HOTSPOT_UI_R135)
+	if ((ev->events & KEY_EVENT) && BUTTONCHECK_DOWN(ev, BUTTON_SK2))
+	{
+		bool powerChanged = false;
+
+		if (KEYCHECK_LONGDOWN(ev->keys, KEY_INCREASE))
+		{
+			powerChanged = increasePowerLevel(true); // довге натискання доходить і до «+W», як на екрані каналу
+		}
+		else if (KEYCHECK_SHORTUP(ev->keys, KEY_INCREASE))
+		{
+			powerChanged = increasePowerLevel(false);
+		}
+		else if (KEYCHECK_SHORTUP(ev->keys, KEY_DECREASE))
+		{
+			powerChanged = decreasePowerLevel();
+		}
+
+		if (powerChanged)
+		{
+			hsuiPowerChanged();
+			return true;
+		}
+	}
+#endif
 
 	if (ev->events & BUTTON_EVENT)
 	{
