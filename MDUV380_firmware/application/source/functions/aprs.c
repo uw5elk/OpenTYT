@@ -56,6 +56,12 @@
 #include "crypto/dmr_aes.h"   /* ui8: DMR_AES_CCM -- стан відкладеного PTT-бікона в CCM, не в main RAM */
 #endif
 #include "functions/pos_cells_cfg.h"   /* R132-POSCELLS: POS_CELLS -- координати слотів APRS не діють, позиція -- лише «Локація» (дзеркало активної комірки) */
+#if defined(POS_CELLS)
+#include "user_interface/languages/poscells_ua.h"   /* R137-POSMENU: «Позиція?» замість «Локація?» */
+#define APRS_TX_NOPOS_TEXT   POSC_APRS_TX_NONE
+#else
+#define APRS_TX_NOPOS_TEXT   currentLanguage->location
+#endif
 #include "functions/dmr_pos_cfg.h"   /* R130-EVBCN: DMR_POS -- TG у QSY і зміна TG = подія (лише користувацька збірка; без нього -- як було) */
 #if defined(DMR_POS)
 #include "functions/tg_watch.h"
@@ -2083,7 +2089,7 @@ bool aprsBeaconingSendBeacon(bool fromSatScreen, bool forcedManualBeaconing)
 		}
 
 		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%c",
-				((configIsValid && positionIsValid) ? "APRS Tx" : (positionIsValid ? currentLanguage->APRS : currentLanguage->location)),
+				((configIsValid && positionIsValid) ? "APRS Tx" : (positionIsValid ? currentLanguage->APRS : APRS_TX_NOPOS_TEXT)),
 				((configIsValid && positionIsValid) ? '\0' : '?'));
 
 		if (configIsValid && positionIsValid)

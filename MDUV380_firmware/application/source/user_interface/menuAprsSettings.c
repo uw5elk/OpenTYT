@@ -23,8 +23,7 @@
 #include "user_interface/languages/aprsrx_ua.h"
 #include "user_interface/uiSmsKeys.h"   /* підказка літер і шпаргалка розкладки -- спільні з SMS */
 #include "functions/dmr_pos.h"   /* R127-DMRPOS: група «DMR-маяк» (лише DMR_POS) */
-#include "user_interface/uiLocalisation.h"   /* R132-POSCELLS: currentLanguage->location */
-#include "functions/pos_cells.h"   /* R132-POSCELLS: рядок «Позиція: <назва>» / «Позиції нема!» у групах «Позиція» і «DMR-маяк» (лише POS_CELLS) */
+#include "user_interface/uiPosCells.h"   /* R137-POSMENU: група «Позиція» -- список 8 комірок (лише POS_CELLS) */
 #if defined(POS_CELLS)
 #include "user_interface/languages/poscells_ua.h"
 #endif
@@ -984,7 +983,7 @@ enum
 	AS_S_MODE = 32, AS_S_POWER, AS_S_BINT, AS_S_COMPR, AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE,
 	AS_S_TIME, AS_S_DECAY, AS_S_SOURCE, AS_S_BCNWIN,
 	AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,   /* R21 З4 / APRS-unify: прапорці СЛОТА конфігу APRS (QSY, 300 бод, «тихо», «використовувати позицію»), лише при APRS_R21_QSY */
-	AS_S_POSINFO   /* R132-POSCELLS: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиція: <назва>» / «Позиції нема!» (< AS_D_ON); нові рядки -- в кінці, номери наявних не зсунуто */
+	AS_S_NOPOS     /* R137-POSMENU: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиції нема!» у «DMR-маяк» (< AS_D_ON); нові рядки -- в кінці, номери наявних не зсунуто */
 };
 
 #if defined(FORK_NO_GPS_MENU)
@@ -1015,9 +1014,9 @@ static const uint8_t asRowsBeacon[] = { AS_S_MODE, AS_S_POWER, AS_S_BINT, APRSM_
 static const uint8_t asRowsSmart[] = { AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE, AS_S_TIME, AS_S_DECAY };
 #endif
 #if defined(POS_CELLS)
-/* R132-POSCELLS: широта/довгота, «Джерело: Слот/Рація» (USE_POSITION) прибрано -- позиція лише з «Інфо рації -> Локація»; лишились «Неточність» і рядок-показ позиції. QSY-частота профілю -- у групі
- * «Приймач» (APRSM_F_FREQ), не чіпано. Номери рядків (ідентифікатори) наявних полів не змінено. */
-static const uint8_t asRowsPos[] = { AS_S_POSINFO, APRSM_F_AMB };
+/* R137-POSMENU: екран групи «Позиція» -- список 8 комірок і «Неточність» під ними (uiPosCells.c, гілки AS_G_POS у asDraw() / asLevelEvent());
+ * звичайні рядки групи тут не малюються. QSY-частота профілю -- у групі «Приймач» (APRSM_F_FREQ), не чіпано. */
+static const uint8_t asRowsPos[] = { APRSM_F_AMB };
 #else
 static const uint8_t asRowsPos[] = {
 #if !defined(FORK_NO_GPS_MENU)
@@ -1034,7 +1033,7 @@ static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
 static const uint8_t asRowsDmrPos[] = {
 #if defined(POS_CELLS)
-		AS_S_POSINFO,   /* R132-POSCELLS: звідки позиція маяка -- рядок лише для читання */
+		AS_S_NOPOS,     /* R137-POSMENU: ПЕРШИЙ рядок; показується лише коли позиції нема (asGroupRows()) */
 #endif
 		AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт»; R129-CRC: + «CRC9» */
 #endif
@@ -1063,11 +1062,29 @@ static const asGroup_t asGroups[AS_G_COUNT] =
 	{ NULL,          0U,                  APRSM_G_RESET }
 };
 
+/* Видимі рядки групи g. R137-POSMENU: у «DMR-маяк» перший рядок («Позиції нема!») -- лише коли позиції нема. */
+static const uint8_t *asGroupRows(int g, int *n)
+{
+	const asGroup_t *grp = &asGroups[((g >= 0) && (g < AS_G_COUNT)) ? g : 0];
+	const uint8_t *rows = grp->rows;
+
+	*n = (int)grp->n;
+#if defined(POS_CELLS) && defined(DMR_POS)
+	if ((g == AS_G_DMRPOS) && settingsLocationIsValid())
+	{
+		rows++;
+		(*n)--;
+	}
+#endif
+	return rows;
+}
+
 static int asRowId(const aprsModeUi_t *u)
 {
-	const asGroup_t *g = &asGroups[(u->scroll < AS_G_COUNT) ? u->scroll : 0U];
+	int n;
+	const uint8_t *rows = asGroupRows((int)u->scroll, &n);
 
-	return (u->sel < g->n) ? (int)g->rows[u->sel] : -1;
+	return ((int)u->sel < n) ? (int)rows[u->sel] : -1;
 }
 
 /* Стокові рядки -- таблицями (менше коду: діагностична збірка впритул до фіксованої адреси кодека). Числові: поле aprsSettingsCopy.smart.* (зсув, межі
@@ -1160,13 +1177,6 @@ static const char *asLabel(int r)
 {
 	const asNum_t *n;
 	const asEnum_t *e;
-
-#if defined(POS_CELLS)
-	if (r == AS_S_POSINFO)
-	{
-		return POSC_APRS_LABEL;
-	}
-#endif
 
 	if (r < AS_S_MODE)
 	{
@@ -1483,45 +1493,8 @@ static void dposStep(int r, int dir)
 }
 #endif
 
-#if defined(POS_CELLS)
-/* R132-POSCELLS: що показувати в рядку «Позиція». true -- позиція є, b = назва активної комірки (або «Локація», якщо блока комірок нема, а стокова «Локація» задана); false -- позиції нема. */
-static bool asPosInfo(char *b, size_t n)
-{
-	posCellsBlock_t blk;
-
-	b[0] = 0;
-	if (settingsLocationIsValid() == false)
-	{
-		return false;
-	}
-	if (posCellsLoad(&blk) && posCellIsValid(&blk, posCellsUsedCell()))
-	{
-		posCellsNameOut(&blk, posCellsUsedCell(), b);
-		if (b[0] == 0)
-		{
-			snprintf(b, n, "#%u", (unsigned)posCellsUsedCell() + 1U);
-		}
-	}
-	else
-	{
-		snprintf(b, n, "%s", currentLanguage->location);   /* блока комірок нема -- діє стокова «Локація» */
-	}
-	return true;
-}
-#endif
-
 static void asValue(int r, char *b, size_t n)
 {
-#if defined(POS_CELLS)
-	if (r == AS_S_POSINFO)
-	{
-		if (asPosInfo(b, n) == false)
-		{
-			snprintf(b, n, "%s", POSC_APRS_NONE_SHORT);
-		}
-		return;
-	}
-#endif
 #if defined(DMR_POS)
 	if (r >= AS_D_ON)
 	{
@@ -1544,12 +1517,6 @@ static void asStockStep(int r, int dir, bool big)
 {
 	const asNum_t *nm;
 
-#if defined(POS_CELLS)
-	if (r == AS_S_POSINFO)
-	{
-		return;   /* R132-POSCELLS: рядок «Позиція» лише для читання -- ←→ нічого не міняє */
-	}
-#endif
 	nm = asNumOf(r);
 
 	if (nm == NULL)
@@ -1621,27 +1588,20 @@ static void asGroupText(int g, char *buf, size_t cap, int *opt)
 static void asRowText(int r, char *buf, size_t cap, int *opt)
 {
 	const aprsModeUi_t *u = aprsModeUi();
-	const asGroup_t *g = &asGroups[(u->scroll < AS_G_COUNT) ? u->scroll : 0U];
-	int id = g->rows[r];
-	const char *lbl = asLabel(id);
+	int rowsNum;
+	int id = asGroupRows((int)u->scroll, &rowsNum)[r];
+	const char *lbl;
 	char val[32];
 
 #if defined(POS_CELLS)
-	if (id == AS_S_POSINFO)
+	if (id == AS_S_NOPOS)
 	{
-		if (asPosInfo(val, sizeof(val)))
-		{
-			snprintf(buf, cap, "%s:%s", lbl, val);
-			*opt = (int)strlen(lbl) + 1;
-		}
-		else
-		{
-			snprintf(buf, cap, "%s", POSC_APRS_NONE);   /* «Позиції нема!» -- весь рядок кольором значення (виділено) */
-			*opt = -1;
-		}
+		snprintf(buf, cap, "%s", POSC_APRS_NONE);   /* «Позиції нема!» -- весь рядок кольором значення (виділено) */
+		*opt = -1;
 		return;
 	}
 #endif
+	lbl = asLabel(id);
 	if (id == APRSM_F_FREQ)
 	{
 		aprsModeFormatFreq(val, sizeof(val), aprsModeEff()->freq);
@@ -1654,6 +1614,36 @@ static void asRowText(int r, char *buf, size_t cap, int *opt)
 	*opt = (int)strlen(lbl) + 1;
 }
 
+#if defined(POS_CELLS)
+/* R137-POSMENU: екран групи «Позиція»: комірки + «Неточність» під ними. */
+static void asPosDraw(void)
+{
+	char val[8], row[APRS_LIST_COLS + 8];
+
+	fieldValue(APRSM_F_AMB, val, sizeof(val));
+	snprintf(row, sizeof(row), "%s:%s", fieldLabel(APRSM_F_AMB), val);
+	posCellsUiDraw(row, (int)strlen(fieldLabel(APRSM_F_AMB)) + 1);
+}
+
+/* 1 -- перемалювати, 0 -- нічого. */
+static int asPosEvent(uiEvent_t *ev)
+{
+	switch (posCellsUiEvent(ev))
+	{
+		case POSUI_EXIT:
+			AS_LEVEL(aprsModeUi()) = AS_LEVEL_GROUPS;
+			return 1;
+		case POSUI_EXTRA:
+			settingsStep(APRSM_F_AMB, 1);   /* по колу; під час передачі -- відмова зі сповіщенням, як в інших полях */
+			return 1;
+		case POSUI_REDRAW:
+			return 1;
+		default:
+			return 0;
+	}
+}
+#endif
+
 static void asDraw(void)
 {
 	aprsModeUi_t *u = aprsModeUi();
@@ -1664,6 +1654,14 @@ static void asDraw(void)
 		editDraw();
 		return;
 	}
+#if defined(POS_CELLS)
+	if ((AS_LEVEL(u) == AS_LEVEL_ROWS) && (u->scroll == AS_G_POS))
+	{
+		asPosDraw();
+		displayRender();
+		return;
+	}
+#endif
 	displayClearBuf();
 	if (AS_LEVEL(u) == AS_LEVEL_GROUPS)
 	{
@@ -1681,8 +1679,11 @@ static void asDraw(void)
 	{
 		const asGroup_t *g = &asGroups[(u->scroll < AS_G_COUNT) ? u->scroll : 0U];
 
+		int rowsNum;
+
+		(void)asGroupRows((int)u->scroll, &rowsNum);
 		menuDisplayTitle(g->name);
-		menuAprsListDraw((int)g->n, (int)u->sel, asRowText);
+		menuAprsListDraw(rowsNum, (int)u->sel, asRowText);
 		printRow(10, APRSM_S_HINT_R);
 	}
 	displayRender();
@@ -1696,9 +1697,9 @@ static void asRowGreen(int r)
 		return;
 	}
 #if defined(POS_CELLS)
-	if (r == AS_S_POSINFO)
+	if (r == AS_S_NOPOS)
 	{
-		return;   /* R132-POSCELLS: рядок лише для читання; перехід до «Інфо рації -> Локація» не додано (див. STATUS.md: сесія APRS-меню живе в хабі) */
+		return;   /* R137-POSMENU: рядок «Позиції нема!» лише для читання */
 	}
 #endif
 #if defined(DMR_POS)
@@ -1784,12 +1785,24 @@ static int asLevelEvent(uiEvent_t *ev)
 			}
 			AS_LEVEL(u) = AS_LEVEL_ROWS;
 			u->sel = 0U;
+#if defined(POS_CELLS)
+			if (u->scroll == AS_G_POS)
+			{
+				posCellsUiOpen();
+			}
+#endif
 			return 1;
 		}
 		return 0;
 	}
 
 	/* рівень рядків */
+#if defined(POS_CELLS)
+	if (u->scroll == AS_G_POS)
+	{
+		return asPosEvent(ev);
+	}
+#endif
 	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
 	{
 		AS_LEVEL(u) = AS_LEVEL_GROUPS;
@@ -1803,7 +1816,10 @@ static int asLevelEvent(uiEvent_t *ev)
 	}
 	if (up || down)
 	{
-		u->sel = (uint8_t)wrapStep(u->sel, down ? 1 : -1, asGroups[u->scroll].n - 1);
+		int rowsNum;
+
+		(void)asGroupRows((int)u->scroll, &rowsNum);
+		u->sel = (uint8_t)wrapStep(u->sel, down ? 1 : -1, rowsNum - 1);
 		return 1;
 	}
 	if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_PRESS(ev->keys, KEY_LEFT))
@@ -1870,6 +1886,25 @@ bool menuAprsSettingsEnter(void)
 	asDraw();
 	return true;
 }
+
+#if defined(POS_CELLS)
+/* R137-POSMENU: «Налаштування» одразу на екрані «Позиція» (стара швидка клавіша «Локації», супутники без позиції). */
+bool menuAprsSettingsEnterPosition(void)
+{
+	aprsModeUi_t *u;
+
+	if (menuAprsSettingsEnter() == false)
+	{
+		return false;
+	}
+	u = aprsModeUi();
+	u->scroll = (uint8_t)AS_G_POS;
+	AS_LEVEL(u) = AS_LEVEL_ROWS;
+	posCellsUiOpen();
+	asDraw();
+	return true;
+}
+#endif
 
 /* Кожен тік меню «APRS», поки відкрито «Налаштування». false -- користувач вийшов (RED з групп): сесію закрито (записано), треба перемалювати меню. */
 bool menuAprsSettingsTick(uiEvent_t *ev)

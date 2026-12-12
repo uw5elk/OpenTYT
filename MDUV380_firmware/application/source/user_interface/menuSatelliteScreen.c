@@ -30,6 +30,10 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
+#include "functions/pos_cells_cfg.h"
+#if defined(POS_CELLS)
+#include "user_interface/menuAprsHub.h"
+#endif
 #include "interfaces/clockManager.h"
 #include "interfaces/pit.h"
 #include "functions/satellite.h"
@@ -119,6 +123,9 @@ menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 		{
 			if (settingsLocationIsValid() == false)
 			{
+#if defined(POS_CELLS)
+				menuAprsHubOpenPosition();   // R137-POSMENU: позиції нема -- одразу «APRS -> Налаштування -> Позиція»
+#else
 				// Use the quickkeys system to enter the Radio Infos screen at a specific page
 				menuSystemPopPreviousMenu();
 				menuSystemPushNewMenu(MENU_RADIO_INFOS);
@@ -126,6 +133,7 @@ menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 				ev->function = QUICKKEY_MENUVALUE(MENU_RADIO_INFOS, RADIO_INFOS_LOCATION, 0);
 				ev->events = FUNCTION_EVENT;
 				menuSystemCallCurrentMenuTick(ev);
+#endif
 				return MENU_STATUS_SUCCESS;
 			}
 

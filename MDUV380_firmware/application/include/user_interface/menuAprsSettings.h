@@ -14,6 +14,8 @@
 
 /* Відкрити сесію налаштувань (вимикає «Слухати APRS») і намалювати список груп. false -- зараз не можна (передача); користувачу показано сповіщення. */
 bool menuAprsSettingsEnter(void);
+/* R137-POSMENU: те саме, але одразу екран «Позиція» (лише POS_CELLS). */
+bool menuAprsSettingsEnterPosition(void);
 /* R21 З5: пресет розумного маяка 0..6 зі стокової таблиці (menuAPRSOptions.c); name -- його назва; NULL -- номер поза таблицею. */
 #if defined(APRS_R21_PRESETS)
 const aprsSmartBeaconingSettings_t *aprsSmartPresetGet(unsigned i, const char **name);

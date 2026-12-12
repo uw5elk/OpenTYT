@@ -92,7 +92,7 @@ class AprsPanel(Panel):
         if not abc_.FORK_NO_GPS:    # R70 A3: без GPS затухання вимкнено скрізь -- чекбокс прихований, у рацію йде «вимкнено»
             ttk.Checkbutton(bc, text="Алгоритм затухання", variable=self.vars["decay"]).pack(anchor="w", padx=8)
         ttk.Checkbutton(bc, text="Стиснений формат позиції", variable=self.vars["compressed"]).pack(anchor="w", padx=8)
-        ttk.Label(bc, text=("Позиція, яку передає рація, -- з комірки, вибраної в профілі APRS каналу, інакше з активної. Комірки: «Дані → Позиції» тут, «Інфо рації → Локація» на рації. "
+        ttk.Label(bc, text=("Позиція, яку передає рація, -- з активної комірки. Комірки: «Дані → Позиції» тут, «APRS → Налаштування → Позиція» на рації. "
                             "Нема жодної -- кадр не передається."),
                   wraplength=360, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(4, 4))
 

@@ -198,8 +198,15 @@ const uint16_t initialIntervalsInSecs[APRS_BEACON_INITIAL_INTERVAL_MAX + 1] = { 
 static uint8_t s_bcnWin;
 uint8_t aprsRxBcnWinMode(void) { return s_bcnWin; }
 void aprsRxBcnWinSetMode(uint8_t m) { s_bcnWin = m; }
+#if defined(ENABLE_POS_CELLS)
+static uint8_t s_pflash[130];          /* R137: блок комірок позиції (тип 22) */
+static bool s_pflashValid = false;
+#endif
 bool codeplugGetOpenGD77CustomDataBounded(CodeplugCustomDataType_t t, uint8_t *buf, int maxLen)
 {
+#if defined(ENABLE_POS_CELLS)
+	if (t == CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS) { if (!s_pflashValid || (maxLen < 130)) { return false; } memcpy(buf, s_pflash, 130); return true; }
+#endif
 	if ((t == CODEPLUG_CUSTOM_DATA_TYPE_APRS_BEACON_CFG) && s_bflashValid && (maxLen >= APRSB_BLOCK_LEN)) { memcpy(buf, s_bflash, APRSB_BLOCK_LEN); return true; }
 	if ((t != CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG) || (s_flashValid == false) || (maxLen < APRSM_BLOCK_LEN)) { return false; }
 	memcpy(buf, s_flash, APRSM_BLOCK_LEN);
@@ -213,6 +220,9 @@ bool SPI_Flash_read(uint32_t a, uint8_t *b, int n) { (void)a; if (n >= 12) { mem
 bool SPI_Flash_write(uint32_t a, uint8_t *b, int n) { (void)a; s_spiWrites++; if (s_flashBroken) { return false; } if ((n >= 8) && (memcmp(b, "OpenGD77", 8) == 0)) { s_regionMagic = true; } return true; }
 bool codeplugSetOpenGD77CustomData(CodeplugCustomDataType_t t, uint8_t *buf, int len)
 {
+#if defined(ENABLE_POS_CELLS)
+	if (t == CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS) { if (len != 130) { return false; } memcpy(s_pflash, buf, 130); s_pflashValid = true; return true; }
+#endif
 	if ((t == CODEPLUG_CUSTOM_DATA_TYPE_APRS_BEACON_CFG) && (len == APRSB_BLOCK_LEN) && s_regionMagic && (s_flashBroken == false))
 	{
 		memcpy(s_bflash, buf, APRSB_BLOCK_LEN); s_bflashValid = true; s_bflashWrites++; return true;

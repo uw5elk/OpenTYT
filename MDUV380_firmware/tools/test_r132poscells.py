@@ -12,9 +12,9 @@
       активної нема -> «Локація» порожня; кеші скидаються лише з resetCaches (супутники, фіксована позиція APRS, поточна позиція бікона);
   П4  запис у флеш: незмінений блок -- 0 записів; зміна -- рівно 1 (не на кожному кроці ручки);
   П5  Python-кодек (tools/pos_cells_cfg.py) = прошивка: ті самі байти, межі, fixed32 == стокова latLonDoubleToFixed32 (±1 крок 1e-5);
+  (R137-POSMENU: перемикання комірки за профілем APRS прибрано; клавіші екрана «Позиція» -- tests/test_pos_cells_ui.c)
   П6  читачі: слот APRS з USE_POSITION не діє (aprs.c, aprs_mode.c, aprs_mode_cfg.c), aprsModeOwnPositionAny = «Локація»;
-  П7  меню APRS: рядки широти/довготи/«Джерело» прибрано з «Позиції», рядок «Позиція: <назва>»/«Позиції нема!» у «Позиції» й «DMR-маяк»,
-      id нових рядків після наявних (збережені індекси не зсунуто), стрічки ≤ 16 символів;
+  П7  меню: «Позиція» (комірки + «Неточність»), «Позиції нема!» у «DMR-маяк», входи на стару «Локацію»;
   П8  «Слот APRS» -> «Профіль APRS» в UI CPS; таймслот DMR («Утрим. слота») не чіпано; координат у формі профілю нема, байти не стерто;
   П9  CPS: тип 22 у custom_region.BLOCK_TYPES == enum codeplug.h; входить у doc_region.DOC_TYPES; панель зареєстрована; запис блоку в документ;
   П10 збірка: ENABLE_POS_CELLS у Makefile, CI (build-ukrainian), syntax_check, run_tests.sh; типова збірка без прапорця код не бачить.
@@ -82,10 +82,6 @@ typedef enum { CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS = 22 } CodeplugCustomDataType
 extern uint8_t g_flash[130]; extern int g_flashHas; extern int g_writes;
 static inline bool codeplugGetOpenGD77CustomDataBounded(int t, uint8_t *d, int n) { (void)t; if (!g_flashHas) return false; memcpy(d, g_flash, n < 130 ? n : 130); return true; }
 static inline bool codeplugSetOpenGD77CustomData(int t, uint8_t *d, int n) { (void)t; (void)n; memcpy(g_flash, d, 130); g_flashHas = 1; g_writes++; return true; }
-typedef struct { uint8_t aprsConfigIndex; } CodeplugChannel_t;
-typedef struct { uint8_t reserved[2]; } CodeplugAPRSConfig_t;
-extern CodeplugChannel_t *currentChannelData; extern uint8_t g_profCell[9];
-static inline bool codeplugAPRSGetDataForIndex(int i, CodeplugAPRSConfig_t *c) { if (i < 1 || i > 8) return false; c->reserved[0] = g_profCell[i]; return true; }
 '''
 STUB_SETTINGS = r'''
 #pragma once
@@ -111,24 +107,6 @@ static inline int menuSystemGetCurrentMenuNumber(void) { return g_menu; }
 void menuSatelliteScreenClearPredictions(bool b);
 '''
 
-STUB_GLOBALS = r'''
-#pragma once
-#include <stdbool.h>
-typedef struct { struct { bool active; } Scan; } uiStub_t;
-extern uiStub_t uiDataGlobal;
-'''
-STUB_TRX = r'''
-#pragma once
-#include <stdbool.h>
-extern bool trxTransmissionEnabled, trxIsTransmitting;
-'''
-STUB_APRSMODE = r'''
-#pragma once
-#include <stdbool.h>
-extern int g_aprsMode;
-static inline bool aprsModeIsActive(void) { return g_aprsMode != 0; }
-'''
-
 HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,10 +117,7 @@ HARNESS = r'''
 #include "functions/aprs.h"
 #include "functions/codeplug.h"
 #include "user_interface/menuSystem.h"
-#include "user_interface/uiGlobals.h"
-#include "functions/trx.h"
-#include "functions/aprs_mode.h"
-CodeplugChannel_t *currentChannelData; uint8_t g_profCell[9]; int g_menu, g_aprsMode; uiStub_t uiDataGlobal; bool trxTransmissionEnabled, trxIsTransmitting;
+int g_menu;
 uint8_t g_flash[130]; int g_flashHas, g_writes; nvStub_t nonVolatileSettings; int g_inval, g_setcur, g_clearSat; double g_curLat, g_curLon;
 void aprsBeaconingInvalidateFixedPosition(void) { g_inval++; }
 void aprsBeaconingSetCurrentLocation(double a, double b) { g_setcur++; g_curLat = a; g_curLon = b; }
@@ -201,15 +176,6 @@ int main(void)
 			posCellsBoot(); int w = g_writes; posCellsBoot();
 			printf("BOOTOLD %08X %08X %d %d %d ", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, w, g_writes - w, g_flashHas); hexdump(g_flash, 130); printf("\n");
 		}
-		else if (strcmp(cmd, "CHAN") == 0)
-		{
-			/* CHAN <профіль каналу> <байт комірки профілю> <блокування: 0 нема, 1 скан, 2 передача, 3 режим APRS, 4 супутники> */
-			static CodeplugChannel_t ch; unsigned prof, cell, lock; scanf("%u %u %u", &prof, &cell, &lock);
-			currentChannelData = &ch; ch.aprsConfigIndex = (uint8_t)prof; if (prof < 9) g_profCell[prof] = (uint8_t)cell;
-			uiDataGlobal.Scan.active = (lock == 1); trxTransmissionEnabled = (lock == 2); g_aprsMode = (lock == 3); g_menu = (lock == 4) ? MENU_SATELLITE : 0;
-			g_setcur = 0; posCellsTick();
-			printf("CHAN %08X %08X %u %d\n", nonVolatileSettings.location.lat, nonVolatileSettings.location.lon, posCellsUsedCell(), g_setcur);
-		}
 		else if (strcmp(cmd, "OPS") == 0)
 		{
 			posCellsBlock_t b; posCellsDefault(&b);
@@ -242,7 +208,7 @@ def build_host(src_text, tmp, name="pc_host"):
     f32 = func(uiu, "double latLonFixed32ToDouble(uint32_t fixedVal)") + "\n" + func(uiu, "uint32_t latLonDoubleToFixed32(double value)")
     stubs = os.path.join(tmp, "stubs")
     for rel, body in (("functions/codeplug.h", STUB_CODEPLUG), ("functions/settings.h", STUB_SETTINGS), ("functions/aprs.h", STUB_APRS),
-                      ("user_interface/menuSystem.h", STUB_MENU), ("user_interface/uiGlobals.h", STUB_GLOBALS), ("functions/trx.h", STUB_TRX), ("functions/aprs_mode.h", STUB_APRSMODE)):
+                      ("user_interface/menuSystem.h", STUB_MENU), ("user_interface/uiGlobals.h", "#pragma once\n")):
         p = os.path.join(stubs, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").write(body)
@@ -325,11 +291,6 @@ def scenarios(exe):
     out["migr_empty"] = (p[3], p[5])
     p = run_host(exe, "FLASH " + bytes(bad_ver).hex() + "\nBOOTOLD %x %x\n" % KYIV)[1].split()
     out["migr_badver"] = (p[3], bytes.fromhex(p[6]) == bytes(bad_ver))
-    # R134-CHCELL: профіль APRS каналу вибирає комірку
-    two = payload_hex(0, [(b"A",) + KYIV, (b"B", 0x1800AFD2, 0x0B00AAAA)] + [EMPTYC] * 6)
-    steps = ["CHAN 0 0 0", "CHAN 1 2 0", "CHAN 2 0 0", "CHAN 3 5 0", "CHAN 4 2 1", "CHAN 4 2 2", "CHAN 4 2 3", "CHAN 4 2 4", "CHAN 4 2 0", "CHAN 0 0 0"]
-    ln = run_host(exe, "FLASH " + two.hex() + "\nBOOT\n" + "\n".join(steps) + "\n")[2:]
-    out["chan"] = [(int(x.split()[1], 16), int(x.split()[3])) for x in ln]
     # OPS
     ln = run_host(exe, "OPS\n")[0].split()
     out["ops"] = ln[1:]
@@ -464,18 +425,26 @@ def main():
           "П6: aprsModeOwnPositionAny під POS_CELLS = лише «Локація» (без слота й оверрайдів)")
     check("#if defined(POS_CELLS)" in cfg and ("APRSM_OV_LAT | APRSM_OV_LON" in cfg or "APRSM_OV_LAT|APRSM_OV_LON" in cfg), "П6: aprs_mode_cfg.c -- оверрайди lat/lon і позиція слота не діють")
 
-    # --- П7: меню ---
+    # --- П7: меню (R137-POSMENU) ---
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check(re.search(r"asRowsPos\[\] = \{ AS_S_POSINFO, APRSM_F_AMB \};", menu) is not None, "П7: «Позиція» під POS_CELLS: лише «Позиція: …» і «Неточність» (без широти/довготи/«Джерело»/«Поз.слота»)")
-    check(re.search(r"asRowsDmrPos\[\] = \{\s*#if defined\(POS_CELLS\)\s*AS_S_POSINFO,", menu) is not None, "П7: «DMR-маяк» -- перший рядок «Позиція»")
-    ids = re.search(r"AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,[^\n]*\n\s*AS_S_POSINFO", menu)
-    check(ids is not None, "П7: AS_S_POSINFO -- останній у enum AS_S_* (наявні id не зсунуто)")
+    check(re.search(r"asRowsPos\[\] = \{ APRSM_F_AMB \};", menu) is not None, "П7: «Позиція» під POS_CELLS: під комірками лише «Неточність»")
+    check(re.search(r"asRowsDmrPos\[\] = \{\s*#if defined\(POS_CELLS\)\s*AS_S_NOPOS,", menu) is not None, "П7: «DMR-маяк» -- перший рядок «Позиції нема!»")
+    check("settingsLocationIsValid()" in func(menu, "static const uint8_t *asGroupRows("), "П7: «Позиції нема!» лише коли позиції нема")
+    ids = re.search(r"AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,[^\n]*\n\s*AS_S_NOPOS", menu)
+    check(ids is not None, "П7: AS_S_NOPOS -- останній у enum AS_S_* (наявні id не зсунуто)")
     ua = open(os.path.join(INC, "user_interface", "languages", "poscells_ua.h"), "rb").read().decode("cp1251")
     d = dict(re.findall(r'#define\s+(POSC_\w+)\s+"([^"]*)"', ua))
-    check(d.get("POSC_APRS_LABEL") == "Позиція" and d.get("POSC_APRS_NONE") == "Позиції нема!", "П7: тексти «Позиція» / «Позиції нема!» (cp1251)")
-    check(all(len(d[k]) <= 16 for k in ("POSC_APRS_LABEL", "POSC_APRS_NONE", "POSC_APRS_NONE_SHORT")), "П7: рядки меню ≤ 16 символів")
-    check(len("Позиція:") + 8 <= 16, "П7: «Позиція:» + назва 8 символів вміщається в 16")
-    check("asPosInfo" in menu and "AS_S_POSINFO" in func(menu, "static void asRowGreen"), "П7: рядок лише для читання (green -- no-op)")
+    check(d.get("POSC_APRS_NONE") == "Позиції нема!" and "POSC_APRS_LABEL" not in d, "П7: «Позиції нема!» є, рядка «Позиція: <назва>» нема")
+    check(all(len(d[k]) <= 16 for k in ("POSC_APRS_NONE", "POSC_TITLE", "POSC_APRS_TX_NONE")), "П7: рядки меню й заголовок ≤ 16 символів")
+    check(all(len(d[k]) <= 26 for k in ("POSC_HINT_CELL", "POSC_HINT_EXTRA", "POSC_HINT_COORD")), "П7: підказки ≤ 26 символів")
+    check("AS_S_NOPOS" in func(menu, "static void asRowGreen"), "П7: рядок лише для читання (green -- no-op)")
+    radio = rd(os.path.join(SRC, "user_interface", "menuRadioInfos.c"))
+    check("uiPosCells" not in radio and all(re.search(r"#if defined\(POS_CELLS\)\s*if \(displayMode == RADIO_INFOS_LOCATION\)\s*\{\s*displayMode%s;" % op, radio) for op in (r"\+\+", "--")), "П7: «Інформація»: списку комірок нема, гортання в обидва боки пропускає «Локацію»")
+    check("menuAprsHubOpenPosition()" in radio, "П7: стара швидка клавіша на «Локацію» веде на «Позицію»")
+    check("menuAprsHubOpenPosition()" in rd(os.path.join(SRC, "user_interface", "menuSatelliteScreen.c")), "П7: супутники без позиції ведуть на «Позицію»")
+    pc_c = rd(POSC_C)
+    check("posCellsTick" not in pc_c and "reserved" not in pc_c and "posCellsTick" not in rd(os.path.join(SRC, "applicationMain.c")),
+          "П7: прив'язки «профіль APRS -> комірка» (R134) нема")
 
     # --- П8: «Профіль APRS» ---
     ps = rd(os.path.join(HERE, "cps_ui", "p_aprs_slots.py"))
@@ -530,9 +499,6 @@ def main():
           "R132-FIX1: блока нема, «Локація» задана -> комірка 1 активна з тими ж координатами, один запис")
     check(sc["migr_empty"] == ("0", "0"), "R132-FIX1: «Локації» нема -> блок не пишеться")
     check(sc["migr_badver"] == ("0", True), "R132-FIX1: блок іншої версії не перезаписується")
-    a_, b_ = KYIV[0], 0x1800AFD2
-    want = [(a_, 0), (b_, 1), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (a_, 0), (b_, 1), (a_, 0)]
-    check(sc["chan"] == want, "R134-CHCELL: комірка профілю / активна / блокування (скан, передача, режим APRS, супутники): %r" % sc["chan"])
     rt = rd(os.path.join(FW, "tests", "run_tests.sh"))
     check("test_r132poscells" in rt, "П10: test_r132poscells у tests/run_tests.sh")
     check("ENABLE_POS_CELLS" not in rd(os.path.join(INC, "functions", "aprs_rx_cfg.h")), "П10: типові прапорці без POS_CELLS")
@@ -551,8 +517,6 @@ def main():
         ("версія не перевіряється", "(raw[0] != POSC_VERSION)", "(false)"),
         ("старт без блока затирає Локацію", "if (posCellsLoad(&b))\n\t{\n\t\tposCellsMirror(&b, false);", "posCellsLoad(&b);\n\t{\n\t\tposCellsMirror(&b, false);"),
         ("стара Локація не переноситься", "posCellsSetCoords(&b, 0, lat, lon);", ""),
-        ("профіль каналу не вибирає комірку", "return (posCellIsValid(b, i) ? i : b->active);", "return b->active;"),
-        ("скан міняє позицію", "if (uiDataGlobal.Scan.active || ", "if ("),
         ("порожня активна дає координати", "if ((b->active >= POSC_COUNT) || (posCellIsValid(b, b->active) == false))", "if (b->active >= POSC_COUNT)"),
     ]
     for name, a, bb in mutants:
@@ -595,7 +559,6 @@ def quiet_run(mexe, name):
     b = run_host(mexe, "FLASH " + ea2.hex() + "\nBOOT\n")[1].split()
     caught |= b[1:3] != ["7F000000", "00000000"]
     caught |= sc["migr"][4][:2] != b"\x01\x00"
-    caught |= sc["chan"][1][0] != 0x1800AFD2 or sc["chan"][4][0] != KYIV[0]
     check(caught, "мутант «%s»: пійманий" % name)
 
 

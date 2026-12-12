@@ -1,5 +1,5 @@
 /*
- * poscells_ua.h -- R132-POSCELLS: рядки «Моя позиція» (8 комірок) українською: екран «Інфо рації -> Локація» (uiPosCells.c) і рядок «Позиція: ...» у меню APRS.
+ * poscells_ua.h -- R132-POSCELLS / R137-POSMENU: рядки «Моя позиція» (8 комірок) українською: екран «APRS -> Налаштування -> Позиція» (uiPosCells.c).
  *
  * ВАЖЛИВО: файл у кодуванні cp1251, як aeskeys_ua.h/ukrainian.h -- саме так шрифт HX8353E_charset_UA.h трактує коди 192-255. Не зберігати в UTF-8.
  */
@@ -15,9 +15,15 @@
 #define POSC_MSG_ERR          "Помилка запису"
 #define POSC_MSG_BAD_COORDS   "Координати\nпоза межами"
 
-/* Меню APRS: рядок лише для читання у групах «Позиція» і «DMR-маяк». Підпис -- 8 символів, значення: назва комірки (до 8) або «Позиції нема!». */
-#define POSC_APRS_LABEL       "Позиція"
+#define POSC_TITLE            "Позиція"                 /* заголовок, коли виділено «Неточність»; «Позиція?» на TX без позиції */
+#define POSC_COORD_TITLE_FMT  "Комірка %d"              /* заголовок набору координат */
+/* Підказки під списком і набором (шрифт 6 px, не ширше 26 символів). */
+#define POSC_HINT_CELL        "Зел.:актив. #:назва"
+#define POSC_HINT_EXTRA       "Зел.:змінити Черв.:вихід"
+#define POSC_HINT_COORD       "Вгору/вниз:N/S SK2:E/W"
+
+/* Меню APRS, група «DMR-маяк»: рядок лише коли позиції нема. */
 #define POSC_APRS_NONE        "Позиції нема!"
-#define POSC_APRS_NONE_SHORT  "нема!"
+#define POSC_APRS_TX_NONE     "Позиція"                 /* «Позиція?» -- APRS Tx без позиції */
 
 #endif /* USER_INTERFACE_LANGUAGES_POSCELLS_UA_H_ */

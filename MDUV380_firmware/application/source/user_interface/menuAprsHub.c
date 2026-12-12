@@ -24,6 +24,7 @@
 #include "user_interface/menuAprsRxProbe.h"
 #include "user_interface/menuAprsMode.h"
 #include "user_interface/menuAprsSettings.h"
+#include "functions/pos_cells_cfg.h"   /* R137-POSMENU: POS_CELLS -- menuAprsHubOpenPosition() */
 #include "functions/aprs_mode.h"
 #include "functions/sound.h"
 #include "user_interface/languages/aprsmode_ua.h"
@@ -54,7 +55,8 @@ enum
 #endif
 
 static menuStatus_t hubExitCode = MENU_STATUS_SUCCESS;
-static bool s_openSettings = false;   /* APRS-unify L6: наступний перший вхід у хаб одразу відкриває «Налаштування» */
+enum { HUB_OPEN_LIST = 0, HUB_OPEN_SETTINGS, HUB_OPEN_POSITION };
+static uint8_t s_openSettings;   /* HUB_OPEN_*: що відкрити на першому вході хаба */
 
 static const char *itemName(int n, char *buf, size_t cap)
 {
@@ -260,9 +262,17 @@ static void exitCallback(void *data)
 
 void menuAprsHubOpenSettings(void)
 {
-	s_openSettings = true;
+	s_openSettings = HUB_OPEN_SETTINGS;
 	menuSystemSetCurrentMenu(MENU_APRS_HUB);
 }
+
+#if defined(POS_CELLS)
+void menuAprsHubOpenPosition(void)
+{
+	s_openSettings = HUB_OPEN_POSITION;
+	menuSystemSetCurrentMenu(MENU_APRS_HUB);
+}
+#endif
 
 menuStatus_t menuAprsHub(uiEvent_t *ev, bool isFirstRun)
 {
@@ -293,15 +303,22 @@ menuStatus_t menuAprsHub(uiEvent_t *ev, bool isFirstRun)
 #endif
 
 		{
-			bool openSettings = s_openSettings;
+			uint8_t openSettings = s_openSettings;
 
-			s_openSettings = false;
-			if (openSettings)
+			s_openSettings = HUB_OPEN_LIST;
+			if (openSettings != HUB_OPEN_LIST)
 			{
 				menuDataGlobal.currentItemIndex = APRS_HUB_SETTINGS;
 			}
 			updateScreen(true);
-			if (openSettings)
+#if defined(POS_CELLS)
+			if (openSettings == HUB_OPEN_POSITION)
+			{
+				(void)menuAprsSettingsEnterPosition();
+			}
+			else
+#endif
+			if (openSettings != HUB_OPEN_LIST)
 			{
 				(void)menuAprsSettingsEnter();
 			}

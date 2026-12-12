@@ -501,6 +501,7 @@ static void testNoGps(void)
 #endif
 }
 
+#if !defined(APRS_SETTINGS_UI_NO_MAIN)   /* R137: test_pos_cells_ui.c підключає цей файл цілком */
 int main(void)
 {
 	testWalk();
@@ -519,3 +520,4 @@ int main(void)
 	printf("test_aprs_settings_ui: усі %d перевірок пройшли\n", s_checks);
 	return 0;
 }
+#endif

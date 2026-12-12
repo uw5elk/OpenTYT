@@ -1,8 +1,8 @@
 /*
  * pos_cells.h -- R132-POSCELLS: одна «Моя позиція» -- 8 комірок (назва + широта + довгота), одна активна.
  *
- * Рішення (claude/position-cells-decisions.md): 1 -- єдина позиція й показ у групах APRS; 2 -- координати вводяться ЛИШЕ в «Інфо рації -> Локація»;
- * 3 -- 8 комірок, назва до 8 символів, одна активна; 4 -- перемикання зеленою в списку, ✓ на активній; 6 -- старі координати слотів/оверрайду НЕ мігруємо.
+ * Рішення (claude/position-cells-decisions.md): 1 -- єдина позиція й показ у групах APRS; 2, 10, 11 -- координати вводяться й вибираються ЛИШЕ в «APRS -> Налаштування -> Позиція» (R137);
+ * 3 -- 8 комірок, назва до 8 символів, одна активна; 4, 9 -- перемикання зеленою в списку, ✓ на активній; позицію визначає лише галочка; 6 -- старі координати слотів/оверрайду НЕ мігруємо.
  *
  * Сховище -- custom-data блок 22 (CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS), 130 Б, довжину не міняти:
  *   [0]     версія 1
@@ -62,10 +62,6 @@ void posCellsSetName(posCellsBlock_t *b, uint8_t i, const char *name);       /* 
 void posCellsNameOut(const posCellsBlock_t *b, uint8_t i, char *out);        /* out >= 9 Б, завершений нулем */
 
 /* Флеш і налаштування. */
-uint8_t posCellsChannelCell(void);                                           /* R134-CHCELL: комірка 0..7 з профілю APRS поточного каналу, інакше POSC_NONE */
-uint8_t posCellsEffective(const posCellsBlock_t *b);                         /* комірка профілю, якщо вона задана й не порожня, інакше активна */
-uint8_t posCellsUsedCell(void);                                              /* яку комірку віддзеркалено останньою */
-void posCellsTick(void);                                                     /* головний цикл: канал з іншим профілем -> інша комірка */
 bool posCellsLoad(posCellsBlock_t *b);                                       /* false -- блока нема (b = типовий) */
 bool posCellsStore(const posCellsBlock_t *b);                                /* пише, лише якщо у флеші не те саме; true -- записано або вже таке саме */
 void posCellsMirror(const posCellsBlock_t *b, bool resetCaches);             /* активна -> стокова «Локація»; resetCaches -- скинути кеші позиції */

@@ -17,6 +17,8 @@
 menuStatus_t menuAprsHub(uiEvent_t *ev, bool isFirstRun);
 /* APRS-unify L6: відкрити хаб і одразу «Налаштування» (для старої прив'язки швидкої клавіші MENU_APRS -- menuAPRSOptions()). Викликати з першого входу меню. */
 void menuAprsHubOpenSettings(void);
+/* R137-POSMENU: хаб і одразу «Налаштування -> Позиція» (лише POS_CELLS). Замінює верхівку стека. */
+void menuAprsHubOpenPosition(void);
 #endif
 
 #endif /* _OPENGD77_MENU_APRS_HUB_H_ */
