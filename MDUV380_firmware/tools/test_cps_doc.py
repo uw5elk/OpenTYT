@@ -198,21 +198,23 @@ def test_aprs_slots():
     slots = doc.image.aprs()
     check(len(slots) == 1, "у фікстурі один APRS-слот")
     v = ced.aprs_values(slots[0][1])
-    check(v["name"] == "APRS" and v["ssid"] == "7" and v["via1"] == "WIDE1" and v["use_position"] is True and v["comment"] == "TYT MD-UV390", "значення слота: %r" % v)
+    check(v["name"] == "APRS" and v["ssid"] == "7" and v["via1"] == "WIDE1" and v["comment"] == "TYT MD-UV390", "значення слота: %r" % v)
+    check("lat" not in v and "lon" not in v and "use_position" not in v, "R132: у формі профілю APRS нема координат і «Використовувати позицію»")
     raw0 = bytes(slots[0][1])
-    v2 = dict(v, comment="Тест 1", ssid="9", baud300=True, silent=True, qsy=True, ambiguity="2", lat="50.4500", lon="30.5230", tx_freq="144.80000")
+    v2 = dict(v, comment="Тест 1", ssid="9", baud300=True, silent=True, qsy=True, ambiguity="2", lat="50.4500", lon="30.5230", use_position=False, tx_freq="144.80000")
     v2["comment"] = "Test 1"
     check(doc.edit_aprs_slot(0, v2), "слот змінено")
     rec = dict(doc.image.aprs())[0]
     check(rec[8] == 9 and rec[61] & 0x01 and rec[61] & 0x08 and rec[61] & 0x04 and (rec[61] >> 5) == 2, "прапорці й неточність у байті 61: %02X" % rec[61])
     check(bytes(rec[31:55]).rstrip(b"\x00") == b"Test 1" and len(rec) == 64, "коментар у 24 байтах, довжина запису 64")
     check(struct_magic(rec) == cc.APRS_MAGIC, "сигнатура слота збережена")
+    check(bytes(rec[9:15]) == bytes(raw0[9:15]) and (rec[61] & 0x02) == (raw0[61] & 0x02), "R132: байти lat/lon і прапорець USE_POSITION профілю форма НЕ чіпає (навіть якщо передати ключі lat/lon/use_position)")
     check([bytes(rec[i]) if False else rec[i] for i in range(62, 64)] == [raw0[62], raw0[63]], "сигнатура не змінилась")
     check(doc.changes[-1][1] == "APRS", "журнал: розділ APRS")
     # нескінченно довге й неправильне -> відмова, документ не змінено
     s0 = snap(doc)
     for bad in (dict(v2, ssid="99"), dict(v2, comment="x" * 25), dict(v2, ambiguity="8"), dict(v2, name=""), dict(v2, name="ДУЖЕДОВГАНАЗВА"),
-                dict(v2, lat="95"), dict(v2, tx_freq="abc"), dict(v2, via1="TOOLONGV")):
+                dict(v2, tx_freq="abc"), dict(v2, via1="TOOLONGV")):
         try:
             doc.edit_aprs_slot(0, bad)
             check(False, "%r мав бути відмовою" % (bad,))
@@ -415,7 +417,7 @@ def test_gui():
             app.update()
         for key in ("csv", "basic", "aprs", "contacts"):
             p = app.get_panel(key)
-            p = getattr(p, "station", p)         # APRS: підказка живе в блоці «Станція (слоти)»
+            p = getattr(p, "station", p)         # APRS: підказка живе в блоці «Станція (профілі APRS)»
             check(p.hint.winfo_manager() == "pack", "%s: підказка «Відкрийте кодплаг…» без документа" % key)
         check(str(app.get_panel("csv").csv_export_button.cget("state")) == "disabled" and str(app.get_panel("csv").csv_import_button.cget("state")) == "disabled",
               "CSV без документа: кнопки вимкнені")

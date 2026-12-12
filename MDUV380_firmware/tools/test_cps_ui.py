@@ -32,6 +32,7 @@ EXPECTED = [
     ("contacts", "Контакти", "grp_data"),
     ("tglists", "Списки прийому", "grp_data"),
     ("dtmf", "DTMF-контакти", "grp_data"),
+    ("poscells", "Позиції", "grp_data"),   # R132-POSCELLS
     ("aprs", "APRS", "grp_data"),
     ("rctl", "Віддалене керування (RCTL)", "grp_data"),
     ("tonereply", "Тон-відгук", "grp_data"),
@@ -120,7 +121,7 @@ def test_gui():
                 check(tree.parent(key) == parent, "дерево: %s лежить у %r" % (key, parent))
         all_items = list(tree.get_children()) + [c for g in tree.get_children() for c in tree.get_children(g)]
         check(len(all_items) == len(EXPECTED), "дерево: рівно %d пунктів (є %d)" % (len(EXPECTED), len(all_items)))
-        check(sum(len(s[2]) for s in SECTIONS) == 24, "SECTIONS: 24 панелі (R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
+        check(sum(len(s[2]) for s in SECTIONS) == 25, "SECTIONS: 25 панелей (R132: +Позиції, R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
 
         # --- стан 1: рації нема ---
         app.conn.mark_absent()

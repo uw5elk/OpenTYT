@@ -585,6 +585,10 @@ def static_checks():
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"^CONFIGS=\(.* DMRPOS DMRPOSEN DMRPOSBARE[ )]", sc, re.M) is not None, "Ст8: syntax_check -- DMRPOS/DMRPOSEN/DMRPOSBARE")
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
+    # R132-POSCELLS: перед AS_D_ON під POS_CELLS стоїть рядок лише для читання «Позиція»; решту переліку не зачеплено
+    m132 = re.search(r"asRowsDmrPos\[\] = \{\s*#if defined\(POS_CELLS\)\s*AS_S_POSINFO,[^\n]*\n#endif\s*AS_D_ON,", menu)
+    check(m132 is not None, "Ст9а (R132): у «DMR-маяк» перший рядок -- «Позиція» (AS_S_POSINFO) лише під POS_CELLS")
+    menu = re.sub(r"asRowsDmrPos\[\] = \{\s*#if defined\(POS_CELLS\)\s*AS_S_POSINFO,[^\n]*\n#endif\s*AS_D_ON,", "asRowsDmrPos[] = { AS_D_ON,", menu)
     check("asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 }" in menu,   # R129-CRC: + «CRC9»
           "Ст9: меню -- 6 рядків «DMR-маяк» (без формату й типу виклику) + «Звіт» R130-EVBCN + 3 рядки діагностики R127-FIX1 + 3 R127-FIX2 (R127-FIX3: «Квит.» -> «Відп.»)")
     check(menu.count("dmrPosCfgSave();") >= 2, "Ст10: блок 21 пишеться при виході з групи й з «Налаштувань»")

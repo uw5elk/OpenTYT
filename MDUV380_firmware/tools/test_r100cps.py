@@ -251,7 +251,7 @@ def run_core():
         check(not good, "К7 (%s): ловиться" % name)
     mut("дзеркало розійшлось", "trc", '"DUR_MAX_S": 60,', '"DUR_MAX_S": 50,')
     mut("міграція вниз", "trc", 'st["dur"] = (payload[1] + 9) // 10', 'st["dur"] = payload[1] // 10')
-    mut("19 поза документом", "dr", ", TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG)", ", TYPE_VOLUME_LOW_CFG)")
+    mut("19 поза документом", "dr", ", TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG, TYPE_POS_CELLS)", ", TYPE_VOLUME_LOW_CFG, TYPE_POS_CELLS)")
     mut("без перевірки меж", "trc", "    check_values(freq, dur, delay, thresh_ds)\n    return bytes(", "    return bytes(")
     mut("поріг не пишеться", "trc", "freq & 0xFF, freq >> 8, thresh_ds, 0])", "freq & 0xFF, freq >> 8, 10, 0])")
     mut("поріг v2 береться з байта", "trc", "        if payload[0] == VERSION:\n            st[\"thresh_ds\"] = payload[6]", "        if payload[0] != VERSION_V3:\n            st[\"thresh_ds\"] = payload[6]")
