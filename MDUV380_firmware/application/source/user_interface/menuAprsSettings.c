@@ -23,6 +23,11 @@
 #include "user_interface/languages/aprsrx_ua.h"
 #include "user_interface/uiSmsKeys.h"   /* підказка літер і шпаргалка розкладки -- спільні з SMS */
 #include "functions/dmr_pos.h"   /* R127-DMRPOS: група «DMR-маяк» (лише DMR_POS) */
+#include "user_interface/uiLocalisation.h"   /* R132-POSCELLS: currentLanguage->location */
+#include "functions/pos_cells.h"   /* R132-POSCELLS: рядок «Позиція: <назва>» / «Позиції нема!» у групах «Позиція» і «DMR-маяк» (лише POS_CELLS) */
+#if defined(POS_CELLS)
+#include "user_interface/languages/poscells_ua.h"
+#endif
 #if defined(DMR_POS)
 #include "functions/dmr_sms.h"       /* R127-FIX2: dmrSmsPosRxCounts() */
 #include "functions/dmr_data_txr.h"  /* R127-FIX2: DMR_DATA_WAKE_* */
@@ -978,7 +983,8 @@ enum
 {
 	AS_S_MODE = 32, AS_S_POWER, AS_S_BINT, AS_S_COMPR, AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE,
 	AS_S_TIME, AS_S_DECAY, AS_S_SOURCE, AS_S_BCNWIN,
-	AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS   /* R21 З4 / APRS-unify: прапорці СЛОТА конфігу APRS (QSY, 300 бод, «тихо», «використовувати позицію»), лише при APRS_R21_QSY */
+	AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,   /* R21 З4 / APRS-unify: прапорці СЛОТА конфігу APRS (QSY, 300 бод, «тихо», «використовувати позицію»), лише при APRS_R21_QSY */
+	AS_S_POSINFO   /* R132-POSCELLS: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиція: <назва>» / «Позиції нема!» (< AS_D_ON); нові рядки -- в кінці, номери наявних не зсунуто */
 };
 
 #if defined(FORK_NO_GPS_MENU)
@@ -1008,6 +1014,11 @@ static const uint8_t asRowsBeacon[] = { AS_S_MODE, AS_S_POWER, AS_S_BINT, APRSM_
  * (задають саме ці параметри) сенсу не мають. Логіка й значення в налаштуваннях не чіпаються; повернути все -- прибрати FORK_NO_GPS_MENU (applicationMain.h). */
 static const uint8_t asRowsSmart[] = { AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE, AS_S_TIME, AS_S_DECAY };
 #endif
+#if defined(POS_CELLS)
+/* R132-POSCELLS: широта/довгота, «Джерело: Слот/Рація» (USE_POSITION) прибрано -- позиція лише з «Інфо рації -> Локація»; лишились «Неточність» і рядок-показ позиції. QSY-частота профілю -- у групі
+ * «Приймач» (APRSM_F_FREQ), не чіпано. Номери рядків (ідентифікатори) наявних полів не змінено. */
+static const uint8_t asRowsPos[] = { AS_S_POSINFO, APRSM_F_AMB };
+#else
 static const uint8_t asRowsPos[] = {
 #if !defined(FORK_NO_GPS_MENU)
 		AS_S_SOURCE,   /* APRS-ui M5: «Джерело» (канал / GPS) -- без GPS єдине джерело «канал/вручну», рядок прихований; поле в блоці бікона лишається */
@@ -1017,10 +1028,15 @@ static const uint8_t asRowsPos[] = {
 		, AS_S_USEPOS
 #endif
 		};
+#endif /* POS_CELLS */
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
 /* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
-static const uint8_t asRowsDmrPos[] = { AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт»; R129-CRC: + «CRC9» */
+static const uint8_t asRowsDmrPos[] = {
+#if defined(POS_CELLS)
+		AS_S_POSINFO,   /* R132-POSCELLS: звідки позиція маяка -- рядок лише для читання */
+#endif
+		AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт»; R129-CRC: + «CRC9» */
 #endif
 
 typedef struct
@@ -1144,6 +1160,13 @@ static const char *asLabel(int r)
 {
 	const asNum_t *n;
 	const asEnum_t *e;
+
+#if defined(POS_CELLS)
+	if (r == AS_S_POSINFO)
+	{
+		return POSC_APRS_LABEL;
+	}
+#endif
 
 	if (r < AS_S_MODE)
 	{
@@ -1460,8 +1483,46 @@ static void dposStep(int r, int dir)
 }
 #endif
 
+#if defined(POS_CELLS)
+/* R132-POSCELLS: що показувати в рядку «Позиція». true -- позиція є, b = назва активної комірки (або «Локація», якщо блока комірок нема, а стокова «Локація» задана); false -- позиції нема. */
+static bool asPosInfo(char *b, size_t n)
+{
+	posCellsBlock_t blk;
+	uint32_t la, lo;
+
+	b[0] = 0;
+	if (settingsLocationIsValid() == false)
+	{
+		return false;
+	}
+	if (posCellsLoad(&blk) && posCellsActiveCoords(&blk, &la, &lo))
+	{
+		posCellsNameOut(&blk, blk.active, b);
+		if (b[0] == 0)
+		{
+			snprintf(b, n, "#%u", (unsigned)blk.active + 1U);
+		}
+	}
+	else
+	{
+		snprintf(b, n, "%s", currentLanguage->location);   /* блока комірок нема -- діє стокова «Локація» */
+	}
+	return true;
+}
+#endif
+
 static void asValue(int r, char *b, size_t n)
 {
+#if defined(POS_CELLS)
+	if (r == AS_S_POSINFO)
+	{
+		if (asPosInfo(b, n) == false)
+		{
+			snprintf(b, n, "%s", POSC_APRS_NONE_SHORT);
+		}
+		return;
+	}
+#endif
 #if defined(DMR_POS)
 	if (r >= AS_D_ON)
 	{
@@ -1482,7 +1543,15 @@ static void asValue(int r, char *b, size_t n)
 /* ←→ на стоковому рядку. big -- SK2 утримується: крок як у стоковому меню. */
 static void asStockStep(int r, int dir, bool big)
 {
-	const asNum_t *nm = asNumOf(r);
+	const asNum_t *nm;
+
+#if defined(POS_CELLS)
+	if (r == AS_S_POSINFO)
+	{
+		return;   /* R132-POSCELLS: рядок «Позиція» лише для читання -- ←→ нічого не міняє */
+	}
+#endif
+	nm = asNumOf(r);
 
 	if (nm == NULL)
 	{
@@ -1558,6 +1627,22 @@ static void asRowText(int r, char *buf, size_t cap, int *opt)
 	const char *lbl = asLabel(id);
 	char val[32];
 
+#if defined(POS_CELLS)
+	if (id == AS_S_POSINFO)
+	{
+		if (asPosInfo(val, sizeof(val)))
+		{
+			snprintf(buf, cap, "%s:%s", lbl, val);
+			*opt = (int)strlen(lbl) + 1;
+		}
+		else
+		{
+			snprintf(buf, cap, "%s", POSC_APRS_NONE);   /* «Позиції нема!» -- весь рядок кольором значення (виділено) */
+			*opt = -1;
+		}
+		return;
+	}
+#endif
 	if (id == APRSM_F_FREQ)
 	{
 		aprsModeFormatFreq(val, sizeof(val), aprsModeEff()->freq);
@@ -1611,6 +1696,12 @@ static void asRowGreen(int r)
 	{
 		return;
 	}
+#if defined(POS_CELLS)
+	if (r == AS_S_POSINFO)
+	{
+		return;   /* R132-POSCELLS: рядок лише для читання; перехід до «Інфо рації -> Локація» не додано (див. STATUS.md: сесія APRS-меню живе в хабі) */
+	}
+#endif
 #if defined(DMR_POS)
 	if (r >= AS_D_ON)
 	{

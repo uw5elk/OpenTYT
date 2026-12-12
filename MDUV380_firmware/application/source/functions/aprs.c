@@ -55,6 +55,7 @@
 #if defined(ENABLE_AES)
 #include "crypto/dmr_aes.h"   /* ui8: DMR_AES_CCM -- стан відкладеного PTT-бікона в CCM, не в main RAM */
 #endif
+#include "functions/pos_cells_cfg.h"   /* R132-POSCELLS: POS_CELLS -- координати слотів APRS не діють, позиція -- лише «Локація» (дзеркало активної комірки) */
 #include "functions/dmr_pos_cfg.h"   /* R130-EVBCN: DMR_POS -- TG у QSY і зміна TG = подія (лише користувацька збірка; без нього -- як було) */
 #if defined(DMR_POS)
 #include "functions/tg_watch.h"
@@ -888,7 +889,11 @@ static bool aprsSendPacket(CodeplugAPRSConfig_t *config, aprsBeaconingLocation_t
 #endif
 	AX_TR(403);   /* позивний готовий */
 
+#if defined(POS_CELLS)
+	bool usePosition = false;   /* R132-POSCELLS: координати профілю й прапорець USE_POSITION ігноруються (старі кодплаги теж) -- позиція лише з «Локації» */
+#else
 	bool usePosition = (aprsConfig->flags & CODEPLUG_APRS_CONFIG_FLAG_USE_POSITION);
+#endif
 	if (usePosition)
 	{
 		uint32_t lat24bits, lon24bits;
@@ -1355,6 +1360,7 @@ static double aprsGetFixedPositionLatitude(void)
 	}
 	else
 	{
+#if !defined(POS_CELLS)   /* R132-POSCELLS: координати слота каналу не діють */
 		if (aprsBeaconingStateEnabled(APRS_BEACONING_STATE_HAS_APRS_CONFIG))
 		{
 			if (aprsBcnData.aprsConfig[APRS_CONFIG_CHANNEL].flags & CODEPLUG_APRS_CONFIG_FLAG_USE_POSITION)
@@ -1368,6 +1374,7 @@ static double aprsGetFixedPositionLatitude(void)
 				return aprsBcnData.fixedLocationLat;
 			}
 		}
+#endif
 
 		// Returns NAN if no position is valid, not even the one stored in the settings.
 		if (settingsLocationIsValid() == false)
@@ -1393,6 +1400,7 @@ static double aprsGetFixedPositionLongitude(void)
 	}
 	else
 	{
+#if !defined(POS_CELLS)   /* R132-POSCELLS */
 		if (aprsBeaconingStateEnabled(APRS_BEACONING_STATE_HAS_APRS_CONFIG))
 		{
 			if (aprsBcnData.aprsConfig[APRS_CONFIG_CHANNEL].flags & CODEPLUG_APRS_CONFIG_FLAG_USE_POSITION)
@@ -1406,6 +1414,7 @@ static double aprsGetFixedPositionLongitude(void)
 				return aprsBcnData.fixedLocationLon;
 			}
 		}
+#endif
 
 		if (settingsLocationIsValid() == false)
 		{

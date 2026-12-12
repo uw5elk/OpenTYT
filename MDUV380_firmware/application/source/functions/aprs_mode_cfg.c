@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "user_interface/languages/aprsmode_ua.h"
+#include "functions/pos_cells_cfg.h"   /* R132-POSCELLS: координати профілів і оверрайд позиції не діють (позиція -- «Локація») */
 
 #define APRSM_MAGIC0      'A'
 #define APRSM_MAGIC1      'M'
@@ -1043,12 +1044,14 @@ void aprsModeDefaultsBuild(aprsModeDefaults_t *d, const aprsModeRawCfg_t *raw, b
 	}
 	d->ambiguity = (uint8_t)((raw->flags & APRSM_RAW_FLAG_AMB_MASK) >> 5);
 	d->flags = (uint8_t)(raw->flags & APRSM_RAW_FLAG_MASK);
+#if !defined(POS_CELLS)   /* R132-POSCELLS: координати профілю й USE_POSITION ігноруються (байти в профілі лишаються як є) */
 	if (raw->flags & APRSM_RAW_FLAG_USE_POSITION)
 	{
 		d->hasPos = true;
 		d->latU = aprsModeFixed24ToMicro(raw->latitude);
 		d->lonU = aprsModeFixed24ToMicro(raw->longitude);
 	}
+#endif
 }
 
 void aprsModeEffective(const aprsModeCfg_t *c, const aprsModeDefaults_t *d, aprsModeEff_t *e)
@@ -1074,6 +1077,15 @@ void aprsModeEffective(const aprsModeCfg_t *c, const aprsModeDefaults_t *d, aprs
 	e->sql = c->sql;
 
 	/* Позиція: широта й довгота можуть бути задані окремо; відсутню беремо з типової. */
+#if defined(POS_CELLS)
+	/* R132-POSCELLS: оверрайд lat/lon з блока «Режиму APRS» (старі кодплаги) ігнорується -- позиція лише з «Локації» (d->hasPos з налаштувань рації) */
+	if (d->hasPos)
+	{
+		e->hasPos = true;
+		e->latU = d->latU;
+		e->lonU = d->lonU;
+	}
+#else
 	bool latOv = ((c->ov & APRSM_OV_LAT) != 0U), lonOv = ((c->ov & APRSM_OV_LON) != 0U);
 	if ((latOv || d->hasPos) && (lonOv || d->hasPos))
 	{
@@ -1081,6 +1093,7 @@ void aprsModeEffective(const aprsModeCfg_t *c, const aprsModeDefaults_t *d, aprs
 		e->latU = latOv ? c->latU : d->latU;
 		e->lonU = lonOv ? c->lonU : d->lonU;
 	}
+#endif
 }
 
 
@@ -1179,6 +1192,9 @@ unsigned aprsModeFold(aprsModeCfg_t *c, aprsModeStore_t *s, const aprsModeDefaul
 	aprsModeRawCfg_t *w = &s->raw;
 	uint16_t ov = (uint16_t)(c->ov & APRSM_OV_ALL & (uint16_t)~APRSM_OV_LEGACY_CALL);
 
+#if defined(POS_CELLS)
+	ov &= (uint16_t)~(APRSM_OV_LAT | APRSM_OV_LON);   /* R132-POSCELLS: старий оверрайд позиції НЕ згортається в профіль і не стирається з блока (байти лишаються як є) */
+#endif
 	if (ov == 0U)
 	{
 		return 0U;

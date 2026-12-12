@@ -17,6 +17,7 @@
 #include "functions/aprs_rx.h"
 #include "functions/codeplug.h"
 #include "functions/settings.h"
+#include "functions/pos_cells_cfg.h"   /* R132-POSCELLS: aprsModeOwnPositionAny -- лише «Локація» (дзеркало активної комірки) */
 #include "functions/trx.h"
 #include "functions/ticks.h"
 #include "functions/sound.h"
@@ -1687,6 +1688,27 @@ bool aprsModeOwnInfo(char call[8], uint8_t *ssid, bool *hasPos, int32_t *latU, i
  * aprsModeEffective(): оверрайд широти/довготи з блоку «Режиму APRS» (CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG) -> позиція конфігу APRS кодплага
  * (слот каналу або №1, лише з прапорцем «використовувати позицію») -> позиція з налаштувань рації. false -- позиції нема ніде.
  * Без RAM: усе на стеку (блок 72 Б + розібраний блок + слот 64 Б) -- виміряно -fstack-usage, див. STATUS.md (R127). */
+#if defined(POS_CELLS)
+/* R132-POSCELLS: позиція -- лише дзеркало активної комірки (стокова «Локація»); оверрайд «Режиму APRS» і координати профілів не діють. Сигнатуру збережено (dmr_pos.c, dmr_ta_pos.c). */
+bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU)
+{
+	double la, lo;
+
+	if (settingsLocationIsValid() == false)
+	{
+		return false;
+	}
+	la = settingsLocationGetLatitude();
+	lo = settingsLocationGetLongitude();
+	if (isnan(la) || isnan(lo))
+	{
+		return false;
+	}
+	*latU = (int32_t)(la * 1000000.0 + ((la >= 0.0) ? 0.5 : -0.5));
+	*lonU = (int32_t)(lo * 1000000.0 + ((lo >= 0.0) ? 0.5 : -0.5));
+	return true;
+}
+#else
 bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU)
 {
 	uint8_t blk[APRSM_BLOCK_LEN];
@@ -1740,5 +1762,6 @@ bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU)
 	*lonU = lonOv ? c.lonU : dLon;
 	return true;
 }
+#endif /* POS_CELLS */
 
 #endif /* APRS_RX */
