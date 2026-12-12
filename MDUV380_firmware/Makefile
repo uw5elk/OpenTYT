@@ -136,6 +136,11 @@ ifeq ($(ENABLE_POS_CELLS),1)
 DEFS += -DENABLE_POS_CELLS
 endif
 
+# R139-MENUGRID: головне меню плитками 4x2 замість списку (menuDisplayMenuList.c, menu_grid.h). Лише MENU_MAIN_MENU; без прапорця -- список, як був.
+ifeq ($(ENABLE_MENU_GRID),1)
+DEFS += -DENABLE_MENU_GRID
+endif
+
 # Українська мова інтерфейсу: окремий кириличний шрифт (HX8353E_charset_UA.h)
 # + скомпільований у прошивку ukrainian.h замість "User"-слоту, що звично
 # пишеться CPS. Той самий підхід, що й LANGUAGE_BUILD_JAPANESE. Стандартний

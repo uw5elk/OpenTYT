@@ -224,7 +224,8 @@ def test_ready_sets():
     check(th.preview_items_covered() == set(th.KEYS), "T3: перегляд малює кожен із 32 елементів теми (бракує: %r)" % (sorted(set(th.KEYS) - th.preview_items_covered()),))
     for skey, _t in th.preview_screens():
         d = th.render_preview(skey)
-        check(len(d.px) == th.SCREEN_W * th.SCREEN_H and max(d.px) < th.ITEM_COUNT, "T3: %s: буфер 160x128, індекси елементів у межах 0..31" % skey)
+        check(len(d.px) == th.SCREEN_W * th.SCREEN_H and all(i < th.ITEM_COUNT or i >= 64 for i in d.px),     # 64+ -- фіксовані кольори плиток (R139)
+              "T3: %s: буфер 160x128, індекси елементів у межах 0..31" % skey)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -552,7 +553,7 @@ def test_gui():
         check(p.colors["night"] == th.stock_colors("night") and p.touched["night"], "T2: «Скинути до стокової» повертає значення прошивки (і позначає як незаписане)")
         p.screen_combo.current([k for k, _t in p._screens].index("menu"))
         p._on_screen_change()
-        check(th.INDEX["BG_MENU_ITEM_SELECTED"] in set(p._display.px), "T3: перемикач екранів: у меню є виділений пункт")
+        check(th.INDEX["FG_DEFAULT"] in set(p._display.px) and max(p._display.px) >= 64, "T3: перемикач екранів: меню намальоване плитками (R139)")
 
         # файл: зберегти -> змінити -> завантажити -> те саме
         p.apply_set("night_red")

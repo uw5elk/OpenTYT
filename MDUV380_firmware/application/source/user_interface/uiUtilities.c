@@ -38,6 +38,7 @@
 #include "functions/roaming_gate.h"   /* R74: ROAMING_EFFECTIVE() */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
+#include "user_interface/menu_grid.h"
 #include "functions/dmr_data.h"   /* R127-FIX2: dmrDataTxBusy() -- передача даних не рахується «передачею» для екрана */
 #include "user_interface/uiLocalisation.h"
 #include "hardware/SPI_Flash.h"
@@ -5902,5 +5903,62 @@ void uiDrawTickMark(int16_t cx, int16_t cy, themeItem_t fg, bool focused)
 		displayDrawLine((int16_t)(cx + 2), (int16_t)(cy + 11 + k), (int16_t)(cx + 7), (int16_t)(cy + 5 + k), true);
 	}
 	displayThemeResetToDefault();
+}
+#endif
+
+#if defined(MENU_GRID_ENABLED)
+/* R139-MENUGRID: статус-рядок головного меню плитками (y=0..15): час зліва, сигнал і заряд справа. Джерела ті самі, що в
+ * uiUtilityRenderHeader(): годинник із часовим поясом, заряд у % або вольтах за «Дисплеєм», блимання при низькому заряді.
+ * Саму шапку тут не викликано: вона малює режим, потужність, CC і S-метр, а годинник ставить справа. Нічого на LCD не
+ * виштовхує -- це робить викликач. */
+void uiUtilityRenderMenuStatus(void)
+{
+	const int16_t textY = 4;
+	const int16_t barsBaseY = 12;
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	struct tm now;
+	time_t_custom t = uiDataGlobal.dateTimeSecs + ((nonVolatileSettings.timezone & 0x80) ? ((nonVolatileSettings.timezone & 0x7F) - 64) * (15 * 60) : 0);
+	int rssi = trxGetRSSIdBm(RADIO_DEVICE_PRIMARY);
+	int level = 0;
+	int16_t batteryX;
+
+	displayThemeResetToDefault();
+	displayFillRect(0, 0, DISPLAY_SIZE_X, MENU_GRID_STATUS_HEIGHT, true);
+
+	gmtime_r_Custom(&t, &now);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%02u%c%02u", now.tm_hour, (((now.tm_sec % 2) == 0) ? ':' : ' '), now.tm_min);
+	displayPrintAt(2, textY, buffer, FONT_SIZE_2);
+
+	if (settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
+	{
+		int volts, mvolts;
+
+		getBatteryVoltage(&volts, &mvolts);
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d.%dV", volts, mvolts);
+	}
+	else
+	{
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%%", getBatteryPercentage());
+	}
+
+	batteryX = (int16_t)(DISPLAY_SIZE_X - 2 - (strlen(buffer) * 6));
+	if ((batteryIsLowWarning() == false) || ((now.tm_sec % 2) == 0))
+	{
+		displayPrintAt(batteryX, textY, buffer, FONT_SIZE_1_BOLD);
+	}
+
+	// Сигнал: 4 стовпчики на діапазоні S0..S9; незаповнений -- риска внизу
+	if (rssi > SMETER_S0)
+	{
+		level = (((rssi - SMETER_S0) * 4) / (SMETER_S9 - SMETER_S0));
+		level = SAFE_MIN(level, 4);
+	}
+
+	for (int i = 0; i < 4; i++)
+	{
+		int16_t h = ((i < level) ? (int16_t)(3 + (i * 2)) : 1);
+
+		displayFillRect((int16_t)(batteryX - 20 + (i * 4)), (int16_t)(barsBaseY - h), 3, h, false);
+	}
 }
 #endif

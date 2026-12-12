@@ -31,6 +31,9 @@ _FONT_TABLE = {FONT_1: _fd.FONT_6X8, FONT_1_BOLD: _fd.FONT_6X8_BOLD, FONT_2: _fd
 
 ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT = 0, 1, 2
 
+# R139-MENUGRID: кольори ПОЗА темою (плитки головного меню). Пікселі з індексом >= FIXED_BASE -- не елементи теми: колір береться з Display.fixed.
+FIXED_BASE = 64
+
 # Індекси елементів теми за ключем (без префікса THEME_ITEM_).
 IT = dict(te.INDEX)
 
@@ -96,7 +99,14 @@ class Display:
         self.px = bytearray(W * H)
         self.fg = IT["FG_DEFAULT"]
         self.bg = IT["BG"]
+        self.fixed = []                                          # RGB888 фіксованих кольорів; індекс пікселя = FIXED_BASE + номер
         self.clear_buf()
+
+    def fixed_colour(self, rgb888):
+        """displayConvertRGB888ToNative(): «колір» поза темою. Повертає псевдоіндекс для theme_apply()."""
+        if rgb888 not in self.fixed:
+            self.fixed.append(rgb888)
+        return FIXED_BASE + self.fixed.index(rgb888)
 
     # --- тема --------------------------------------------------------------------------------------------------------------------------
     def theme_apply(self, fg, bg=NONE):
@@ -388,9 +398,17 @@ def palette(colors):
     return [te.to_hex(c) for c in colors]
 
 
+def _colour_map(display, colors):
+    """{індекс пікселя: RGB888, яким його покаже екран (після квантування в RGB565)}."""
+    out = {i: te.rgb565_to_888(c) for i, c in enumerate(colors)}
+    for k, rgb in enumerate(display.fixed):
+        out[FIXED_BASE + k] = te.rgb565_to_888(te.rgb888_to_565(rgb))
+    return out
+
+
 def render_rows(display, colors):
     """[рядок '{#rrggbb #rrggbb ...}', ...] для tk.PhotoImage.put -- по одному на рядок екрана."""
-    pal = palette(colors)
+    pal = {i: "#%06X" % v for i, v in _colour_map(display, colors).items()}
     out = []
     px = display.px
     for y in range(H):
@@ -401,10 +419,7 @@ def render_rows(display, colors):
 
 def render_rgb(display, colors):
     """bytes RGB (W*H*3) -- для тестів і для збереження в PNG/PPM."""
-    pal = []
-    for c in colors:
-        v = te.rgb565_to_888(c)
-        pal.append(bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255)))
+    pal = {i: bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255)) for i, v in _colour_map(display, colors).items()}
     return b"".join(pal[i] for i in display.px)
 
 
@@ -419,7 +434,7 @@ def hit_item(display, x, y):
     """Елемент для клацання: сам піксель, а якщо це загальне ТЛО -- то найчастіший інший елемент у сусідніх 8 пікселях (щоб тонкий текст
     можна було влучити; рамки по периметру тла від цього не страждають, бо там сусідами теж ТЛО)."""
     it = pixel_item(display, x, y)
-    if it is None:
+    if it is None or it >= FIXED_BASE:                  # фіксований колір (плитка меню) -- не елемент теми
         return None
     if it != IT["BG"]:
         return it
@@ -427,7 +442,7 @@ def hit_item(display, x, y):
     for dy in (-1, 0, 1):
         for dx in (-1, 0, 1):
             o = pixel_item(display, x + dx, y + dy)
-            if o is not None and o != IT["BG"]:
+            if o is not None and o != IT["BG"] and o < FIXED_BASE:
                 seen[o] = seen.get(o, 0) + 1
     if seen:
         return max(seen.items(), key=lambda kv: (kv[1], -kv[0]))[0]
@@ -435,8 +450,8 @@ def hit_item(display, x, y):
 
 
 def items_present(display):
-    """Множина елементів теми, що реально з'явилися на екрані."""
-    return set(display.px)
+    """Множина елементів теми, що реально з'явилися на екрані (фіксовані кольори сюди не входять)."""
+    return {i for i in set(display.px) if i < FIXED_BASE}
 
 
 def write_ppm(path, display, colors, scale=1):

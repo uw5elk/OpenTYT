@@ -20,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import screen_sim as sim                       # noqa: E402
+import menu_grid_icons_data as mgi            # noqa: E402
 from screen_sim import (IT, NONE, FONT_1, FONT_1_BOLD, FONT_2, FONT_3, FONT_4,       # noqa: E402,F401
                         ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT)
 
@@ -62,14 +63,26 @@ UA = {
     "error": "ПОМИЛКА", "timeout": "ТАЙМАУТ", "tg_entry": "Ввід TG", "key_long": "Довгий нат.", "key_repeat": "Повт. клав.", "auto_lock": "Автоблок.",
     "hotspot_mode": "Hotspot", "temperature_calibration": "Кор.темп.", "battery_calibration": "Кор. акум.", "eco_level": "Рівень Eco",
     "off": "Off", "celcius": "°C", "maximum": "Макс", "radio_options": "Опції рації", "display_options": "Дисплей",
-    "radio_info": "Параметри", "aprs_options": "APRS", "rx_only": "Тільки RX", "symbols": "NSEW",
+    "radio_info": "Параметри", "aprs_options": "APRS", "cp_channels": "Канали", "rx_only": "Тільки RX", "symbols": "NSEW",
 }
 # Рядки, що не є полями stringsTable_t: #define у languages/slogans_ua.h та languages/txerr_ua.h.
 SLOGAN_POWER_ON = "СЛАВА УКРАЇНІ!"
 TXERR_RPT_LINE1, TXERR_RPT_LINE2 = "Ретранслятор", "не відповідає"
-# Головне меню (mainMenuItems[] в українській збірці з APRS, AES і DMR-даними; пункт «RSSI» там прибрано, пункт «GPS» теж: FORK_NO_GPS_MENU в applicationMain.h). Поле stringsTable_t за номером пункту.
-MAIN_MENU_FIELDS = ("zone", "contacts", "channel_details", "firmware_info", "options", "last_heard", "radio_info", "satellite",
-                    "messages", "aprs_options", "remote_control")
+# Головне меню (mainMenuItems[] в українській збірці CI, плитки R139-MENUGRID): (поле stringsTable_t або None, рядок із окремого мовного заголовка або None,
+# значок із menu_grid_icons.txt, колір плитки RGB888 -- menuGridStyles[] у menuDisplayMenuList.c). Порядок -- як у прошивці.
+MAIN_MENU_TILES = (
+    ("zone", None, "zone", 0x28AADC), ("cp_channels", None, "channels", 0x28AA50), ("contacts", None, "contacts", 0x146EE6),
+    ("options", None, "settings", 0x787D87), ("last_heard", None, "last_heard", 0xF09100), ("radio_info", None, "radio_info", 0x5A5AC8),
+    ("satellite", None, "satellite", 0xE15032), ("messages", None, "sms", 0xA55ADC), ("aprs_options", None, "aprs", 0x28B48C),
+    ("remote_control", None, "rctl", 0xC83C3C), (None, "Роумінг", "roam", 0x2896A0), (None, "Списки прийому", "rxgroups", 0x8C6E50),
+    (None, "Тон-відгук", "tone", 0xD2508C),
+)
+MAIN_MENU_FIELDS = tuple(f for f, _t, _i, _c in MAIN_MENU_TILES if f is not None)
+# Геометрія плиток (menu_grid.h; звіряє test_r139menugrid).
+GRID = {
+    "COLUMNS": 4, "ROWS": 2, "STATUS_HEIGHT": 16, "TILE": 32, "TILE_RADIUS": 5, "X": 4, "X_STEP": 40, "Y": 19, "Y_STEP": 39, "ICON_OFFSET": 4,
+    "FRAME": 2, "FRAME_GAP": 1, "NAME_Y": 98, "DOTS_Y": 120, "DOT": 4, "DOT_STEP": 8,
+}
 # Меню «Загальні опції»: перші 7 пунктів (enum GENERAL_OPTIONS_MENU_* у menuGeneralOptions.c для MDUV380): ліва частина -- поле, права -- значення при
 # заводських налаштуваннях (settings.c: keypadTimerLong 5, keypadTimerRepeat 3, autolockTimer 0, hotspotType 0, temperatureCalibration 0, batteryCalibration 5, ecoLevel 1).
 GENERAL_OPTIONS_ROWS = (("key_long", "0.5s"), ("key_repeat", "0.3s"), ("auto_lock", "off"), ("hotspot_mode", "off"),
@@ -88,7 +101,7 @@ NOT_MODELLED = (
 # Приклад даних (вигадані; на рації будуть свої).
 SAMPLE = {
     "battery_pct": 87, "power": "1W", "cc": 1, "ts": 2,
-    "rssi_idle": -118, "rssi_rx": -85, "mic_bar": 70, "tx_secs": 12,
+    "clock": "12:45", "menu_index": 3, "rssi_idle": -118, "rssi_rx": -85, "mic_bar": 70, "tx_secs": 12,
     "zone": "Київ", "channel_no": 3, "channel": "Київ R1", "contact": "Україна", "talkgroup": "Україна",
     "callsign": "UR1AAA", "caller_rest": "Ivan",
     "rx_freq": 145600000 // 10, "tx_freq": 145000000 // 10,       # 10 Гц одиниці не потрібні: див. freq_text, частота подається у форматі «МГц.5 знаків»
@@ -386,21 +399,62 @@ def menu_display_entry(d, loop_offset, focused, text, opt_start, fg, fg_opt, bg)
     d.theme_reset()
 
 
+def draw_menu_status(d, st):
+    """uiUtilityRenderMenuStatus() (uiUtilities.c): час зліва, сигнал і заряд справа."""
+    d.theme_reset()
+    d.fill_rect(0, 0, sim.W, GRID["STATUS_HEIGHT"], True)
+    d.print_at(2, 4, st["clock"], FONT_2)
+    text = "%d%%" % st["battery_pct"]
+    bx = sim.W - 2 - len(text) * 6
+    d.print_at(bx, 4, text, FONT_1_BOLD)
+    s0, s9, rssi = L["SMETER_S0"], L["SMETER_S9"], st["rssi_idle"]
+    level = min(((rssi - s0) * 4) // (s9 - s0), 4) if rssi > s0 else 0
+    for i in range(4):
+        h = 3 + i * 2 if i < level else 1
+        d.fill_rect(bx - 20 + i * 4, 12 - h, 3, h, False)
+
+
+def draw_menu_tile(d, num, selected):
+    """drawGridTile() (menuDisplayMenuList.c)."""
+    g = GRID
+    cell = num % (g["COLUMNS"] * g["ROWS"])
+    x = g["X"] + (cell % g["COLUMNS"]) * g["X_STEP"]
+    y = g["Y"] + (cell // g["COLUMNS"]) * g["Y_STEP"]
+    _f, _t, icon, rgb = MAIN_MENU_TILES[num]
+    t, r = g["TILE"], g["TILE_RADIUS"]
+    d.theme_reset()
+    if selected:
+        outer, inner = g["FRAME"] + g["FRAME_GAP"], g["FRAME_GAP"]
+        d.fill_round_rect(x - outer, y - outer, t + 2 * outer, t + 2 * outer, r + outer, True)
+        d.fill_round_rect(x - inner, y - inner, t + 2 * inner, t + 2 * inner, r + inner, False)
+    tile = d.fixed_colour(rgb)
+    d.theme_apply(tile, _it("BG"))
+    d.fill_round_rect(x, y, t, t, r, True)
+    d.theme_apply(d.fixed_colour(0xFFFFFF), tile)
+    d.draw_xbitmap(x + g["ICON_OFFSET"], y + g["ICON_OFFSET"], mgi.ICONS[icon], mgi.ICON_SIZE, mgi.ICON_SIZE, True)
+    d.theme_reset()
+
+
 def scr_menu(d, st):
-    """Головне меню: updateScreen() у menuDisplayMenuList.c. Виділений пункт -- «Налаштування»."""
-    names = [UA[k] for k in MAIN_MENU_FIELDS]
-    current = MAIN_MENU_FIELDS.index("options")
+    """Головне меню плитками (R139-MENUGRID): updateGridScreen() у menuDisplayMenuList.c. Типово вибрано «Налаштування»; st["menu_index"] -- інший пункт."""
+    g = GRID
+    per_page = g["COLUMNS"] * g["ROWS"]
+    n = len(MAIN_MENU_TILES)
+    current = st.get("menu_index", 3)
+    page, pages = current // per_page, (n + per_page - 1) // per_page
     d.theme_reset()
     d.clear_buf()
-    menu_display_title(d, UA["menu"])
-    a, b = menu_iteration_range()
-    for i in range(a, b + 1):
-        m = menu_get_offset(len(names), i, current)
-        if m == MENU_OFFSET_BEFORE_FIRST_ENTRY:
-            continue
-        if m == MENU_OFFSET_AFTER_LAST_ENTRY:
-            break
-        menu_display_entry(d, i, m == current, names[m], 0, _it("FG_MENU_ITEM"), NONE, _it("BG"))
+    draw_menu_status(d, st)
+    for num in range(page * per_page, min(n, (page + 1) * per_page)):
+        draw_menu_tile(d, num, num == current)
+    field, text, _i, _c = MAIN_MENU_TILES[current]
+    d.print_centered(g["NAME_Y"], UA[field] if field else text, FONT_3)
+    for p in range(pages):
+        x = (sim.W - ((pages - 1) * g["DOT_STEP"] + g["DOT"])) // 2 + p * g["DOT_STEP"]
+        if p == page:
+            d.fill_rect(x, g["DOTS_Y"], g["DOT"], g["DOT"], False)
+        else:
+            d.draw_rect(x, g["DOTS_Y"], g["DOT"], g["DOT"], True)
 
 
 def scr_options(d, st):

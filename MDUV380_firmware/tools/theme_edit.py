@@ -476,9 +476,10 @@ def render_preview(screen, colors=None):
 
 def preview_items_covered():
     """Усі елементи теми, що трапляються хоч на одному екрані передпоказу (тест вимагає, щоб це були всі 32)."""
+    import screen_sim as sim
     seen = set()
     for key, _t in preview_screens():
-        for i in set(render_preview(key).px):
+        for i in sim.items_present(render_preview(key)):      # R139: плитки меню мають кольори поза темою
             seen.add(KEYS[i])
     return seen
 

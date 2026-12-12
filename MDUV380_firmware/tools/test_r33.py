@@ -420,13 +420,13 @@ def test_language():
     # порядок пунктів меню у прошивці: «Параметри» тощо -- за номером рядка у mainMenuItems
     ms = open(os.path.join(APP, "source", "user_interface", "menuSystem.c"), encoding="utf-8", errors="replace").read()
     block = ms[ms.index("const menuItemNewData_t mainMenuItems[]"): ms.index("const menuItemsList_t menuDataMainMenu")]
-    for must in ("MENU_ZONE_LIST", "MENU_CONTACTS_MENU", "MENU_CHANNEL_DETAILS", "MENU_FIRMWARE_INFO", "MENU_OPTIONS", "MENU_LAST_HEARD", "MENU_RADIO_INFOS", "MENU_SATELLITE",
-                 "MENU_MESSAGES", "MENU_APRS_HUB", "MENU_RCTL_REMOTE"):
+    ids = ("MENU_ZONE_LIST", "MENU_CODEPLUG_CHANNELS", "MENU_CONTACTS_MENU", "MENU_OPTIONS", "MENU_LAST_HEARD", "MENU_RADIO_INFOS", "MENU_SATELLITE",
+           "MENU_MESSAGES", "MENU_APRS_HUB", "MENU_RCTL_REMOTE", "MENU_ROAM", "MENU_RXGROUPS", "MENU_TONE_REPLY")
+    for must in ids:
         check(must in block, "Z5/мова: %s є в mainMenuItems[]" % must)
-    order = [block.index(x) for x in ("MENU_ZONE_LIST", "MENU_CONTACTS_MENU", "MENU_CHANNEL_DETAILS", "MENU_FIRMWARE_INFO", "MENU_OPTIONS", "MENU_LAST_HEARD", "MENU_RADIO_INFOS",
-                                      "MENU_SATELLITE", "MENU_MESSAGES", "MENU_APRS_HUB", "MENU_RCTL_REMOTE")]
+    order = [block.index(x) for x in ids]
     check(order == sorted(order), "Z5/мова: порядок пунктів головного меню в передпоказі збігається з прошивкою")
-    check(len(sv.MAIN_MENU_FIELDS) == 11 and "gps" not in sv.MAIN_MENU_FIELDS, "Z5/мова: у меню передпоказу 11 пунктів і нема GPS")
+    check(len(sv.MAIN_MENU_TILES) == len(ids) and "gps" not in sv.MAIN_MENU_FIELDS, "Z5/мова: у меню передпоказу 13 пунктів і нема GPS")
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -439,7 +439,7 @@ EXPECTED_ITEMS = {          # які елементи теми мусить мі
     "transmit": {"BG", "BG_HEADER_TEXT", "FG_HEADER_TEXT", "FG_RSSI_BAR", "FG_CHANNEL_NAME", "FG_CHANNEL_CONTACT", "FG_TX_COUNTER"},
     "tx_error": {"BG", "BG_NOTIFICATION", "FG_DECORATION", "FG_ERROR_NOTIFICATION"},
     "tx_timeout": {"BG", "BG_NOTIFICATION", "FG_DECORATION", "FG_WARNING_NOTIFICATION"},
-    "menu": {"BG", "BG_MENU_NAME", "FG_MENU_NAME", "FG_MENU_ITEM", "BG_MENU_ITEM_SELECTED", "FG_DECORATION"},
+    "menu": {"BG", "FG_DEFAULT"},            # R139-MENUGRID: плитки (їхні кольори -- поза темою), рамка й назва -- FG_DEFAULT
     "options": {"BG", "BG_MENU_NAME", "FG_MENU_NAME", "FG_MENU_ITEM", "BG_MENU_ITEM_SELECTED", "FG_OPTIONS_VALUE", "FG_DECORATION"},
     "input": {"BG", "BG_MENU_NAME", "FG_MENU_NAME", "FG_TEXT_INPUT", "FG_DECORATION"},
     "notification": {"BG", "BG_HEADER_TEXT", "FG_HEADER_TEXT", "BG_NOTIFICATION", "FG_NOTIFICATION", "FG_CHANNEL_CONTACT", "FG_ZONE_NAME", "FG_GPS_COLOUR", "FG_DECORATION"},
@@ -473,10 +473,13 @@ def test_screens():
         check(got == EXPECTED_ITEMS[key], "Z5 (%s): елементи теми на екрані: зайві %s, бракує %s" % (key, sorted(got - EXPECTED_ITEMS[key]), sorted(EXPECTED_ITEMS[key] - got)))
         # кожен піксель має колір СВОГО елемента зі списку
         rgb = sim.render_rgb(d, pal)
-        rgbpal = []
-        for c in pal:
+        rgbpal = {}
+        for n, c in enumerate(pal):
             v = th.rgb565_to_888(c)
-            rgbpal.append(bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255)))
+            rgbpal[n] = bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255))
+        for n, fixed in enumerate(d.fixed):                       # R139: фіксовані кольори плиток -- після квантування в RGB565
+            v = th.rgb565_to_888(th.rgb888_to_565(fixed))
+            rgbpal[sim.FIXED_BASE + n] = bytes(((v >> 16) & 255, (v >> 8) & 255, v & 255))
         ok = all(rgb[i * 3:i * 3 + 3] == rgbpal[d.px[i]] for i in range(0, sim.W * sim.H, 7))
         check(ok, "Z5 (%s): колір кожного пікселя -- колір його елемента з палітри" % key)
         # змінюємо колір одного елемента: змінитись мають РІВНО його пікселі
@@ -492,19 +495,19 @@ def test_screens():
         n_bad = 0
         for i in range(0, sim.W * sim.H, 5):
             x, y = i % sim.W, i // sim.W
-            if d.px[i] != IT("BG") and sim.hit_item(d, x, y) != d.px[i]:
+            if d.px[i] != IT("BG") and d.px[i] < sim.FIXED_BASE and sim.hit_item(d, x, y) != d.px[i]:
                 n_bad += 1
         check(n_bad == 0, "Z5 (%s): hit_item на пікселях елемента повертає цей елемент (хибних: %d)" % (key, n_bad))
     check(covered == set(th.KEYS), "Z5: усі 32 елементи теми видно хоч на одному екрані; бракує %s" % sorted(set(th.KEYS) - covered))
     check(th.preview_items_covered() == set(th.KEYS), "Z5: theme_edit.preview_items_covered() -- усі 32")
     # --- конкретні місця (координати з LAYOUT) ---
     L = sv.LAYOUT
-    d = sv.render("menu")
+    d = sv.render("options")                           # R139: головне меню -- плитки, смугу списку перевіряємо на «Параметрах»
     hl = L["DISPLAY_Y_POS_MENU_ENTRY_HIGHLIGHT"]
     check(IT("BG_MENU_ITEM_SELECTED") in {d.px[(hl + 2) * sim.W + x] for x in range(0, sim.W)} and
-          "BG_MENU_ITEM_SELECTED" in box_items(d, 20, hl + 1, 100, 6), "Z5 (menu): смуга вибраного пункту починається на y = %d (DISPLAY_Y_POS_MENU_ENTRY_HIGHLIGHT)" % hl)
-    check("BG_MENU_ITEM_SELECTED" not in box_items(d, 0, hl - 4, sim.W, 3), "Z5 (menu): над смугою вибраного пункту її кольору нема")
-    check(box_items(d, 0, 0, sim.W, 3) == {"BG_MENU_NAME"}, "Z5 (menu): заголовок меню -- суцільний BG_MENU_NAME угорі")
+          "BG_MENU_ITEM_SELECTED" in box_items(d, 20, hl + 1, 100, 6), "Z5 (options): смуга вибраного пункту починається на y = %d (DISPLAY_Y_POS_MENU_ENTRY_HIGHLIGHT)" % hl)
+    check("BG_MENU_ITEM_SELECTED" not in box_items(d, 0, hl - 4, sim.W, 3), "Z5 (options): над смугою вибраного пункту її кольору нема")
+    check(box_items(d, 0, 0, sim.W, 3) == {"BG_MENU_NAME"}, "Z5 (options): заголовок меню -- суцільний BG_MENU_NAME угорі")
     d = sv.render("channel")
     check("BG_HEADER_TEXT" in box_items(d, 0, 0, sim.W, 2), "Z5 (channel): верхня смуга шапки -- BG_HEADER_TEXT")
     zy = L["DISPLAY_Y_POS_ZONE"]

@@ -29,12 +29,20 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
+#include "user_interface/menu_grid.h"
 
 #if defined(ENABLE_ROAM_RETRY)
 #include "user_interface/roam_ui.h"   // R59: назва пункту «Роумінг» (ROAM_MENU_NAME) -- не з stringsTable_t
 #endif
 #if defined(TONE_REPLY_ENABLED)
 #include "user_interface/languages/tonereply_ua.h"   // R100: назва пункту «Тон-відгук» (TONEREPLY_MAIN) -- не з stringsTable_t
+#endif
+
+#if defined(MENU_GRID_ENABLED)
+#include "user_interface/menu_grid_icons.h"
+
+static void updateGridScreen(bool isFirstRun);
+static void refreshGridStatus(bool force);
 #endif
 
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
@@ -120,12 +128,215 @@ menuStatus_t menuDisplayMenuList(uiEvent_t *ev, bool isFirstRun)
 		{
 			handleEvent(ev);
 		}
+#if defined(MENU_GRID_ENABLED)
+		else if (menuSystemGetCurrentMenuNumber() == MENU_MAIN_MENU)
+		{
+			refreshGridStatus(false);   // R139: годинник, сигнал і заряд живі, поки меню відкрите
+		}
+#endif
 	}
 	return menuDisplayListExitCode;
 }
 
+#if defined(MENU_GRID_ENABLED)
+/* R139-MENUGRID: значок і фіксований колір (RGB888) плитки за ID меню. Пункт, якого тут нема (інший набір прапорців),
+ * дістає запасний значок і сірий колір. */
+typedef struct
+{
+	int16_t  menuNum;
+	uint8_t  icon;
+	uint32_t rgb;
+} menuGridStyle_t;
+
+#define MENU_GRID_OTHER_RGB  0x808080U
+
+static const menuGridStyle_t menuGridStyles[] =
+{
+	{ MENU_ZONE_LIST,          MENU_GRID_ICON_ZONE,       0x28AADCU },
+#if defined(CODEPLUG_MENU_ENABLED)
+	{ MENU_CODEPLUG_CHANNELS,  MENU_GRID_ICON_CHANNELS,   0x28AA50U },
+#endif
+	{ MENU_CONTACTS_MENU,      MENU_GRID_ICON_CONTACTS,   0x146EE6U },
+	{ MENU_OPTIONS,            MENU_GRID_ICON_SETTINGS,   0x787D87U },
+	{ MENU_LAST_HEARD,         MENU_GRID_ICON_LAST_HEARD, 0xF09100U },
+	{ MENU_RADIO_INFOS,        MENU_GRID_ICON_RADIO_INFO, 0x5A5AC8U },
+	{ MENU_SATELLITE,          MENU_GRID_ICON_SATELLITE,  0xE15032U },
+#if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
+	{ MENU_MESSAGES,           MENU_GRID_ICON_SMS,        0xA55ADCU },
+#endif
+#if defined(APRS_RX)
+	{ MENU_APRS_HUB,           MENU_GRID_ICON_APRS,       0x28B48CU },
+#endif
+#if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
+	{ MENU_RCTL_REMOTE,        MENU_GRID_ICON_RCTL,       0xC83C3CU },
+#endif
+#if defined(ENABLE_ROAM_RETRY)
+	{ MENU_ROAM,               MENU_GRID_ICON_ROAM,       0x2896A0U },
+#endif
+#if defined(RXGROUP_UI_ENABLED)
+	{ MENU_RXGROUPS,           MENU_GRID_ICON_RXGROUPS,   0x8C6E50U },
+#endif
+#if defined(TONE_REPLY_ENABLED)
+	{ MENU_TONE_REPLY,         MENU_GRID_ICON_TONE,       0xD2508CU },
+#endif
+};
+
+/* Назва пункту й чи є в нього голосова підказка: «Роумінг», «Списки прийому» і «Тон-відгук» -- тексти не з мовної таблиці,
+ * підказку за вказівником для них додати не можна (ті самі винятки, що в списку нижче). */
+static const char *gridItemName(int mNum, bool *hasPrompt)
+{
+	int menuNum = menuDataGlobal.currentMenuList[mNum].menuNum;
+
+	UNUSED_PARAMETER(menuNum);
+	*hasPrompt = false;
+
+#if defined(ENABLE_ROAM_RETRY)
+	if (menuNum == MENU_ROAM)
+	{
+		return ROAM_MENU_NAME;
+	}
+#endif
+#if defined(RXGROUP_UI_ENABLED)
+	if (menuNum == MENU_RXGROUPS)
+	{
+		return RXG_MENU_NAME;
+	}
+#endif
+#if defined(TONE_REPLY_ENABLED)
+	if (menuNum == MENU_TONE_REPLY)
+	{
+		return TONEREPLY_MAIN;
+	}
+#endif
+	*hasPrompt = true;
+	return (currentLanguage->LANGUAGE_NAME + (menuDataGlobal.currentMenuList[mNum].stringOffset * LANGUAGE_TEXTS_LENGTH));
+}
+
+static void drawGridTile(int mNum, bool selected)
+{
+	int x = menuGridCellX(menuGridCellOf(mNum));
+	int y = menuGridCellY(menuGridCellOf(mNum));
+	int menuNum = menuDataGlobal.currentMenuList[mNum].menuNum;
+	uint8_t icon = MENU_GRID_ICON_OTHER;
+	uint32_t rgb = MENU_GRID_OTHER_RGB;
+	uint16_t fg, bg, tile;
+
+	for (size_t i = 0; i < (sizeof(menuGridStyles) / sizeof(menuGridStyles[0])); i++)
+	{
+		if (menuGridStyles[i].menuNum == menuNum)
+		{
+			icon = menuGridStyles[i].icon;
+			rgb = menuGridStyles[i].rgb;
+			break;
+		}
+	}
+
+	displayThemeResetToDefault();
+	displayGetForegroundAndBackgroundColours(&fg, &bg);
+	tile = displayConvertRGB888ToNative(rgb);
+
+	if (selected)
+	{
+		// Рамка -- кольором тексту теми: на темній це білий, на світлій -- темний (білу там не було б видно)
+		const int outer = MENU_GRID_FRAME + MENU_GRID_FRAME_GAP;
+		const int inner = MENU_GRID_FRAME_GAP;
+
+		displayFillRoundRect(x - outer, y - outer, MENU_GRID_TILE + (2 * outer), MENU_GRID_TILE + (2 * outer), MENU_GRID_TILE_RADIUS + outer, true);
+		displayFillRoundRect(x - inner, y - inner, MENU_GRID_TILE + (2 * inner), MENU_GRID_TILE + (2 * inner), MENU_GRID_TILE_RADIUS + inner, false);
+	}
+
+	displaySetForegroundAndBackgroundColours(tile, bg);
+	displayFillRoundRect(x, y, MENU_GRID_TILE, MENU_GRID_TILE, MENU_GRID_TILE_RADIUS, true);
+	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(0xFFFFFFU), tile);
+	displayDrawXBitmap(x + MENU_GRID_ICON_OFFSET, y + MENU_GRID_ICON_OFFSET, menuGridIcons[icon], MENU_GRID_ICON_SIZE, MENU_GRID_ICON_SIZE, true);
+	displayThemeResetToDefault();
+}
+
+static void updateGridScreen(bool isFirstRun)
+{
+	int numItems = menuDataGlobal.numItems;
+	int current = menuDataGlobal.currentItemIndex;
+	int page = menuGridPageOf(current);
+	int pages = menuGridPageCount(numItems);
+	int first = page * MENU_GRID_PER_PAGE;
+	bool hasPrompt;
+	const char *name;
+
+	displayThemeResetToDefault();
+	displayClearBuf();
+	refreshGridStatus(true);
+
+	for (int mNum = first; (mNum < numItems) && (mNum < (first + MENU_GRID_PER_PAGE)); mNum++)
+	{
+		drawGridTile(mNum, (mNum == current));
+	}
+
+	name = gridItemName(current, &hasPrompt);
+	displayPrintCentered(MENU_GRID_NAME_Y, name, FONT_SIZE_3);
+
+	// Крапки сторінок: поточна -- залита, решта -- контуром
+	for (int p = 0; p < pages; p++)
+	{
+		int x = ((DISPLAY_SIZE_X - (((pages - 1) * MENU_GRID_DOT_STEP) + MENU_GRID_DOT)) / 2) + (p * MENU_GRID_DOT_STEP);
+
+		if (p == page)
+		{
+			displayFillRect(x, MENU_GRID_DOTS_Y, MENU_GRID_DOT, MENU_GRID_DOT, false);
+		}
+		else
+		{
+			displayDrawRect(x, MENU_GRID_DOTS_Y, MENU_GRID_DOT, MENU_GRID_DOT, true);
+		}
+	}
+
+	if (!isFirstRun)
+	{
+		voicePromptsInit();
+	}
+	if (hasPrompt)
+	{
+		voicePromptsAppendLanguageString(name);
+	}
+	promptsPlayNotAfterTx();
+
+	displayRender();
+}
+
+/* Статус-рядок. force -- частина повного малювання (на LCD його виштовхне displayRender()); інакше оновлення за таймером:
+ * лише рядки 0..15 і лише коли поверх меню нема картки сповіщення. */
+static void refreshGridStatus(bool force)
+{
+	static ticksTimer_t statusTimer = { 0, 0 };
+
+	if ((force == false) && (ticksTimerHasExpired(&statusTimer) == false))
+	{
+		return;
+	}
+	ticksTimerStart(&statusTimer, 500U);
+
+	if (force)
+	{
+		uiUtilityRenderMenuStatus();
+	}
+	else if (uiNotificationIsVisible() == false)
+	{
+		uiUtilityRenderMenuStatus();
+		displayRenderRows(0, (MENU_GRID_STATUS_HEIGHT / 8));
+	}
+}
+#endif
+
 static void updateScreen(bool isFirstRun)
 {
+#if defined(MENU_GRID_ENABLED)
+	// R139: плитки -- лише головне меню; «Контакти», «Налаштування» й решта списків -- як були
+	if (menuSystemGetCurrentMenuNumber() == MENU_MAIN_MENU)
+	{
+		updateGridScreen(isFirstRun);
+		return;
+	}
+#endif
+
 	int mNum;
 	const char *mName = currentLanguage->menu;
 
