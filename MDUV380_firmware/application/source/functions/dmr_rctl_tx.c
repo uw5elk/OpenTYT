@@ -611,6 +611,7 @@ void dmrRctlMonitorCancel(void)
  * і slotState, тож ми не залежимо від того, чи teardown квитанції встиг усе поскидати. */
 static void monitorKeyVoice(void)
 {
+	if (settingsUsbMode == USB_MODE_HOTSPOT) { s_monSkipped++; return; }  // R135-HOTSPOT: відкладене ключування не виходить у Hotspot
 	if (trxGetMode() != RADIO_MODE_DIGITAL) { s_monSkipped++; return; }   // не цифровий -- не можемо
 	if (s_monActive) { return; }                                          // вже йде
 
@@ -675,6 +676,15 @@ static void monitorTick(void)
 
 void dmrRctlTick(void)
 {
+	/* R135-HOTSPOT: усе, що чекало з моменту до входу в Hotspot (команда, квитанція, монітор), скидається без передачі */
+	if (settingsUsbMode == USB_MODE_HOTSPOT)
+	{
+		s_stockPending = 0;
+		s_rxReady = 0;
+		monitorStop();
+		return;
+	}
+
 	dmrRctlStockProcessPending();   /* стокові команди -- незалежно від власного PDU нижче */
 	monitorTick();                  /* коварт-монітор: ключування й авто-зняття */
 

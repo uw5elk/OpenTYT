@@ -1932,6 +1932,39 @@ void hotspotRxFrameHandler(uint8_t* frameBuf) // It's called by and ISR in HRC-6
 	rfFrameBufWriteIdx = ((rfFrameBufWriteIdx + 1) % HOTSPOT_BUFFER_COUNT);
 }
 
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+/* R135-HOTSPOT: група (чи ID приватного виклику) й джерело з вбудованого LC голосових кадрів. Без цього вони бралися лише з
+ * Voice LC header: коли його не було (BlueDV під'єднався посеред чужої передачі), екран і LC-заголовок в ефір лишались зі старими.
+ * Беремо тільки LC виклику (TG/PC) -- блоки Talker Alias і GPS мають інший FLCO. true -- значення змінились. */
+static bool hotspotSyncIdsFromEmbeddedLC(const uint8_t *lc)
+{
+	if ((lc[0] != TG_CALL_FLAG) && (lc[0] != PC_CALL_FLAG))
+	{
+		return false;
+	}
+
+	uint32_t dstId = ((uint32_t)lc[3] << 16) | ((uint32_t)lc[4] << 8) | lc[5];
+	uint32_t srcId = ((uint32_t)lc[6] << 16) | ((uint32_t)lc[7] << 8) | lc[8];
+
+	if ((dstId == 0) || (srcId == 0))
+	{
+		return false;
+	}
+
+	uint32_t tgOrPcId = dstId | ((uint32_t)lc[0] << 24);
+
+	if ((tgOrPcId == trxTalkGroupOrPcId) && (srcId == trxDMRID))
+	{
+		return false;
+	}
+
+	trxTalkGroupOrPcId = tgOrPcId;
+	trxDMRID = srcId;
+
+	return true;
+}
+#endif
+
 static bool getEmbeddedData(volatile const uint8_t *comBuffer)
 {
 	uint8_t         lcss;
@@ -1964,6 +1997,10 @@ static bool getEmbeddedData(volatile const uint8_t *comBuffer)
 
 		if (res)
 		{
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+			bool idsChanged = hotspotSyncIdsFromEmbeddedLC(hotspotTxLC); // R135-HOTSPOT: ДО підміни TA нижче
+#endif
+
 			if (overriddenLCAvailable) // We can send fake talker aliases.
 			{
 				if (trxDMRID != oldTrxDMRID)
@@ -2016,6 +2053,13 @@ static bool getEmbeddedData(volatile const uint8_t *comBuffer)
 			{
 				lastHeardListUpdate(hotspotTxLC, true);
 			}
+
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+			if (idsChanged)
+			{
+				uiDataGlobal.displayQSOState = QSO_DISPLAY_CALLER_DATA_UPDATE; // hotspotStateMachine() перемалює екран один раз
+			}
+#endif
 		}
 		startedEmbeddedSearch = false;
 	}

@@ -1063,6 +1063,13 @@ static inline void hrc6000SysPostAccessInt(void)
 // для data 6/7/8 при увімкненому «RX обхід»), або на старому місці. Один burst -- один виклик.
 static void hrc6000SmsDataHook(int rxDataType)
 {
+	// R135-HOTSPOT: у Hotspot SMS і RCTL (зокрема стокові CSBK) з ефіру не обробляються: квитанція
+	// була б передачею посеред роботи хотспота, а trxDMRID тут -- ID абонента з мережі, не наш.
+	if (settingsUsbMode == USB_MODE_HOTSPOT)
+	{
+		return;
+	}
+
 	int crcOk = hrc6000CrcIsValid() ? 1 : 0;
 	dmrSmsRxDiagBurst(rxDataType, crcOk);   // log every data-sync burst (any type/CRC)
 	// Сирі 12 інфо-байтів (сторінка 0x02) потрібні SMS/RCTL (типи 6/7). Плюс, під час
@@ -2775,6 +2782,13 @@ static uint8_t hrc6000ResolveAesTxKeyId(void)
 	// Global TX key прибрано (2026-09-11, прохання користувача): шифрування вибирається
 	// ЛИШЕ в налаштуваннях каналу. slot 1..15 -> цей ключ; усе інше (0 = старий "Inherit",
 	// 0xFF = Off, або поза діапазоном) -> без шифру. Тобто за замовчуванням TX чистий.
+	// R135-HOTSPOT: у Hotspot голос приходить із мережі готовими AMBE-кадрами повз кодер, тобто
+	// не шифрується. Ключ каналу тут давав PI-заголовок і позначку шифрування над відкритим голосом.
+	if (settingsUsbMode == USB_MODE_HOTSPOT)
+	{
+		return 0;
+	}
+
 	if (currentChannelData != NULL)
 	{
 		uint8_t chEnc = codeplugChannelGetAesKeySlot(currentChannelData);

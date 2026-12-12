@@ -1290,6 +1290,8 @@ static void queueSmsAck(uint32_t to)
 static void dmrSmsAckTick(void)
 {
 	if (!s_ackPending) { return; }
+	/* R135-HOTSPOT: квитанцію поставили в чергу до входу в Hotspot -- скидаємо без передачі */
+	if (settingsUsbMode == USB_MODE_HOTSPOT) { s_ackPending = 0; return; }
 
 	uint32_t now = ticksGetMillis();
 	if ((int32_t)(now - s_ackDeadlineMs) >= 0)
@@ -2189,7 +2191,9 @@ void dmrSmsRxTick(void)
 	if ((s_txNacked != 0U) && (dmrDataTxBusy() == 0))
 	{
 		s_txNacked = 0;
-		if ((s_txKind == SMS_TXK_SMS) && (s_txRetried == 0U) && (s_txQn != 0U) && (s_txPendingDst != 0U))
+		/* R135-HOTSPOT: у Hotspot повтору нема (це була б передача посеред роботи хотспота) */
+		if ((settingsUsbMode != USB_MODE_HOTSPOT) &&
+				(s_txKind == SMS_TXK_SMS) && (s_txRetried == 0U) && (s_txQn != 0U) && (s_txPendingDst != 0U))
 		{
 			s_txRetried = 1;
 			s_txAcked = 0;
