@@ -37,6 +37,7 @@
 #include "interfaces/batteryAndPowerManagement.h"
 #include "semphr.h"
 #include "interfaces/gps.h"
+#include "user_interface/uiPosCells.h"   /* R132-POSCELLS: «Локація» -- список 8 комірок (лише POS_CELLS) */
 #endif
 
 static SemaphoreHandle_t battSemaphore = NULL;
@@ -207,6 +208,9 @@ menuStatus_t menuRadioInfos(uiEvent_t *ev, bool isFirstRun)
 			}
 		}
 
+#if defined(POS_CELLS)
+		posCellsUiOpen();   // R132-POSCELLS: виділено активну комірку (або першу), редактор назви закрито
+#endif
 		updateScreen(ev, true);
 
 		updateVoicePrompts(true, true);
@@ -484,6 +488,19 @@ static void updateScreen(uiEvent_t *ev, bool forceRedraw)
 			break;
 
 		case RADIO_INFOS_LOCATION:
+#if defined(POS_CELLS)
+			if (keypadInputDigitsLength == 0)
+			{
+				/* R132-POSCELLS: список 8 комірок; коли відкрито редактор назви, періодичне (500 мс) перемалювання не потрібне */
+				if (forceRedraw || (posCellsUiNameEditorOn() == false))
+				{
+					posCellsUiDraw();
+					posCellsUiSelectHemisphere(&latLonIsSouthernHemisphere, &latLonIsWesternHemisphere);   // N/S, E/W для набору цифр -- за виділеною коміркою
+				}
+				renderArrowOnly = false;
+				break;
+			}
+#endif
 			displayClearBuf();
 			menuDisplayTitle(currentLanguage->location);
 			{
@@ -877,6 +894,39 @@ static void handleEvent(uiEvent_t *ev)
 		}
 	}
 
+#if defined(POS_CELLS)
+	if ((displayMode == RADIO_INFOS_LOCATION) && (keypadInputDigitsLength == 0))
+	{
+		/* R132-POSCELLS: клавіші списку комірок (виділення, активна, назва, стирання); не спожите (цифри, ЧЕРВОНА) -- далі стоково */
+		posUiResult_t pr = posCellsUiEvent(ev);
+
+		if (pr == POSUI_CONSUMED)
+		{
+			return;
+		}
+		if (pr == POSUI_PAGE_NEXT)
+		{
+			if (displayMode < (NUM_RADIO_INFOS_MENU_ITEMS - 1))
+			{
+				displayMode++;
+				updateScreen(ev, true);
+				updateVoicePrompts(true, false);
+			}
+			return;
+		}
+		if (pr == POSUI_PAGE_PREV)
+		{
+			if (displayMode > RADIO_INFOS_BATTERY_LEVEL)
+			{
+				displayMode--;
+				updateScreen(ev, true);
+				updateVoicePrompts(true, false);
+			}
+			return;
+		}
+	}
+#endif
+
 	if ((KEYCHECK_SHORTUP(ev->keys, KEY_GREEN) && BUTTONCHECK_DOWN(ev, BUTTON_SK2))
 #if defined(PLATFORM_MD9600)
 			// Let the operator to set the GPS power status to GPS_MODE_ON only, on longpress GREEN (A/B mic button also).
@@ -937,6 +987,21 @@ static void handleEvent(uiEvent_t *ev)
 							break;
 
 						case RADIO_INFOS_LOCATION:
+#if defined(POS_CELLS)
+							/* R132-POSCELLS: набрані 13 цифр -- координати ВИДІЛЕНОЇ комірки (стокова «Локація» лише дзеркало активної) */
+							if ((keypadInputDigitsLength == 13) && posCellsUiCommit(inputDigitsLatToFixed_10_5(), inputDigitsLonToFixed_10_5()))
+							{
+								keypadInputDigits[0] = 0;// clear digits
+								keypadInputDigitsLength = 0;
+								updateScreen(ev, true);
+								nextKeyBeepMelody = (int16_t *)MELODY_ACK_BEEP;
+							}
+							else
+							{
+								nextKeyBeepMelody = (int16_t *)MELODY_NACK_BEEP;
+							}
+							break;
+#else
 							if (keypadInputDigitsLength == 13)
 							{
 								settingsSet(nonVolatileSettings.location.lat, inputDigitsLatToFixed_10_5());
@@ -967,6 +1032,7 @@ static void handleEvent(uiEvent_t *ev)
 								nextKeyBeepMelody = (int16_t *)MELODY_NACK_BEEP;
 							}
 							break;
+#endif
 
 						default:
 						{
