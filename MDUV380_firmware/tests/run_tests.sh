@@ -486,6 +486,15 @@ if [ -z "$FILTER" ] || [[ "check_readme_links" == *"$FILTER"* ]]; then
 	fi
 fi
 
+# R135-HOTSPOT: три баги Hotspot, новий екран і потужність (tools/test_r135hotspot.py: справжні функції з прошивки, мутанти). Без Tk, потрібен gcc.
+if [ -z "$FILTER" ] || [[ "test_r135hotspot" == *"$FILTER"* ]]; then
+	if out="$(python3 -B "$TESTS_DIR/../tools/test_r135hotspot.py" 2>&1)"; then
+		pass=$((pass + 1)); echo "ok            test_r135hotspot (python)"
+	else
+		fail=$((fail + 1)); echo "ПРОВАЛ        test_r135hotspot (python)"; show_fail "$out"
+	fi
+fi
+
 echo
 # R105: підсумок пропусків; у CI неочікуваний пропуск -- провал (тест, що мовчки пропустився, не «пройдено»)
 echo "Пропущено перевірок: очікуваних (немає gcc/Pillow/numpy/Tk у оточенні) $skip_exp, неочікуваних $skip_unexp"

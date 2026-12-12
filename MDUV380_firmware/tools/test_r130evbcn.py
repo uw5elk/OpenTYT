@@ -681,8 +681,9 @@ def mode_test(aprs_mode_c):
 # ------------------------------------------------------------------------------------------------------------------------------------
 
 # Усі, хто пише trxTalkGroupOrPcId (R130-EVBCN, результат брифа) -- новий писач мусить потрапити в цей перелік і в claude/r130-evbcn-result.md.
+# R135-HOTSPOT: третій запис у hotspot.c -- група з вбудованого LC, лише в Hotspot (група там і раніше мінялась із Voice LC header; після виходу відновлюється)
 TG_WRITERS = {
-    "applicationMain.c": 3, "functions/dmr_rctl_tx.c": 2, "functions/hotspot.c": 2, "functions/trx.c": 1, "functions/wake_hop.c": 1,
+    "applicationMain.c": 3, "functions/dmr_rctl_tx.c": 2, "functions/hotspot.c": 3, "functions/trx.c": 1, "functions/wake_hop.c": 1,
     "user_interface/uiChannelMode.c": 6, "user_interface/uiHotspot.c": 2, "user_interface/uiVFOMode.c": 6,
 }
 

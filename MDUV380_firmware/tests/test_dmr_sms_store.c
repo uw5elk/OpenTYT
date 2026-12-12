@@ -29,6 +29,7 @@ uint32_t ticksGetMillis(void) { return s_now; }
 uint32_t trxDMRID = 0x26EA0F;
 uint32_t trxTalkGroupOrPcId = 9;
 volatile bool trxIsTransmitting = false;
+volatile int  settingsUsbMode = 0;   // R135-HOTSPOT: dmr_sms.c перевіряє режим Hotspot
 static CodeplugChannel_t s_chan;
 CodeplugChannel_t *currentChannelData = &s_chan;
 CodeplugRxGroup_t currentRxGroupData;

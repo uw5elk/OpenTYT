@@ -40,6 +40,7 @@ uint32_t ticksGetMillis(void) { return s_now; }
 uint32_t trxDMRID = 0x26EA0F;
 uint32_t trxTalkGroupOrPcId = 9;
 volatile bool trxIsTransmitting = false;
+volatile int  settingsUsbMode = 0;   // R135-HOTSPOT: dmr_sms.c перевіряє режим Hotspot
 volatile bool trxTransmissionEnabled = false;
 static int s_menu = 0;
 int menuSystemGetCurrentMenuNumber(void) { return s_menu; }
