@@ -1,19 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""test_r130evbcn.py -- R130-EVBCN: DMR-маяк лише за подією (PTT / зміна каналу / зміна TG), TG у рядку QSY FM APRS, зміна TG скидає інтервал.
+"""test_r130evbcn.py -- R130-EVBCN: TG у рядку QSY FM APRS; ручна зміна TG скидає інтервал біконів (DMR-маяк прибрано в R138-TAONLY).
 
-Справжній код, мутанти на кожен пункт брифа:
- DMR-маяк (СПРАВЖНІ dmr_pos.c, dmr_pos_pdu.c, tg_watch.h; гарнес і стаби -- з test_r127dmrpos, модель часу 100 мс на тік):
-  Е1  Triggered 60 с від BM -> 0B..38; один звіт після реєстрації (старт = зміна каналу); далі 1 год без PTT -- жодного 0D/07, лише ARS Refresh
-  Е2  PTT -> звіт ~2 с після спаду; друге PTT у межах 15 хв -- нема
-  Е3  зміна каналу -> ARS + один звіт (id BM); без запиту -- один запасний через 60 с після ACK; далі тиша
-  Е4  ARS «нема відп.» -> один запасний 0D id 00000001, далі тиша
-  Е5  зміна TG (стабільна 2 с) -> наступний PTT дає звіт одразу (у межах 15 хв), ARS не повторюється
-  Е6  TG змінився й повернувся за < 2 с -- нічого; TG змінився лише на час передачі -- нічого
-  Е7  «Після PTT = Ні» -> PTT звіту не дає, зміна каналу -- дає
-  Е8  Immediate -> 07 одразу
-  Е9  типовий інтервал 15 хв; збережений індекс читається як був
-  Е10 рядок «Звіт»: після ARS / PTT за N хв / подія / чекає PTT / лише канал / вимк
+Справжній код, мутанти:
  tg_watch.h: стабільна 2 с -- одна подія; < 2 с -- нічого; під час передачі -- нічого (окремий C-тест).
  QSY FM APRS (СПРАВЖНІЙ aprs.c через #include, кадр розкодовується назад із NRZI/бітстаффінгу):
   Q1  аналог -- байт-у-байт як до R130 (порівняння з aprs.c бази та з цим самим aprs.c без DMR_POS): тони CTCSS/DCS/інверсний DCS, зсув +/-,
@@ -24,8 +13,8 @@
   Q5  зміна TG у тіку FM APRS: стабільна 2 с -- скидається ЛИШЕ nextBeaconTimer (затухання, таймер перевірки, конфіг -- ні); < 2 с і під час TX -- нічого
  «Режим APRS» (вирізана СПРАВЖНЯ qsyForChannel() з aprs_mode.c + справжні aprsModeQsyFormat/aprsModeCommentWithQsy):
   Р1  TG, зафіксований при вході, у QSY; аналог -- без TG; разом з коментарем <= 43 байти, QSY+TG цілі
-Мутанти: періодичний звіт за запитом сервера; запасний за розкладом; зміна TG перереєстровує ARS; TG в аналоговому QSY; TG при приватному
-виклику; обрізається QSY замість коментаря; подія без 2-с стабільності; на TG -- весь aprsBeaconingResetTimers().
+Мутанти: TG в аналоговому QSY; TG при приватному виклику; обрізається QSY замість коментаря; подія без 2-с стабільності; на TG -- весь
+aprsBeaconingResetTimers().
 """
 import os
 import re
@@ -35,13 +24,11 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import test_r127dmrpos as base   # noqa: E402
-
-FW = base.FW
-ROOT = base.ROOT
-SRC = base.SRC
-INC = base.INC
+FW = os.path.normpath(os.path.join(HERE, ".."))
+ROOT = os.path.normpath(os.path.join(FW, ".."))
+SRC = os.path.join(FW, "application", "source")
+INC = os.path.join(FW, "application", "include")
+HAVE_GCC = shutil.which("gcc") is not None
 FAILS = []
 N = [0]
 BASE_COMMIT = "aacf021"   # R127-FIX3 + OPT1: aprs.c до R130
@@ -55,220 +42,12 @@ def check(c, m):
 
 
 def rd(p):
-    return base.rd(p)
+    with open(p, encoding="utf-8") as f:
+        return f.read()
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------
-# 1. DMR-маяк: модель часу
-# ------------------------------------------------------------------------------------------------------------------------------------
-
-MAIN = r'''
-static void ev(const char *tag)
-{
-	uint8_t m = 0;
-	uint8_t e = dmrPosEvtState(&m);
-	printf("EV %s t=%u e=%u m=%u\n", tag, (unsigned)W_now, e, m);
-}
-static void enableF(uint8_t flags, uint8_t intIdx)
-{
-	uint8_t raw[8];
-	dmrPosCfgBuild(raw, flags, intIdx, 255999U);
-	memcpy(W_blk, raw, 8); W_blkValid = 1;
-}
-/* реєстрація + Triggered 60 с від BM */
-static void regTrig(void)
-{
-	registered(); run(4500); rx(4001, "090C22047FFFFFFF54625734313C");
-}
-
-int main(int argc, char **argv)
-{
-	const char *s = (argc > 1) ? argv[1] : "";
-	setvbuf(stdout, NULL, _IONBF, 0);
-
-	if (!strcmp(s, "E1")) { enable(2); regTrig(); printf("MARK reg t=%u\n", (unsigned)W_now); run(60000); { int n0 = nTx; for (int i = 0; i < 40 * 600 && nTx == n0; i++) run(100); } run(4000); rx(4005, "0002BF02"); run(29UL * 60000UL); printf("MARK hour t=%u\n", (unsigned)W_now); st("end"); }
-	else if (!strcmp(s, "E2")) {
-		enable(2); regTrig(); run(16UL * 60000UL);
-		printf("MARK ptt1 t=%u\n", (unsigned)W_now); voice(3000); run(10000);
-		printf("MARK ptt2 t=%u\n", (unsigned)W_now); run(60000); voice(3000); run(10000);
-		printf("MARK end t=%u\n", (unsigned)W_now);
-	}
-	else if (!strcmp(s, "E3")) {
-		enable(2); regTrig(); run(20UL * 60000UL);
-		printf("MARK ch t=%u\n", (unsigned)W_now); W_ch.rxFreq = W_ch.txFreq = 43850000; run(8000);
-		rx(4005, "0002BF01"); run(5000); rx(4001, "090C22047FFFFFFF54625734313C"); run(30000);
-		printf("MARK ch2 t=%u\n", (unsigned)W_now); W_ch.rxFreq = W_ch.txFreq = 43862500; run(8000);
-		rx(4005, "0002BF01"); printf("MARK ack2 t=%u\n", (unsigned)W_now); run(30UL * 60000UL); st("end");
-	}
-	else if (!strcmp(s, "E4")) { enable(2); run(20UL * 60000UL); printf("MARK noresp t=%u\n", (unsigned)W_now); st("noresp"); run(40UL * 60000UL); st("end"); }
-	else if (!strcmp(s, "E5")) {
-		enable(2); regTrig(); run(2UL * 60000UL);
-		printf("MARK tg t=%u\n", (unsigned)W_now); trxTalkGroupOrPcId = 9; run(1900); ev("tg19"); run(300); ev("tg22");
-		run(3000); printf("MARK ptt t=%u\n", (unsigned)W_now); voice(3000); run(10000);
-		printf("MARK ptt2 t=%u\n", (unsigned)W_now); voice(3000); run(10000);
-		printf("MARK end t=%u\n", (unsigned)W_now); run(60000);
-	}
-	else if (!strcmp(s, "E6")) {
-		enable(2); regTrig(); run(2UL * 60000UL);
-		printf("MARK flap t=%u\n", (unsigned)W_now); trxTalkGroupOrPcId = 9; run(1500); trxTalkGroupOrPcId = 2551; run(3000); ev("flap");
-		voice(3000); run(10000);
-		printf("MARK txtg t=%u\n", (unsigned)W_now);
-		{ int m = W_menu; W_menu = UI_TX_SCREEN; trxTransmissionEnabled = 1; trxTalkGroupOrPcId = 91; run(5000); trxTalkGroupOrPcId = 2551; run(500); trxTransmissionEnabled = 0; W_menu = m; }
-		run(5000); ev("txtg"); voice(3000); run(10000);
-		printf("MARK end t=%u\n", (unsigned)W_now);
-	}
-	else if (!strcmp(s, "E7")) {
-		enableF(DMR_POS_CFG_F_ENABLED, 2); regTrig(); run(20UL * 60000UL);
-		printf("MARK ptt t=%u\n", (unsigned)W_now); voice(3000); run(10000); ev("noptt");
-		printf("MARK ch t=%u\n", (unsigned)W_now); W_ch.rxFreq = W_ch.txFreq = 43850000; run(8000);
-		rx(4005, "0002BF01"); run(5000); rx(4001, "090C22047FFFFFFF54625734313C"); run(30000); printf("MARK end t=%u\n", (unsigned)W_now);
-	}
-	else if (!strcmp(s, "E8")) { enable(2); regTrig(); run(2UL * 60000UL); printf("MARK imm t=%u\n", (unsigned)W_now); rx(4001, "050822047FFFFFFF5152"); run(20000); }
-	else if (!strcmp(s, "E9")) {
-		uint8_t f, i; uint32_t sv;
-		uint8_t old[8] = { 1, 3, 1, 0, 0x7F, 0xE7, 0x03, 0 };
-		dmrPosCfgParse(NULL, 0, &f, &i, &sv); printf("CFG none %u %u\n", i, (unsigned)dmrPosIntervalMin(i));
-		dmrPosCfgParse(old, 1, &f, &i, &sv); printf("CFG old %u %u\n", i, (unsigned)dmrPosIntervalMin(i));
-	}
-	else if (!strcmp(s, "E10")) {
-		enable(2); run(1000); ev("start"); regTrig(); run(30000); ev("rep");
-		trxTalkGroupOrPcId = 9; run(3000); ev("tg");
-		voice(3000); run(10000); ev("ptt");
-		run(15UL * 60000UL); ev("ready");
-		{ uint8_t fl = dmrPosGetFlags(); dmrPosSetFlags((uint8_t)(fl & ~DMR_POS_CFG_F_AFTER_PTT)); }
-		run(1000); ev("noptt");
-		W_ch.aes = 3; run(1000); ev("off");
-	}
-	return 0;
-}
-'''
-HARNESS = base.HARNESS[:base.HARNESS.index("int main(int argc, char **argv)")] + MAIN
-
-
-def evs(other):
-    r = {}
-    for l in other:
-        p = l.split()
-        if p and p[0] == "EV":
-            r[p[1]] = {kv.split("=")[0]: int(kv.split("=")[1]) for kv in p[2:]}
-    return r
-
-
-def cfgs(other):
-    return {" ".join(l.split()[:2]): l.split()[2:] for l in other if l.startswith("CFG ")}
-
-
-REP = "0D"          # звіт (Triggered / запасний)
-IMM = "07"
-BMID = "0D1722047FFFFFFF34"
-FBID = "0D17220400000001"
-
-
-def lr(tx, prefix=""):
-    return [x for x in tx if x[1] == 4001 and x[2].startswith(prefix)]
-
-
-def dmr_scenarios(b, report=True):
-    bad = []
-
-    def ok(c, m):
-        if report:
-            check(c, m)
-        if not c:
-            bad.append(m)
-
-    # Е1
-    tx, rx, mk, st, _ = b.run("E1")
-    ans = lr(tx, "0B0722047FFFFFFF38")
-    reps = lr(tx, REP)
-    ok(len(ans) == 1, "Е1: Triggered 60 с -> одна відповідь 0B..38 (%d)" % len(ans))
-    ok(len(reps) == 1 and reps[0][2].startswith(BMID) and reps[0][0] - ans[0][0] <= 10200,
-       "Е1: один звіт після реєстрації (старт = зміна каналу) з id BM (%s)" % [(x[0], x[2][:18]) for x in reps])
-    after = [x for x in tx if x[0] > reps[0][0] and x[0] <= mk["hour"]] if reps else []
-    ok(not [x for x in after if x[1] == 4001], "Е1: за годину без PTT -- жодного 0D/07/0B (%s)" % [(x[0], x[2][:4]) for x in after if x[1] == 4001][:5])
-    ars_after = [x for x in after if x[1] == 4005]
-    ok(len(ars_after) >= 1 and all(x[2] == base.ARS_REFR for x in ars_after), "Е1: без PTT ідуть лише ARS Refresh (%s)" % [(x[0], x[2][4:8]) for x in ars_after])
-    ok(st.get("end", {}).get("req") == 1 and st["end"].get("srv") == 60, "Е1: «Запит BM: є (60 с)» -- лише діагностика (%s)" % st.get("end"))
-
-    # Е2
-    tx, rx, mk, st, _ = b.run("E2")
-    reps = lr(tx, REP)
-    p1 = [x for x in reps if mk["ptt1"] <= x[0] < mk["ptt2"]]
-    ok(len(p1) == 1 and 4900 <= p1[0][0] - mk["ptt1"] <= 6000 and p1[0][2].startswith(BMID),
-       "Е2: PTT (16 хв від звіту) -> звіт ~2 с після спаду, id BM (%s)" % [x[0] - mk["ptt1"] for x in p1])
-    p2 = [x for x in reps if x[0] >= mk["ptt2"]]
-    ok(len(p2) == 0, "Е2: друге PTT за 1 хв (у межах 15 хв) -- нема (%d)" % len(p2))
-
-    # Е3
-    tx, rx, mk, st, _ = b.run("E3")
-    a1 = [x for x in tx if x[1] == 4005 and mk["ch"] <= x[0] < mk["ch2"]]
-    r1 = [x for x in lr(tx, REP) if mk["ch"] <= x[0] < mk["ch2"]]
-    ok(len(a1) == 1 and 5000 <= a1[0][0] - mk["ch"] <= 5200, "Е3: зміна каналу -> ARS через 5 с (%s)" % [x[0] - mk["ch"] for x in a1])
-    ok(len(r1) == 1 and r1[0][2].startswith(BMID), "Е3: ... і один звіт без PTT (id BM) (%s)" % [(x[0], x[2][:18]) for x in r1])
-    r2 = [x for x in lr(tx, REP) if x[0] >= mk["ch2"]]
-    ok(len(r2) == 1 and r2[0][2].startswith(FBID) and 60000 <= r2[0][0] - mk["ack2"] <= 60200,
-       "Е3: зміна каналу, запиту BM нема -> один запасний 0D id 00000001 через 60 с після ACK, далі 30 хв тиша (%s)" % [(x[0] - mk["ack2"], x[2][:16]) for x in r2])
-
-    # Е4
-    tx, rx, mk, st, _ = b.run("E4")
-    fb = lr(tx, FBID)
-    ok(st.get("noresp", {}).get("ars") == 3, "Е4: «нема відп.» (%s)" % st.get("noresp"))
-    ok(len(fb) == 1, "Е4: «нема відп.» -> один запасний 0D id 00000001, за 40 хв більше нема (%s)" % [x[0] for x in fb])
-    ok(len(lr(tx, REP)) == 1, "Е4: інших звітів нема")
-
-    # Е5
-    tx, rx, mk, st, other = b.run("E5")
-    e = evs(other)
-    ok(e.get("tg19", {}).get("e") != 3 and e.get("tg22", {}).get("e") == 3, "Е5: подія TG -- лише після 2 с стабільності (1,9 с: %s; 2,2 с: %s)" % (e.get("tg19"), e.get("tg22")))
-    p = [x for x in lr(tx, REP) if mk["ptt"] <= x[0] < mk["ptt2"]]
-    ok(len(p) == 1 and 4900 <= p[0][0] - mk["ptt"] <= 6000, "Е5: зміна TG -> наступний PTT (у межах 15 хв) дає звіт одразу (%s)" % [x[0] - mk["ptt"] for x in p])
-    p2 = [x for x in lr(tx, REP) if x[0] >= mk["ptt2"]]
-    ok(len(p2) == 0, "Е5: друге PTT після нього -- знову «не частіше» (%d)" % len(p2))
-    ok(not [x for x in tx if x[1] == 4005 and x[0] >= mk["tg"]], "Е5: зміна TG ARS не повторює")
-
-    # Е6
-    tx, rx, mk, st, other = b.run("E6")
-    e = evs(other)
-    ok(e.get("flap", {}).get("e") == 5, "Е6: TG змінився й повернувся за 1,5 с -- події нема (%s)" % e.get("flap"))
-    ok(not [x for x in lr(tx, REP) if mk["flap"] <= x[0] < mk["txtg"]], "Е6: ... PTT звіту не дає")
-    ok(e.get("txtg", {}).get("e") == 5, "Е6: TG змінився лише на час передачі -- події нема (%s)" % e.get("txtg"))
-    ok(not [x for x in lr(tx, REP) if x[0] >= mk["txtg"]], "Е6: ... PTT звіту не дає")
-
-    # Е7
-    tx, rx, mk, st, other = b.run("E7")
-    e = evs(other)
-    ok(not [x for x in lr(tx, REP) if mk["ptt"] <= x[0] < mk["ch"]], "Е7: «Після PTT = Ні» -- PTT звіту не дає")
-    ok(e.get("noptt", {}).get("e") == 2, "Е7: рядок «Звіт: лише канал» (%s)" % e.get("noptt"))
-    rc = [x for x in lr(tx, REP) if x[0] >= mk["ch"]]
-    ok(len(rc) == 1, "Е7: зміна каналу -- один звіт (%d)" % len(rc))
-    ok(len(lr(tx, REP)) == 2, "Е7: усього два звіти: старт і зміна каналу (%d)" % len(lr(tx, REP)))
-
-    # Е8
-    tx, rx, mk, st, _ = b.run("E8")
-    im = [x for x in lr(tx, IMM) if x[0] >= mk["imm"]]
-    ok(len(im) == 1 and im[0][0] - mk["imm"] <= 500 and im[0][2].startswith("071722047FFFFFFF34"), "Е8: Immediate -> 07 одразу (%s)" % [x[0] - mk["imm"] for x in im])
-
-    # Е9
-    tx, rx, mk, st, other = b.run("E9")
-    c = cfgs(other)
-    ok(c.get("CFG none") == ["2", "15"], "Е9: чисті налаштування -> «Не частіше» 15 хв (індекс 2) (%s)" % c.get("CFG none"))
-    ok(c.get("CFG old") == ["1", "10"], "Е9: збережений індекс 1 (10 хв) читається як був (%s)" % c.get("CFG old"))
-
-    # Е10
-    tx, rx, mk, st, other = b.run("E10")
-    e = evs(other)
-    ok(e.get("start", {}).get("e") == 1, "Е10: до реєстрації -- «після ARS» (%s)" % e.get("start"))
-    ok(e.get("rep", {}).get("e") == 5 and e["rep"].get("m") == 15, "Е10: після звіту -- «PTT за 15 хв» (%s)" % e.get("rep"))
-    ok(e.get("tg", {}).get("e") == 3, "Е10: після зміни TG -- «подія» (%s)" % e.get("tg"))
-    ok(e.get("ptt", {}).get("e") == 5, "Е10: PTT дав звіт -- знову «PTT за N хв» (%s)" % e.get("ptt"))
-    ok(e.get("ready", {}).get("e") == 4, "Е10: через 15 хв -- «чекає PTT» (%s)" % e.get("ready"))
-    ok(e.get("noptt", {}).get("e") == 2, "Е10: «Після PTT = Ні» -- «лише канал» (%s)" % e.get("noptt"))
-    ok(e.get("off", {}).get("e") == 0, "Е10: служба на паузі -- «-» (%s)" % e.get("off"))
-    return bad
-
-
-# ------------------------------------------------------------------------------------------------------------------------------------
-# 2. tg_watch.h окремо
+# tg_watch.h
 # ------------------------------------------------------------------------------------------------------------------------------------
 
 TGW_C = r'''
@@ -694,25 +473,6 @@ def nocom(t):
 
 
 def static_checks():
-    pos = nocom(rd(os.path.join(SRC, "functions", "dmr_pos.c")))
-    check("reportIntMs" not in pos, "Ст1: dmr_pos.c -- reportIntMs() (розклад звітів) прибрано")
-    check("s_srvIntS * 1000U" not in pos, "Ст2: інтервал сервера більше не планує звітів")
-    blk = pos[pos.index("if (tgWatchStep(&s_tgw"):]
-    blk = blk[:blk.index("}") + 1]
-    check("PD_ARS" not in blk and "s_chHash" not in blk and "ST_EVENT" in blk, "Ст3: зміна TG -- лише ST_EVENT (без ARS, без channelHash)")
-    ch = func(pos, "static uint32_t channelHash(void)")
-    check("trxTalkGroupOrPcId" not in ch, "Ст4: TG не входить у channelHash")
-    h = rd(os.path.join(INC, "functions", "dmr_pos.h"))
-    check("#define DMR_POS_INT_DEFAULT      2U" in h and "#define DMR_POS_CFG_VERSION      1U" in h and "#define DMR_POS_CFG_LEN          8" in h,
-          "Ст5: типовий індекс 2 (15 хв); формат блока 21 (версія 1, 8 Б) не змінено")
-    ua = open(os.path.join(INC, "user_interface", "languages", "aprsmode_ua.h"), "rb").read().decode("cp1251")
-    v = dict(re.findall(r'#define (DPOS_\w+)\s+"([^"]*)"', ua))
-    rows = [v["DPOS_L_INT"] + ":60 хв"] + [v["DPOS_L_EVT"] + ":" + v[k] for k in ("DPOS_V_EVT_CHG", "DPOS_V_EVT_NOPTT", "DPOS_V_EVT_EVENT", "DPOS_V_EVT_READY")]
-    rows.append(v["DPOS_L_EVT"] + ":" + (v["DPOS_V_EVT_WAIT"] % 60))
-    check(all(len(r) <= 18 for r in rows), "Ст6: рядки «Не частіше» / «Звіт» <= 18 стовпців: %s" % [(r, len(r)) for r in rows if len(r) > 18])
-    check(v.get("DPOS_L_INT") == "Не частіше", "Ст7: підпис «Інтервал» -> «Не частіше»")
-    menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check("case AS_D_INT: return DPOS_L_INT;" in menu and "APRSM_L_BINT" in menu, "Ст8: «Не частіше» лише для DMR-маяка; «Інтервал» FM APRS -- як був")
     aprs = nocom(rd(os.path.join(SRC, "functions", "aprs.c")))
     tick = func(aprs, "void aprsBeaconingTick(uiEvent_t *ev)")
     tb = tick[:tick.index("#endif")]
@@ -751,9 +511,7 @@ def static_checks():
                     found[os.path.relpath(p, SRC)] = n
     check(found == TG_WRITERS, "Ст13: перелік писачів trxTalkGroupOrPcId не змінився (новий -- оцінити й дописати): %s" % found)
     usage = rd(os.path.join(ROOT, "USAGE.md"))
-    testing = rd(os.path.join(ROOT, "TESTING.md"))
-    check(all(("EB%d" % k) in testing for k in range(1, 9)), "Ст14: TESTING.md -- блок EB1-EB8")
-    check("Звіт іде **лише за подією**" in usage and "TG2551" in usage, "Ст15: USAGE -- маяк за подією, TG у QSY")
+    check("TG2551" in usage, "Ст15: USAGE -- TG у QSY")
     rt_sh = rd(os.path.join(FW, "tests", "run_tests.sh"))
     check(" test_r130evbcn" in rt_sh, "Ст16: test_r130evbcn у tests/run_tests.sh")
 
@@ -762,24 +520,6 @@ def static_checks():
 # 6. мутанти
 # ------------------------------------------------------------------------------------------------------------------------------------
 
-MUT_POS = [
-    ("періодичний звіт за запитом сервера не прибрано", [
-        ("	return (((s_pend & PD_CHG) != 0U) && reportReady(now)) ? 1 : 0;",
-         "	return ((((s_pend & PD_CHG) != 0U) || ((s_st & ST_TRIG) && timeReached(now, s_tRep + menuIntMs()))) && reportReady(now)) ? 1 : 0;"),
-        ("		if ((s_pend & PD_CHG) && ready)\n",
-         "		if ((s_st & ST_TRIG) && timeReached(now, s_tRep + menuIntMs())) { s_pend |= PD_CHG; }\n		if ((s_pend & PD_CHG) && ready)\n")]),
-    ("запасний за розкладом не прибрано", [
-        ("	return (((s_pend & PD_CHG) != 0U) && reportReady(now)) ? 1 : 0;",
-         "	return ((((s_pend & PD_CHG) != 0U) || (fallbackActive(now) && timeReached(now, s_tRep + menuIntMs()))) && reportReady(now)) ? 1 : 0;"),
-        ("		if ((s_pend & PD_CHG) && ready)\n",
-         "		if (fallbackActive(now) && timeReached(now, s_tRep + menuIntMs())) { s_pend |= PD_CHG; }\n		if ((s_pend & PD_CHG) && ready)\n")]),
-    ("зміна TG перереєстровує ARS", [
-        ("	{\n		s_st |= ST_EVENT;\n	}\n", "	{\n		s_st |= ST_EVENT;\n		s_pend |= PD_ARS; s_tArs = now;\n	}\n")]),
-    ("зміна TG не дає події", [
-        ("	{\n		s_st |= ST_EVENT;\n	}\n", "	{\n	}\n")]),
-    ("після зміни каналу звіту нема", [
-        ("	s_pend = (uint8_t)(PD_ARS | PD_CHG);", "	s_pend = (uint8_t)(PD_ARS);")]),
-]
 TGW_MUT = ("подія без 2-с стабільності", "if ((uint32_t)(now - w->since) >= TG_WATCH_STABLE_MS)", "if ((uint32_t)(now - w->since) >= 0U)")
 MUT_APRS = [
     ("TG в аналоговому QSY", "if ((chMode != RADIO_MODE_DIGITAL) || ((v >> 24) != TG_CALL_FLAG))", "if (((v >> 24) != TG_CALL_FLAG))"),
@@ -813,25 +553,12 @@ def base_aprs():
 def main():
     print("test_r130evbcn:")
     static_checks()
-    if not base.HAVE_GCC:
+    if not HAVE_GCC:
         print("ПРОПУСК: gcc нема -- сценарії й мутанти не запускались")
         return finish()
 
     # tg_watch.h
     check(not tgw_checks(tgw_test([INC]), report=True), "tg_watch: усі перевірки")
-
-    # DMR-маяк
-    b = base.Build(tag="справжній", harness=HARNESS)
-    check(b.ok, "гарнес R130 зібрано (СПРАВЖНІ dmr_pos.c, dmr_pos_pdu.c, tg_watch.h)")
-    if b.ok:
-        check("warning" not in b.warn, "гарнес без попереджень: %s" % b.warn[:500])
-        try:
-            dmr_scenarios(b, report=True)
-        except (IndexError, KeyError, ValueError) as e:
-            import traceback
-            traceback.print_exc()
-            check(False, "сценарій обірвався: %r" % e)
-    b.close()
 
     # aprs.c
     aprs0 = rd(os.path.join(SRC, "functions", "aprs.c"))
@@ -868,23 +595,7 @@ def main():
         check(m.get("pc") == ["438.800MHz Toff +000"], "Р1: TG 0 (приватний виклик при вході) -- як до R130 (%s)" % m.get("pc"))
         check(m.get("an") == ["438.800MHz T088 +000"], "Р1: аналоговий канал -- без TG (%s)" % m.get("an"))
 
-    # мутанти dmr_pos.c
-    pos0 = rd(os.path.join(SRC, "functions", "dmr_pos.c"))
-    for name, reps in MUT_POS:
-        mut = pos0
-        for a, z in reps:
-            check(mut.count(a) == 1, "мутант «%s»: місце знайдено" % name)
-            mut = mut.replace(a, z)
-        mb = base.Build(pos_c=mut, tag=name, harness=HARNESS)
-        check(mb.ok, "мутант «%s»: зібрався" % name)
-        try:
-            caught = mb.ok and bool(dmr_scenarios(mb, report=False))
-        except (IndexError, KeyError, ValueError):
-            caught = True
-        mb.close()
-        check(caught, "мутант dmr_pos.c «%s» ловиться" % name)
-
-    # мутант tg_watch.h -- і в маяку, і в FM APRS, і окремим тестом
+    # мутант tg_watch.h -- і в FM APRS, і окремим тестом
     tw0 = rd(os.path.join(INC, "functions", "tg_watch.h"))
     name, a, z = TGW_MUT
     check(tw0.count(a) == 1, "мутант «%s»: місце знайдено" % name)
@@ -893,17 +604,6 @@ def main():
     with open(os.path.join(mi, "functions", "tg_watch.h"), "w", encoding="utf-8") as f:
         f.write(tw0.replace(a, z))
     check(bool(tgw_checks(tgw_test([mi, INC]), report=False)), "мутант tg_watch.h «%s» ловиться тестом tg_watch" % name)
-    saved = dict(base.STUBS)
-    base.STUBS["functions/tg_watch.h"] = tw0.replace(a, z)
-    mb = base.Build(tag=name, harness=HARNESS)
-    base.STUBS.clear()
-    base.STUBS.update(saved)
-    try:
-        caught = mb.ok and bool(dmr_scenarios(mb, report=False))
-    except (IndexError, KeyError, ValueError):
-        caught = True
-    mb.close()
-    check(caught, "мутант tg_watch.h «%s» ловиться сценаріями маяка" % name)
     ab = AprsBuild(aprs0, extra_inc=mi, tag=name)
     check(ab.ok and bool(tgev_checks(ab.run("TGEV"), report=False)), "мутант tg_watch.h «%s» ловиться сценарієм FM APRS" % name)
     ab.close()

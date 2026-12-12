@@ -195,25 +195,9 @@ void dmrSmsDiagSetSkipStore(int skip);
  * нашого останнього CONFIRMED SMS, і скидає прапорець. 0 -- ще не отримали або нічого
  * не відправляли. Безпечно викликати з основного циклу кожен тік. */
 int dmrSmsTxAcked(void);
-/* R127-DMRPOS: UDP-порти службових датаграм MOTOTRBO, що приходять тим самим шляхом, що SMS (TMS -- 4007). */
+/* R127-DMRPOS: UDP-порти службових датаграм MOTOTRBO, що приходять тим самим шляхом, що SMS (TMS -- 4007): не SMS. */
 #define DMR_SMS_PORT_LRRP          4001U
 #define DMR_SMS_PORT_ARS           4005U
-#define DMR_SMS_UDP_PAYLOAD_MAX    64      /* найдовше навантаження dmrSmsSendUdp (ARS ~16 Б, звіт LRRP ~30 Б) */
-#include "functions/dmr_pos_cfg.h"   /* DMR_POS (лише макроси) */
-#if defined(DMR_POS)
-/* R127-DMRPOS: UDP-датаграма приватно на dst (порти src = dst = port) шляхом SMS, без шифрування й без «Надісланих»; R127-FIX3 (рішення 14) --
- * ЗАВЖДИ unconfirmed rate-1/2. 0 -- у черзі; -1 аргументи; -2 передача даних уже йде; -4/-5 -- не влізло. */
-int dmrSmsSendUdp(uint32_t dst, uint16_t port, const uint8_t *payload, int len);
-/* R127-DMRPOS: 1 -- шлях даних зайнятий (прийом/квитанція/передача/запис у флеш), пакет маяка зараз не ставити. */
-int dmrSmsPosBusy(uint32_t idleMs);
-/* R127-FIX2: заголовків даних і квитанцій (Response), що прийшли приватно на наш ID, з увімкнення (насичення 255). */
-void dmrSmsPosRxCounts(uint8_t *hdr, uint8_t *resp);
-/* R127-FIX3: тип останньої відповіді (Response DPF=1), адресованої нам, DMR_SMS_RESP_* (dmr_sms_pdu.h); 0 -- ще не було. */
-uint8_t dmrSmsLastResp(void);
-/* R129-CRC: вхідних CONFIRMED-блоків з CRC-9 за ETSI / з реверсом бітів (наш формат до R129) / жодним, з увімкнення (насичення 99). */
-void dmrSmsRxCrc9Counts(uint8_t *etsi, uint8_t *rev, uint8_t *none);
-#endif
-
 /* ---- Режим TX SMS (Task #31) ------------------------------------------- *
  * 0 = Без підтвердження (ТИПОВО): рівно шлях 438ec23, що працював у полі -- Unconfirmed,
  *     сирі 12-байтні rate-1/2 блоки (dmrSmsPduBuildUnconf, functions/dmr_sms_pdu.c)

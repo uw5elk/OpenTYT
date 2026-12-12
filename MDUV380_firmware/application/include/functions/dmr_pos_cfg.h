@@ -1,12 +1,12 @@
 /*
- * dmr_pos_cfg.h -- R127-DMRPOS: чи є в збірці DMR-маяк позиції (Motorola ARS + LRRP на BrandMeister).
+ * dmr_pos_cfg.h -- R127-DMRPOS: чи є в збірці DMR-позиція (з R138-TAONLY -- лише в TA голосового виклику; службу маяка прибрано).
  *
  * DMR_POS визначено лише тоді, коли:
  *   ENABLE_DMR_POS   -- сам прапорець (Makefile, у CI -- лише build-ukrainian);
  *   ENABLE_DMR_DATA і ENABLE_AES -- транспорт: шлях SMS DMR (dmr_sms.c) компілюється лише з ними;
- *   APRS_RX без ENABLE_APRS_RX_PROBE -- меню «APRS -> Налаштування» (група «DMR-маяк») і позиція з налаштувань APRS
+ *   APRS_RX без ENABLE_APRS_RX_PROBE -- меню «APRS -> Налаштування» (група «DMR-позиція») і позиція з налаштувань APRS
  *     (aprsModeOwnPositionAny) є лише в користувацькій українській збірці з хабом APRS.
- * Без будь-якої з умов -- нічого з маяка не компілюється, а типова збірка без прапорців байт-у-байт та сама.
+ * Без будь-якої з умов -- нічого з цього не компілюється, а типова збірка без прапорців байт-у-байт та сама.
  */
 #ifndef _OPENGD77_DMR_POS_CFG_H_
 #define _OPENGD77_DMR_POS_CFG_H_

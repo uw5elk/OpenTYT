@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""test_r129crc.py -- R129-CRC: CRC-9 / CRC-32 confirmed rate-3/4 (TX) за еталоном RadioFoundry; лічильник пакування CRC-9 на RX.
+"""test_r129crc.py -- R129-CRC: CRC-9 / CRC-32 confirmed rate-3/4 (TX) за еталоном RadioFoundry; (RX-лічильник «CRC9» прибрано в R138-TAONLY).
 
 Справжній код: dmrSmsSend() («З підтв.» = confirmed rate-3/4) з functions/dmr_sms.c + dmr_sms_pdu.c, зібраний з гарнесом tests/test_dmr_pos_rx.c
 (заглушки заліза; власний main нижче). Черга burst-ів звіряється з НЕЗАЛЕЖНОЮ формулою RadioFoundry у Python (tools/crc_ref_check.py: поділ
 поліномів за ETSI TS 102 361-1 B.3.9/B.3.10, MIT): заголовок, CRC-9 кожного блока (маска 0x1FF, без реверсу), CRC-32 (pad, пари, LE), і весь
-пакет байт-у-байт проти зібраного RF з того самого IPv4/UDP/TMS. Петля TX -> RX: наші блоки на нашому ж прийомі -- лічильник «CRC9» = ETSI.
-Unconfirmed rate-1/2 (маяк, SMS «Без підтв.»): dmrSmsPduBuildUnconf і dmrSmsSendUdp -- текст функцій як у базі R130-EVBCN (байт-у-байт черга --
+пакет байт-у-байт проти зібраного RF з того самого IPv4/UDP/TMS. 
+Unconfirmed rate-1/2 (SMS «Без підтв.»): dmrSmsPduBuildUnconf -- текст функції як у базі R130-EVBCN (байт-у-байт черга --
 tests/test_dmr_sms_unconf.c, 438ec23). Мутанти: реверс CRC-9; маска 0x0F0; без інверсії; CRC-9 останнього блока без CRC-32; CRC-32 big-endian;
 CRC-32 без pad; без перестановки пар.
 """
@@ -54,7 +54,7 @@ FLAGS = ("-O2 -std=gnu11 -w -DENABLE_AES -DENABLE_DMR_DATA -DENABLE_CALL_REPLAY 
 
 TEXTS = ["Hi", "R129 CRC", "Hello R129-CRC 0123456789", "x" * 60]
 
-# Власний main для гарнесу test_dmr_pos_rx.c: SMS «З підтв.» (режим 2) -> друк черги; петля: те саме SMS від іншої рації нам -> лічильник CRC9.
+# Власний main для гарнесу test_dmr_pos_rx.c: SMS «З підтв.» (режим 2) -> друк черги.
 MAIN = r'''
 int main(void)
 {
@@ -75,24 +75,6 @@ int main(void)
 			printf("\n");
 		}
 		mainLoopFor(6000);
-	}
-	/* петля: та сама побудова від імені BBD_SRC нам -- наш RX рахує пакування CRC-9 */
-	for (unsigned t = 0; t < sizeof texts / sizeof texts[0]; t++)
-	{
-		uint8_t q[DMR_DATA_MAX_BURSTS * BURST_STRIDE];
-		int n;
-		s_now += 60000; mainLoopFor(500);
-		trxDMRID = BBD_SRC; s_capN = 0;
-		dmrSmsSend(texts[t], US, 0, 0);
-		n = s_capN; memcpy(q, s_cap, (size_t)n * BURST_STRIDE);
-		trxDMRID = US;
-		feed(q, n);
-		mainLoopFor(3000);
-	}
-	{
-		uint8_t e, rv, x;
-		dmrSmsRxCrc9Counts(&e, &rv, &x);
-		printf("C9 %%u %%u %%u\n", e, rv, x);
 	}
 	return 0;
 }
@@ -118,7 +100,7 @@ def run_fw(sms_c=None, pdu_c=None):
                 f.write(txt if txt is not None else rd(os.path.join(SRC, "functions", name)))
             files[name] = p
         srcs = [hs, files["dmr_sms.c"], files["dmr_sms_pdu.c"]] + [os.path.join(SRC, x) for x in (
-            "functions/dmr_pos_pdu.c", "functions/dmr_sms_fix.c", "crypto/dmr_aes.c", "functions/dmr_sms_text.c")]
+            "functions/dmr_sms_fix.c", "crypto/dmr_aes.c", "functions/dmr_sms_text.c")]
         exe = os.path.join(td, "x")
         r = subprocess.run(["gcc"] + FLAGS + ["-I", TESTS, "-I", INC, "-I", os.path.join(INC, "crypto")] + FWI + srcs + ["-o", exe, "-lm"],
                            capture_output=True, text=True)
@@ -130,7 +112,7 @@ def run_fw(sms_c=None, pdu_c=None):
 
 
 def parse(out):
-    sends, cur, c9 = [], None, None
+    sends, cur = [], None
     for ln in out.splitlines():
         if ln.startswith("SEND "):
             _, t, r, n = ln.split()
@@ -138,9 +120,7 @@ def parse(out):
             sends.append(cur)
         elif ln.startswith("B ") and cur is not None:
             cur["bursts"].append(bytes(int(x, 16) for x in ln.split()[1:]))
-        elif ln.startswith("C9 "):
-            c9 = tuple(int(x) for x in ln.split()[1:])
-    return sends, c9
+    return sends
 
 
 def verify_send(s, report):
@@ -175,18 +155,12 @@ def verify_send(s, report):
 def scenario(out, report):
     if out is None:
         return ["гарнес не зібрався або впав"]
-    sends, c9 = parse(out)
+    sends = parse(out)
     bad = []
     if len(sends) != len(TEXTS):
         bad.append("SMS у виводі: %d із %d" % (len(sends), len(TEXTS)))
-    nblk = 0
     for s in sends:
         bad += ["SMS %d: %s" % (s["t"], x) for x in verify_send(s, report)]
-        nblk += sum(1 for b in s["bursts"] if b[0] == 0x80)
-    if c9 is None or c9[0] != nblk or c9[1] != 0 or c9[2] != 0:
-        bad.append("петля TX->RX: лічильник CRC9 %s, очікувано (%d, 0, 0)" % (c9, nblk))
-    elif report:
-        print("       петля TX->RX: CRC9 Е%d Р%d ?%d" % c9)
     return bad
 
 
@@ -249,7 +223,7 @@ def main():
         # 2. Справжній dmrSmsSend «З підтв.» проти RF
         out = run_fw()
         bad = scenario(out, report=True)
-        check(not bad, "справжній dmrSmsSend «З підтв.» (%d SMS): заголовок, CRC-9, CRC-32, пакет байт-у-байт = RF; петля RX -- ETSI%s"
+        check(not bad, "справжній dmrSmsSend «З підтв.» (%d SMS): заголовок, CRC-9, CRC-32, пакет байт-у-байт = RF%s"
               % (len(TEXTS), (": " + "; ".join(bad[:4])) if bad else ""))
         # 3. Мутанти
         sms, pdu = rd(SMS_C), rd(PDU_C)
@@ -259,32 +233,19 @@ def main():
             mo = run_fw(sms_c=sms.replace(a, z) if where == "sms" else None, pdu_c=pdu.replace(a, z) if where == "pdu" else None)
             check(bool(scenario(mo, report=False)), "мутант «%s» ловиться" % name)
 
-    # 4. Unconfirmed rate-1/2 (маяк, SMS «Без підтв.») -- функції як у базі
+    # 4. Unconfirmed rate-1/2 (SMS «Без підтв.») -- функції як у базі
     if subprocess.run(["git", "-C", FW, "cat-file", "-e", BASE + "^{commit}"], capture_output=True).returncode != 0:
         # як test_r130evbcn / test_r125spectrum: рядок не з «ПРОПУСК» на початку -- у CI (клон без історії) це не неочікуваний пропуск;
         # unconfirmed-шлях і так перевіряється байт-у-байт tests/test_dmr_sms_unconf.c (438ec23), а confirmed -- справжнім кодом вище.
-        print("test_r129crc: ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння dmrSmsPduBuildUnconf/dmrSmsSendUdp/dmrSmsPduCrc32 з %s;"
+        print("test_r129crc: ПРОПУСК: база недоступна (CI/клон без історії) -- порівняння dmrSmsPduBuildUnconf/dmrSmsPduCrc32 з %s;"
               " лишається test_dmr_sms_unconf.c (байт-у-байт)" % BASE)
     else:
         bp, bs = git_show("application/source/functions/dmr_sms_pdu.c"), git_show("application/source/functions/dmr_sms.c")
         cp, cs = rd(PDU_C), rd(SMS_C)
         sig = "int dmrSmsPduBuildUnconf("
-        check(func_text(bp, sig) == func_text(cp, sig), "dmrSmsPduBuildUnconf (маяк, SMS «Без підтв.») -- як у базі R130-EVBCN")
-        sig = "int dmrSmsSendUdp("
-        check(func_text(bs, sig) == func_text(cs, sig), "dmrSmsSendUdp (маяк завжди unconfirmed, рішення 14) -- як у базі")
+        check(func_text(bp, sig) == func_text(cp, sig), "dmrSmsPduBuildUnconf (SMS «Без підтв.») -- як у базі R130-EVBCN")
         sig = "uint32_t dmrSmsPduCrc32("
         check(func_text(bp, sig) == func_text(cp, sig), "dmrSmsPduCrc32 -- без змін (CRC-32 уже був правильний)")
-
-    # 5. Рядок «CRC9» у «DMR-маяк»
-    ua = open(os.path.join(INC, "user_interface", "languages", "aprsmode_ua.h"), encoding="cp1251").read()
-    menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check('#define DPOS_L_C9            "CRC9"' in ua and '#define DPOS_V_C9_FMT        "Е%u Р%u ?%u"' in ua, "мовні поля «CRC9» (cp1251)")
-    v = "CRC9:" + ("Е%u Р%u ?%u" % (99, 99, 99))
-    check(len(v) <= 18, "рядок «%s» -- %d <= 18 стовпців" % (v, len(v)))
-    sms = rd(SMS_C)
-    check("if (*c < 99U) { (*c)++; }" in sms, "лічильник CRC9 насичується на 99 (ширина рядка)")
-    check("AS_D_RESP, AS_D_NAM, AS_D_C9 };" in menu and "case AS_D_C9:  return DPOS_L_C9;" in menu and "dmrSmsRxCrc9Counts(&ce, &cr, &cx);" in menu,
-          "меню: рядок «CRC9» останнім у «DMR-маяк», лише показ")
 
     print("Перевірок: %d, провалів: %d" % (N[0], len(FAILS)))
     if FAILS:

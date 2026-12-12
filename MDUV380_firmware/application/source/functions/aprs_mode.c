@@ -1684,12 +1684,12 @@ bool aprsModeOwnInfo(char call[8], uint8_t *ssid, bool *hasPos, int32_t *latU, i
 	return true;
 }
 
-/* R127-DMRPOS: власна позиція з налаштувань APRS -- і поза «Режимом APRS» (DMR-маяк позиції, dmr_pos.c). Той самий порядок, що в
+/* R127-DMRPOS: власна позиція з налаштувань APRS -- і поза «Режимом APRS» (DMR-позиція в TA, dmr_ta_pos.c). Той самий порядок, що в
  * aprsModeEffective(): оверрайд широти/довготи з блоку «Режиму APRS» (CODEPLUG_CUSTOM_DATA_TYPE_APRS_MODE_CFG) -> позиція конфігу APRS кодплага
  * (слот каналу або №1, лише з прапорцем «використовувати позицію») -> позиція з налаштувань рації. false -- позиції нема ніде.
  * Без RAM: усе на стеку (блок 72 Б + розібраний блок + слот 64 Б) -- виміряно -fstack-usage, див. STATUS.md (R127). */
 #if defined(POS_CELLS)
-/* R132-POSCELLS: позиція -- лише дзеркало активної комірки (стокова «Локація»); оверрайд «Режиму APRS» і координати профілів не діють. Сигнатуру збережено (dmr_pos.c, dmr_ta_pos.c). */
+/* R132-POSCELLS: позиція -- лише дзеркало активної комірки (стокова «Локація»); оверрайд «Режиму APRS» і координати профілів не діють. Сигнатуру збережено (dmr_ta_pos.c). */
 bool aprsModeOwnPositionAny(int32_t *latU, int32_t *lonU)
 {
 	double la, lo;

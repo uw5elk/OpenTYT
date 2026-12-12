@@ -22,15 +22,10 @@
 #include "user_interface/languages/aprsmode_ua.h"
 #include "user_interface/languages/aprsrx_ua.h"
 #include "user_interface/uiSmsKeys.h"   /* підказка літер і шпаргалка розкладки -- спільні з SMS */
-#include "functions/dmr_pos.h"   /* R127-DMRPOS: група «DMR-маяк» (лише DMR_POS) */
+#include "functions/dmr_ta_pos.h"   /* R138-TAONLY: група «DMR-позиція» (лише DMR_POS) */
 #include "user_interface/uiPosCells.h"   /* R137-POSMENU: група «Позиція» -- список 8 комірок (лише POS_CELLS) */
 #if defined(POS_CELLS)
 #include "user_interface/languages/poscells_ua.h"
-#endif
-#if defined(DMR_POS)
-#include "functions/dmr_sms.h"       /* R127-FIX2: dmrSmsPosRxCounts() */
-#include "functions/dmr_data_txr.h"  /* R127-FIX2: DMR_DATA_WAKE_* */
-#include "functions/dmr_sms_pdu.h"  /* R127-FIX3: DMR_SMS_RESP_* -- рядок «Відп.» */
 #endif
 #if defined(APRS_R66_SHEET)
 #include "user_interface/languages/nameed_ua.h"   /* R66B: NAMED_* (підказка про шпаргалку) */
@@ -45,24 +40,8 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AM_FREQ_STEP        1250UL         /* 12,5 кГц в одиницях 10 Гц */
 
 #if defined(DMR_POS)
-/* R127-DMRPOS: рядки групи «DMR-маяк» -- номери від 56 (після стокових AS_S_*, 32..49). AS_D_SRV відкривається числовим редактором полів. */
-#define AS_D_ON             56
-#define AS_D_INT            57
-#define AS_D_PTT            58
-#define AS_D_SRV            59
-#define AS_D_ARS            60
-#define AS_D_REQ            61
-#define AS_D_DTX            62   /* R127-FIX1: «Відпр.:N зб.M» */
-#define AS_D_WHY            63   /* R127-FIX1: «Причина:...» */
-#define AS_D_RX             64   /* R127-FIX1: «Від:ID тип[!]» */
-#define AS_D_WAKE           65   /* R127-FIX2: «Пробудж.:без / N мс / FAILED» */
-#define AS_D_RESP           66   /* R127-FIX3: «Відп.:ACK / NACK:CRC / SACK...» (замість R127-FIX2 «Квит.») */
-#define AS_D_NAM            67   /* R127-FIX2: «Нам:заг.N кв.M» */
-#define AS_D_EVT            68   /* R130-EVBCN: «Звіт:після ARS / лише канал / подія / чекає PTT / PTT за N хв» */
-#define AS_D_C9             69   /* R129-CRC: «CRC9:ЕN РM ?K» -- як запаковано CRC-9 у вхідних confirmed-блоках */
-#define AS_D_IS_SRV(f)      ((f) == AS_D_SRV)
-#else
-#define AS_D_IS_SRV(f)      0
+/* R138-TAONLY: рядок групи «DMR-позиція» -- номер після стокових AS_S_* (32..49) */
+#define AS_D_INT            56
 #endif
 
 /* ---- допоміжне ----------------------------------------------------------------------------------------------- */
@@ -95,16 +74,13 @@ static const char *fieldLabel(int f)
 		case APRSM_F_LON:        return APRSM_L_LON;
 		case APRSM_F_AMB:        return APRSM_L_AMB;
 		case APRSM_F_SQL:        return APRSM_L_SQL;
-#if defined(DMR_POS)
-		case AS_D_SRV:           return DPOS_T_SRV;
-#endif
 		default:                 return APRSM_L_RESET;
 	}
 }
 
 static bool fieldIsNumeric(int f)
 {
-	return ((f == APRSM_F_FREQ) || (f == APRSM_F_LAT) || (f == APRSM_F_LON) || AS_D_IS_SRV(f));
+	return ((f == APRSM_F_FREQ) || (f == APRSM_F_LAT) || (f == APRSM_F_LON));
 }
 
 static bool fieldHasEditor(int f)
@@ -207,11 +183,6 @@ static void fieldValue(int f, char *b, size_t n)
 				snprintf(b, n, APRSM_V_SQL_FMT, (unsigned)((c->sql - 1U) * 5U));
 			}
 			break;
-#if defined(DMR_POS)
-		case AS_D_SRV:
-			snprintf(b, n, "%lu", (unsigned long)dmrPosGetServer());
-			break;
-#endif
 		default:
 			snprintf(b, n, "%s", aprsModeUi()->resetArmed ? APRSM_V_RESET_ASK : APRSM_V_RESET);
 			break;
@@ -446,11 +417,6 @@ static void editOpen(int field)
 		case APRSM_F_LON:
 			ed->cap = 11U;
 			break;
-#if defined(DMR_POS)
-		case AS_D_SRV:
-			ed->cap = 8U;    /* до 16777215 -- 8 цифр, з порожнього рядка, як інші числові */
-			break;
-#endif
 		case APRSM_F_CALL:
 			ed->cap = 6U;
 			ed->mtMode = SMS_MT_LAT_UP;
@@ -533,9 +499,6 @@ static void editDraw(void)
 		case APRSM_F_LON:     printRow(row++, APRSM_E_RANGE_LON);   break;
 		case APRSM_F_CALL:    printRow(row++, APRSM_E_FMT_CALL);    break;
 		case APRSM_F_COMMENT: printRow(row++, APRSM_E_FMT_COMMENT); break;
-#if defined(DMR_POS)
-		case AS_D_SRV:        printRow(row++, DPOS_E_RANGE_SRV);    break;
-#endif
 		default:              printRow(row++, APRSM_E_FMT_PATH);    break;
 	}
 	if (numeric)
@@ -677,31 +640,6 @@ static int editApply(aprsModeEdit_t *ed)
 			}
 			break;
 		}
-#if defined(DMR_POS)
-		case AS_D_SRV:
-		{
-			uint32_t id = 0U;
-
-			if (txt[0] == 0)
-			{
-				return 2;
-			}
-			for (const char *q = txt; *q != 0; q++)
-			{
-				if ((*q < '0') || (*q > '9'))
-				{
-					return 1;
-				}
-				id = (id * 10U) + (uint32_t)(*q - '0');
-			}
-			if ((id == 0U) || (id > DMR_POS_SERVER_MAX))
-			{
-				return 1;
-			}
-			dmrPosSetServer(id);   /* запис блоку 21 -- при виході з групи / з «Налаштувань» */
-			return 0;
-		}
-#endif
 		case APRSM_F_CALL:
 		{
 			char call[APRSM_CALL_LEN];
@@ -983,13 +921,13 @@ enum
 	AS_S_MODE = 32, AS_S_POWER, AS_S_BINT, AS_S_COMPR, AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE,
 	AS_S_TIME, AS_S_DECAY, AS_S_SOURCE, AS_S_BCNWIN,
 	AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,   /* R21 З4 / APRS-unify: прапорці СЛОТА конфігу APRS (QSY, 300 бод, «тихо», «використовувати позицію»), лише при APRS_R21_QSY */
-	AS_S_NOPOS     /* R137-POSMENU: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиції нема!» у «DMR-маяк» (< AS_D_ON); нові рядки -- в кінці, номери наявних не зсунуто */
+	AS_S_NOPOS     /* R137-POSMENU: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиції нема!» у «DMR-позиція» (< AS_D_INT); нові рядки -- в кінці, номери наявних не зсунуто */
 };
 
 #if defined(FORK_NO_GPS_MENU)
 /* APRS-fix N1.5: без GPS у групі «Розумний маяк» не лишається жодного видимого рядка -- групу зі списку прибрано (AS_G_SMART навмисно не визначено). */
 #if defined(DMR_POS)
-enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_POS, AS_G_RX, AS_G_DMRPOS, AS_G_RESET, AS_G_COUNT };   /* R127-DMRPOS: «DMR-маяк» -- перед «Скинути» */
+enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_POS, AS_G_RX, AS_G_DMRPOS, AS_G_RESET, AS_G_COUNT };   /* R127-DMRPOS: «DMR-позиція» -- перед «Скинути» */
 #else
 enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_POS, AS_G_RX, AS_G_RESET, AS_G_COUNT };
 #endif
@@ -1030,12 +968,12 @@ static const uint8_t asRowsPos[] = {
 #endif /* POS_CELLS */
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
 #if defined(DMR_POS)
-/* R127-DMRPOS (рішення 6, 8): без «формату» і «типу виклику»; два останні рядки -- лише показ стану. */
+/* R138-TAONLY (рішення 22): лише «Не частіше» -- як часто позиція додається в TA. Увімкнення -- «TA Tx TS1/TS2» каналу. */
 static const uint8_t asRowsDmrPos[] = {
 #if defined(POS_CELLS)
 		AS_S_NOPOS,     /* R137-POSMENU: ПЕРШИЙ рядок; показується лише коли позиції нема (asGroupRows()) */
 #endif
-		AS_D_ON, AS_D_INT, AS_D_PTT, AS_D_SRV, AS_D_ARS, AS_D_REQ, AS_D_EVT, AS_D_DTX, AS_D_WHY, AS_D_RX, AS_D_WAKE, AS_D_RESP, AS_D_NAM, AS_D_C9 };   /* R127-FIX1: + 3 рядки діагностики; R127-FIX2: + 3; R127-FIX3: «Квит.» -> «Відп.»; R130-EVBCN: + «Звіт»; R129-CRC: + «CRC9» */
+		AS_D_INT };
 #endif
 
 typedef struct
@@ -1062,7 +1000,7 @@ static const asGroup_t asGroups[AS_G_COUNT] =
 	{ NULL,          0U,                  APRSM_G_RESET }
 };
 
-/* Видимі рядки групи g. R137-POSMENU: у «DMR-маяк» перший рядок («Позиції нема!») -- лише коли позиції нема. */
+/* Видимі рядки групи g. R137-POSMENU: у «DMR-позиція» перший рядок («Позиції нема!») -- лише коли позиції нема. */
 static const uint8_t *asGroupRows(int g, int *n)
 {
 	const asGroup_t *grp = &asGroups[((g >= 0) && (g < AS_G_COUNT)) ? g : 0];
@@ -1185,20 +1123,7 @@ static const char *asLabel(int r)
 #if defined(DMR_POS)
 	switch (r)
 	{
-		case AS_D_ON:  return DPOS_L_ON;
-		case AS_D_INT: return DPOS_L_INT;     /* R130-EVBCN: «Не частіше» -- звіт після PTT (розкладу нема) */
-		case AS_D_PTT: return DPOS_L_PTT;
-		case AS_D_SRV: return DPOS_L_SRV;
-		case AS_D_ARS: return DPOS_L_ARS;
-		case AS_D_REQ: return DPOS_L_REQ;
-		case AS_D_DTX: return DPOS_L_DTX;
-		case AS_D_WHY: return DPOS_L_WHY;
-		case AS_D_RX:  return DPOS_L_RX;
-		case AS_D_WAKE: return DPOS_L_WAKE;
-		case AS_D_RESP: return DPOS_L_RESP;
-		case AS_D_NAM: return DPOS_L_NAM;
-		case AS_D_EVT: return DPOS_L_EVT;
-		case AS_D_C9:  return DPOS_L_C9;
+		case AS_D_INT: return DPOS_L_INT;
 		default:       break;
 	}
 #endif
@@ -1310,195 +1235,19 @@ static void asStockValue(int r, char *b, size_t n)
 }
 
 #if defined(DMR_POS)
-/* R127-DMRPOS: значення рядків групи «DMR-маяк». */
-static void dposValue(int r, char *b, size_t n)
+/* ←→ / GREEN на «Не частіше»: значення по колу. */
+static void dposStep(int dir)
 {
-	static const char *const ARS[] = { DPOS_V_ARS_OFF, DPOS_V_ARS_WAIT, DPOS_V_ARS_REG, DPOS_V_ARS_NORESP, DPOS_V_ARS_REFUSED };
-	uint8_t fl = dmrPosGetFlags();
-
-	switch (r)
-	{
-		case AS_D_ON:
-			snprintf(b, n, "%s", (fl & DMR_POS_CFG_F_ENABLED) ? APRSM_V_ON : APRSM_V_OFF);
-			break;
-		case AS_D_INT:
-			snprintf(b, n, APRSM_V_MIN, (unsigned)dmrPosIntervalMin(dmrPosGetIntervalIdx()));
-			break;
-		case AS_D_PTT:
-			snprintf(b, n, "%s", (fl & DMR_POS_CFG_F_AFTER_PTT) ? DPOS_V_YES : DPOS_V_NO);
-			break;
-		case AS_D_SRV:
-			fieldValue(AS_D_SRV, b, n);
-			break;
-		case AS_D_ARS:
-		{
-			uint8_t a = dmrPosArsState();
-
-			snprintf(b, n, "%s", ARS[(a < 5U) ? a : 0U]);
-			break;
-		}
-		case AS_D_DTX:
-		case AS_D_WHY:
-		case AS_D_RX:
-		{
-			/* R127-FIX1 (рішення 10): діагностика -- див. dmr_pos.h dmrPosDiag() і USAGE §9.7 */
-			static const char *const WHY[] = { DPOS_V_WHY_NONE, DPOS_V_WHY_BUSY, DPOS_V_WHY_VOICE, DPOS_V_WHY_TX, DPOS_V_WHY_BAT, DPOS_V_WHY_NONE,
-					DPOS_V_WHY_WAKE, DPOS_V_WHY_TXTO, DPOS_V_WHY_BUSYTS };   /* індекс 5 (_ERR) -- окремим форматом нижче */
-			static const char *const RXT[] = { DPOS_V_RX_NONE, DPOS_V_RX_ACK, DPOS_V_RX_REFUSED, DPOS_V_RX_QUERY, DPOS_V_RX_LRRP, DPOS_V_RX_OTHER };
-			uint8_t tx, fail, why, rx;
-			uint32_t peer;
-
-			dmrPosDiag(&tx, &fail, &why, &rx, &peer);
-			if (r == AS_D_DTX)
-			{
-				snprintf(b, n, DPOS_V_DTX_FMT, (unsigned)tx, (unsigned)fail);
-			}
-			else if (r == AS_D_WHY)
-			{
-				if ((why & 0x0FU) == DMR_POS_WHY_ERR)
-				{
-					snprintf(b, n, DPOS_V_WHY_ERR_FMT, (unsigned)(why >> 4));
-				}
-				else
-				{
-					snprintf(b, n, "%s", WHY[((why & 0x0FU) < (sizeof(WHY) / sizeof(WHY[0]))) ? (why & 0x0FU) : 0U]);
-				}
-			}
-			else if ((rx & 0x7FU) == DMR_POS_RX_NONE)
-			{
-				snprintf(b, n, "%s", DPOS_V_RX_NONE);
-			}
-			else
-			{
-				snprintf(b, n, DPOS_V_RX_FMT, (unsigned long)(peer & 0x00FFFFFFU), RXT[((rx & 0x7FU) <= DMR_POS_RX_OTHER) ? (rx & 0x7FU) : DMR_POS_RX_OTHER],
-						(rx & DMR_POS_RX_DROPPED) ? DPOS_V_RX_DROPPED : "");
-			}
-			break;
-		}
-		case AS_D_EVT:
-		{
-			/* R130-EVBCN: чого чекає звіт за подією -- dmr_pos.h dmrPosEvtState(), USAGE §9.7 */
-			static const char *const EVT[] = { DPOS_V_WHY_NONE, DPOS_V_EVT_CHG, DPOS_V_EVT_NOPTT, DPOS_V_EVT_EVENT, DPOS_V_EVT_READY };
-			uint8_t mins;
-			uint8_t e = dmrPosEvtState(&mins);
-
-			if (e == DMR_POS_EVT_WAIT)
-			{
-				snprintf(b, n, DPOS_V_EVT_WAIT, (unsigned)mins);
-			}
-			else
-			{
-				snprintf(b, n, "%s", EVT[(e < (sizeof(EVT) / sizeof(EVT[0]))) ? e : 0U]);
-			}
-			break;
-		}
-		case AS_D_C9:
-		{
-			/* R129-CRC: як запаковано CRC-9 у вхідних confirmed-блоках -- dmr_sms.h dmrSmsRxCrc9Counts(), USAGE §9.7 */
-			uint8_t ce, cr, cx;
-
-			dmrSmsRxCrc9Counts(&ce, &cr, &cx);
-			snprintf(b, n, DPOS_V_C9_FMT, (unsigned)ce, (unsigned)cr, (unsigned)cx);
-			break;
-		}
-		case AS_D_RESP:
-		{
-			/* R127-FIX3: тип останньої відповіді (Response) нам -- dmr_sms_pdu.h DMR_SMS_RESP_*, USAGE §9.7 */
-			static const char *const RESP[] = { DPOS_V_WHY_NONE, DPOS_V_RESP_ACK, DPOS_V_RESP_FMT, DPOS_V_RESP_CRC, DPOS_V_RESP_MEM, DPOS_V_RESP_FSN,
-					DPOS_V_RESP_UNDLV, DPOS_V_RESP_SEQ, DPOS_V_RESP_USER, DPOS_V_RESP_SACK, DPOS_V_RESP_OTHER };
-			uint8_t c = dmrSmsLastResp();
-
-			snprintf(b, n, "%s", RESP[(c < (sizeof(RESP) / sizeof(RESP[0]))) ? c : DMR_SMS_RESP_OTHER]);
-			break;
-		}
-		case AS_D_WAKE:
-		case AS_D_NAM:
-		{
-			/* R127-FIX2: результат передачі останнього пакета маяка і що прийшло нам -- див. dmr_pos.h dmrPosDiagTx(), USAGE §9.7 */
-			uint16_t w;
-			uint8_t ack, hdr, resp;
-
-			dmrPosDiagTx(&w, &ack);
-			if (r == AS_D_NAM)
-			{
-				dmrSmsPosRxCounts(&hdr, &resp);
-				snprintf(b, n, DPOS_V_NAM_FMT, (unsigned)hdr, (unsigned)resp);
-			}
-			else if (ack == DMR_POS_ACK_NOTYET)
-			{
-				snprintf(b, n, "%s", DPOS_V_WHY_NONE);
-			}
-			else if (w == DMR_DATA_WAKE_NONE)
-			{
-				snprintf(b, n, "%s", DPOS_V_WAKE_NO);
-			}
-			else if (w == DMR_DATA_WAKE_FAILED)
-			{
-				snprintf(b, n, "%s", DPOS_V_WAKE_FAILED);
-			}
-			else if (w == DMR_DATA_WAKE_UNKNOWN)
-			{
-				snprintf(b, n, "%s", DPOS_V_WAKE_UNK);
-			}
-			else
-			{
-				snprintf(b, n, DPOS_V_WAKE_FMT, (unsigned)w);
-			}
-			break;
-		}
-		default:   /* AS_D_REQ */
-		{
-			uint8_t q = dmrPosReqState();
-			unsigned sec = dmrPosServerIntervalS();
-
-			if (q == DMR_POS_REQ_ACTIVE)
-			{
-				if (sec < 100U)
-				{
-					snprintf(b, n, DPOS_V_REQ_SEC, sec);
-				}
-				else
-				{
-					snprintf(b, n, DPOS_V_REQ_MIN, (sec >= (99U * 60U)) ? 99U : ((sec + 30U) / 60U));
-				}
-			}
-			else
-			{
-				snprintf(b, n, "%s", (q == DMR_POS_REQ_FALLBACK) ? DPOS_V_REQ_FB : DPOS_V_REQ_NONE);
-			}
-			break;
-		}
-	}
-}
-
-/* ←→ / GREEN на рядку «DMR-маяк»: перемикачі й інтервал (по колу); стан -- лише показ. */
-static void dposStep(int r, int dir)
-{
-	uint8_t fl = dmrPosGetFlags();
-
-	switch (r)
-	{
-		case AS_D_ON:
-			dmrPosSetFlags((uint8_t)(fl ^ DMR_POS_CFG_F_ENABLED));
-			break;
-		case AS_D_PTT:
-			dmrPosSetFlags((uint8_t)(fl ^ DMR_POS_CFG_F_AFTER_PTT));
-			break;
-		case AS_D_INT:
-			dmrPosSetIntervalIdx((uint8_t)wrapStep((int)dmrPosGetIntervalIdx(), dir, DMR_POS_INT_NUM - 1));
-			break;
-		default:
-			break;
-	}
+	dmrPosSetIntervalIdx((uint8_t)wrapStep((int)dmrPosGetIntervalIdx(), dir, DMR_POS_INT_NUM - 1));
 }
 #endif
 
 static void asValue(int r, char *b, size_t n)
 {
 #if defined(DMR_POS)
-	if (r >= AS_D_ON)
+	if (r == AS_D_INT)
 	{
-		dposValue(r, b, n);
+		snprintf(b, n, APRSM_V_MIN, (unsigned)dmrPosIntervalMin(dmrPosGetIntervalIdx()));
 		return;
 	}
 #endif
@@ -1703,16 +1452,9 @@ static void asRowGreen(int r)
 	}
 #endif
 #if defined(DMR_POS)
-	if (r >= AS_D_ON)
+	if (r == AS_D_INT)
 	{
-		if (r == AS_D_SRV)
-		{
-			editOpen(r);   /* числовий редактор полів (з порожнього рядка) */
-		}
-		else
-		{
-			dposStep(r, 1);
-		}
+		dposStep(1);
 		return;
 	}
 #endif
@@ -1828,9 +1570,9 @@ static int asLevelEvent(uiEvent_t *ev)
 		int dir = KEYCHECK_PRESS(ev->keys, KEY_RIGHT) ? 1 : -1;
 
 #if defined(DMR_POS)
-		if (r >= AS_D_ON)
+		if (r == AS_D_INT)
 		{
-			dposStep(r, dir);
+			dposStep(dir);
 		}
 		else
 #endif
@@ -1942,13 +1684,6 @@ bool menuAprsSettingsTick(uiEvent_t *ev)
 		}
 		redraw = (r > 0);
 	}
-#if defined(DMR_POS)
-	/* рядки стану «DMR-маяк» змінюються самі -- раз на секунду перемалювати */
-	if ((u->edit.active == 0U) && (AS_LEVEL(u) == AS_LEVEL_ROWS) && (u->scroll == AS_G_DMRPOS) && ((now - u->lastDrawMs) >= 1000U))
-	{
-		redraw = true;
-	}
-#endif
 	if ((ev->hasEvent) && (ev->events & FUNCTION_EVENT) && (ev->function == FUNC_REDRAW))
 	{
 		redraw = true;

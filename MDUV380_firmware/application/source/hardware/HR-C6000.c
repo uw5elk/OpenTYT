@@ -37,8 +37,7 @@
 #include "functions/dmr_rctl_cap.h" // тимчасове захоплення сирих burst для реверсу стокового протоколу
 #include "functions/callReplay.h" // "Переслухати" -- кільцевий буфер RX-голосу (ENABLE_CALL_REPLAY)
 #include "functions/settings.h"
-#include "functions/dmr_ta_pos.h"   // R128-TAPOS: DMR_POS -- позиція для «TA Tx = APRS» з налаштувань APRS (кеш)
-#include "functions/dmr_pos.h"      // R127-FIX3: HRC6000TsLastActivityMs (DMR_POS)
+#include "functions/dmr_ta_pos.h"   // R128-TAPOS / R138-TAONLY: DMR_POS -- позиція в TA голосового виклику
 #include "functions/dmr_data_txr.h" // R127-FIX3: HRC6000RepeaterActiveForTx (ENABLE_DMR_DATA)
 #if defined(USING_EXTERNAL_DEBUGGER)
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
@@ -349,14 +348,16 @@ static void hrc6000TriggerPrivateCallQSODataDisplay(void);
 static HRC6000_Tone1Config_t savedTone1Config = { .Mode = 0, .Dev = 0, .D1 = 0 };
 
 #if defined(DMR_POS)
-/* R128-TAPOS: позиція для «TA Tx = APRS». Кеш (прапорець + готовий LC 0x08 у hrc.talkAliasLocation) оновлює UI-задача при PTT
- * (dmrTaPosRefresh() з uiTxScreen.c); переривання/стан-машина HR-C6000 читають лише його -- жодного кодплага/флеша в ISR.
- * «|| settingsLocationIsValid()» -- як стоково, для передач, що минули екран передачі (кеш не оновлювався). */
-static volatile bool s_taPosCached = false;
+/* R128-TAPOS / R138-TAONLY: позиція для «TA Tx = APRS/Обидва». Дозвіл і готовий LC 0x08 (hrc.talkAliasLocation) дає UI-задача при PTT
+ * (functions/dmr_ta_pos.c); переривання лише фіксує дозвіл на весь виклик і повідомляє, що GPS-блок вийшов в ефір. Жодного кодплага в ISR. */
+static volatile bool s_taPosArmed = false;   /* UI: додати позицію в наступний голосовий виклик */
+static bool s_taPosCall = false;             /* ISR: дозвіл поточного виклику (з DMR_STATE_TX_START_5) */
+static bool s_taGpsInFrame = false;          /* ISR: GPS-блок записано в поточний суперкадр */
+static volatile bool s_taGpsOnAir = false;   /* ISR -> UI: суперкадр із GPS-блоком вийшов в ефір */
 
 static bool hrc6000TaPositionValid(void)
 {
-	return (s_taPosCached || settingsLocationIsValid());
+	return s_taPosCall;
 }
 #else
 #define hrc6000TaPositionValid() settingsLocationIsValid()
@@ -697,6 +698,9 @@ static void hrc6000TransmitTalkerAlias(void)
 		else
 		{
 			memcpy(&TA_LCBuf[taPosition], &hrc.talkAliasLocation[0], 7);
+#if defined(DMR_POS)
+			s_taGpsInFrame = true;   // R138-TAONLY: «передано» -- коли цей суперкадр дійде до burst F
+#endif
 		}
 
 		SPI0WritePageRegByteArray(0x02, 0x00, (uint8_t*)TA_LCBuf, taPosition + taLength);// put LC into hardware
@@ -1132,40 +1136,6 @@ static void hrc6000SmsDataHook(int rxDataType)
 }
 #endif
 
-#if defined(DMR_POS)
-/* R127-FIX3 (п.5): остання ЧУЖА активність на кожному таймслоті, мс -- для DMR-маяка (не передавати поверх чужого виклику, навіть із закритим
- * звуком: TG не з групи прийому, чужий приватний, дані, CSBK). Два скаляри (8 Б), пише переривання hrc6000SysReceivedDataInt(), читає
- * HRC6000TsLastActivityMs(). Таймслот burst-а -- hrc.timeCode у мить переривання: так само прив'язує LC до «свого» TS стокова
- * hrc6000CheckTimeSlotFilter() у hrc6000HandleLCData(). Поки TS не синхронізовано (timeCode -1, tsAgreed <= TS_STABLE_THRESHOLD) і в DMO --
- * позначаються ОБИДВА (обережно: краще почекати). Idle (тип 9) -- не активність: так ретранслятор заповнює ВІЛЬНИЙ слот. */
-static volatile uint32_t s_tsActMs0;
-static volatile uint32_t s_tsActMs1;
-
-static void hrc6000NoteTsActivity(int rxSyncClass, int rxDataType)
-{
-	uint32_t now = ticksGetMillis();
-
-	if ((rxSyncClass == SYNC_CLASS_DATA) && (rxDataType == 9))
-	{
-		return;
-	}
-	if ((currentRadioDevice->trxDMRModeRx == DMR_MODE_RMO) && (hrc.timeCode >= 0) && (hrc.tsAgreed > TS_STABLE_THRESHOLD))
-	{
-		if (hrc.timeCode == 0) { s_tsActMs0 = now; } else { s_tsActMs1 = now; }
-	}
-	else
-	{
-		s_tsActMs0 = now;
-		s_tsActMs1 = now;
-	}
-}
-
-uint32_t HRC6000TsLastActivityMs(int ts)
-{
-	return (ts == 0) ? s_tsActMs0 : s_tsActMs1;
-}
-#endif
-
 static inline void hrc6000SysReceivedDataInt(void)
 {
 	/*
@@ -1268,14 +1238,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 	if (hrc.transmissionEnabled == false)
 	{
 		hrc6000AesPiPreFilter(rxDataType, rxSyncClass, rxPrivacyRaw, rxPrivacyIndicator);
-	}
-#endif
-
-#if defined(DMR_POS)
-	// R127-FIX3: чужа активність на таймслоті -- для маяка (до фільтра RX-стану: виклик TG не з групи прийому теж займає слот).
-	if ((hrc.transmissionEnabled == false) && hrc6000CrcIsValid() && hrc6000CheckColourCodeFilter())
-	{
-		hrc6000NoteTsActivity(rxSyncClass, rxDataType);
 	}
 #endif
 
@@ -2162,6 +2124,20 @@ void hrc6000TimeslotInterruptHandler(void)
 				SPI0WritePageRegByte(0x04, 0x50, 0x10);     // Set Data Type to 0001 (Voice LC Header), Data, LCSS=00
 			}
 			hrc.TAPhase = 0;
+#if defined(DMR_POS)
+			// R138-TAONLY: дозвіл на позицію -- на весь голосовий виклик. Дані й Hotspot TA не передають: для них лишено стокову умову
+			// (від неї залежить лише LC термінатора в TX_END_1), а дозвіл PTT не витрачається.
+			if (dmrDataTxActive() || (settingsUsbMode == USB_MODE_HOTSPOT))
+			{
+				s_taPosCall = settingsLocationIsValid();
+			}
+			else
+			{
+				s_taPosCall = (s_taPosArmed && !dmrAesTxActive());
+				s_taPosArmed = false;
+			}
+			s_taGpsInFrame = false;
+#endif
 			slotState = DMR_STATE_TX_1;
 			break;
 
@@ -2318,6 +2294,14 @@ void hrc6000TimeslotInterruptHandler(void)
 			SPI0WritePageRegByte(0x04, 0x41, 0x80);                      // Transmit during next Timeslot
 			SPI0WritePageRegByte(0x04, 0x50, 0x08 + (hrc.txSequence << 4)); // Data Type= sequence number 0 - 5 (Voice Frame A) , Voice, LCSS = 0
 
+#if defined(DMR_POS)
+			// R138-TAONLY: embedded LC іде в burst-ах B..E; коли ставиться burst F, суперкадр із GPS-блоком уже в ефірі.
+			if (s_taGpsInFrame && (hrc.txSequence == (SUPERFRAME_NUM_FRAMES - 1)))
+			{
+				s_taGpsInFrame = false;
+				s_taGpsOnAir = true;
+			}
+#endif
 			hrc.txSequence = ((hrc.txSequence + 1) % SUPERFRAME_NUM_FRAMES); // 0 .. 5
 
 			slotState = DMR_STATE_TX_1;
@@ -3544,26 +3528,39 @@ void HRC6000SetTalkerAliasLocation(uint32_t Lat, uint32_t Lon)
 
 #if defined(DMR_POS)
 /* R128-TAPOS: те саме кодування LC 0x08, що й у HRC6000SetTalkerAliasLocation(), але з мікроградусів (позиція з налаштувань APRS).
- * valid == false -- позиції нема ніде: «TA Tx = APRS» нічого не шле (як стоково без «Локації»). Викликати лише з UI-задачі. */
-void HRC6000SetTalkerAliasLocationMicro(bool valid, int32_t latU, int32_t lonU)
+ * lcOut -- копія закодованого: за нею dmr_ta_pos.c відрізняє нову позицію від переданої. Викликати лише з UI-задачі. */
+void HRC6000SetTalkerAliasLocationMicro(int32_t latU, int32_t lonU, uint8_t lcOut[DMR_TA_POS_LC_LEN])
 {
-	if (valid)
+	double longDouble = ((double)lonU) / 1000000.0;
+	int32_t intLong = (33554432 * longDouble) / 360;
+	double latDouble = ((double)latU) / 1000000.0;
+	int32_t intLat = (16777216 * latDouble) / 180;
+
+	hrc.talkAliasLocation[0] = (intLong >> 24) & 0x01;
+	hrc.talkAliasLocation[1] = (intLong >> 16) & 0xFF;
+	hrc.talkAliasLocation[2] = (intLong >> 8) & 0xFF;
+	hrc.talkAliasLocation[3] = (intLong ) & 0xFF;
+
+	hrc.talkAliasLocation[4] = (intLat >> 16) & 0xFF;
+	hrc.talkAliasLocation[5] = (intLat >> 8) & 0xFF;
+	hrc.talkAliasLocation[6] = (intLat >> 0) & 0xFF;
+	memcpy(lcOut, hrc.talkAliasLocation, DMR_TA_POS_LC_LEN);
+}
+
+void HRC6000TaPosArm(bool arm)
+{
+	s_taPosArmed = arm;
+}
+
+bool HRC6000TaPosTakeOnAir(void)
+{
+	bool r = s_taGpsOnAir;
+
+	if (r)
 	{
-		double longDouble = ((double)lonU) / 1000000.0;
-		int32_t intLong = (33554432 * longDouble) / 360;
-		double latDouble = ((double)latU) / 1000000.0;
-		int32_t intLat = (16777216 * latDouble) / 180;
-
-		hrc.talkAliasLocation[0] = (intLong >> 24) & 0x01;
-		hrc.talkAliasLocation[1] = (intLong >> 16) & 0xFF;
-		hrc.talkAliasLocation[2] = (intLong >> 8) & 0xFF;
-		hrc.talkAliasLocation[3] = (intLong ) & 0xFF;
-
-		hrc.talkAliasLocation[4] = (intLat >> 16) & 0xFF;
-		hrc.talkAliasLocation[5] = (intLat >> 8) & 0xFF;
-		hrc.talkAliasLocation[6] = (intLat >> 0) & 0xFF;
+		s_taGpsOnAir = false;
 	}
-	s_taPosCached = valid;
+	return r;
 }
 #endif
 

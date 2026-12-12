@@ -211,8 +211,8 @@ DEFS_TONEDEVBARE=("${DEFS_COMMON[@]}" -DENABLE_TONE_DEV_FIX)
 # FASTSCANEN -- англійська збірка з даними DMR і прапорцем (без українського пункту «Відсів шуму»).
 DEFS_FASTSCAN=("${DEFS_TONEDEV[@]}" -DENABLE_FAST_SCAN)
 DEFS_FASTSCANEN=("${DEFS_ENDATA[@]}" -DENABLE_FAST_SCAN)
-# R127-DMRPOS: DMR-маяк позиції (ENABLE_DMR_POS). DMRPOS -- як CI build-ukrainian (FASTSCAN + прапорець); DMRPOSEN -- англійська з AES/DMR_DATA і прапорцем
-# (маяк не діє -- нема APRS_RX); DMRPOSBARE -- лише прапорець на типовій збірці (код мертвий).
+# R127 / R138-TAONLY: DMR-позиція в TA (ENABLE_DMR_POS). DMRPOS -- як CI build-ukrainian (FASTSCAN + прапорець); DMRPOSEN -- англійська з AES/DMR_DATA і прапорцем
+# (не діє -- нема APRS_RX); DMRPOSBARE -- лише прапорець на типовій збірці (код мертвий).
 DEFS_DMRPOS=("${DEFS_FASTSCAN[@]}" -DENABLE_DMR_POS)
 DEFS_DMRPOSEN=("${DEFS_ENDATA[@]}" -DENABLE_DMR_POS)
 DEFS_DMRPOSBARE=("${DEFS_COMMON[@]}" -DENABLE_DMR_POS)

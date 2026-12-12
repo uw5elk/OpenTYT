@@ -16,7 +16,7 @@
 #include "functions/dmr_rctl_tx.h"  // dmrRctlNoteOwnTxEnd (діагностика повороту TX->RX)
 #include "functions/dmr_data_txr.h"   // R127-FIX2: результат передачі (пробудження, усі burst-и)
 #include "functions/rxPowerSaving.h"  // R127-FIX2: вивести приймач з еко-режиму ПЕРЕД ключуванням (як голосовий PTT)
-#include "functions/dmr_pos_cfg.h"    // R127-FIX3: DMR_POS -- таймслот передачі маяка (dmrDataTxSetTs)
+#include "functions/dmr_pos_cfg.h"    // R127-FIX3: DMR_POS -- таймслот передачі квитанції BM (dmrDataTxSetTs)
 #include <string.h>
 
 #define SYS_BOOTLOADER_ADDR  0x1FFF0000U  // STM32F405 system memory (ROM DFU bootloader)
@@ -83,7 +83,7 @@ static uint8_t          s_txSeq;        /* лічильник завершени
 static uint8_t          s_txNoForce;
 #define DMR_DATA_NOFORCE_MAX_MS  300U
 #if defined(DMR_POS)
-/* R127-FIX3: таймслот для наступної передачі (маяк, квитанція на пакет BM) і той, що треба повернути після неї; -1 -- нема. 2 Б. */
+/* R127-FIX3: таймслот для наступної передачі (квитанція на пакет BM) і той, що треба повернути після неї; -1 -- нема. 2 Б. */
 static int8_t           s_txTsSet = -1;
 static int8_t           s_txTsRestore = -1;
 
@@ -240,7 +240,7 @@ static void dmrDataTxFinishPoll(void)
 #if defined(DMR_POS)
 	if (s_txTsRestore >= 0)
 	{
-		trxSetDMRTimeSlot(s_txTsRestore, false);   /* R127-FIX3: таймслот приймача -- як був до пакета маяка */
+		trxSetDMRTimeSlot(s_txTsRestore, false);   /* R127-FIX3: таймслот приймача -- як був до нашої передачі */
 		s_txTsRestore = -1;
 	}
 #endif
@@ -282,7 +282,7 @@ static void dmrDataKeyTx(void)
 	s_dataTxActive = 1;
 	s_txFinishPolls = 0;
 #if defined(DMR_POS)
-	/* R127-FIX3: таймслот маяка (каналу), а не захоплений приймачем; повертається в dmrDataTxFinishPoll(). */
+	/* R127-FIX3: таймслот каналу, а не захоплений приймачем; повертається в dmrDataTxFinishPoll(). */
 	if (s_txTsSet >= 0)
 	{
 		int cur = trxGetDMRTimeSlot();

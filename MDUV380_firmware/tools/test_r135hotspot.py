@@ -151,7 +151,7 @@ int main(void) { for (int m = 0; m < 3; m++) { settingsUsbMode = m; s_stockPendi
 
 def t_retry(sms):
     body = nocomm(func(sms, "void dmrSmsRxTick(void)\n{"))
-    return re.search(r"if\s*\(\(settingsUsbMode != USB_MODE_HOTSPOT\)\s*&&\s*\(s_txKind == SMS_TXK_SMS\)", body) is not None
+    return re.search(r"if\s*\(\(settingsUsbMode != USB_MODE_HOTSPOT\)\s*&&\s*\(s_txRetried == 0U\)", body) is not None
 
 
 # ------------------------------------------------------------------ 3: вбудований LC --------------------------------------------

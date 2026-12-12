@@ -408,8 +408,8 @@ typedef enum
 	                                        * (спільні зі сканом VFO). Номер = 20 ЯВНО. Довжину не змінювати. */
 #endif
 #if defined(ENABLE_DMR_POS) && defined(ENABLE_DMR_DATA) && defined(ENABLE_AES) && defined(ENABLE_APRS_RX) && defined(LANGUAGE_BUILD_UKRAINIAN) && !defined(ENABLE_APRS_RX_PROBE)   /* = DMR_POS (dmr_pos_cfg.h) */
-	CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG = 21, /* R127-DMRPOS: DMR-маяк позиції -- 8 Б: [0] версія 1; [1] біт 0 увімкнено, біт 1 після PTT; [2] індекс інтервалу
-	                                        * 5/10/15/30/60 хв; [3] 0; [4..7] ID сервера LE (типово 255999). Формат -- dmr_pos.h. Номер = 21 ЯВНО. Довжину не змінювати. */
+	CODEPLUG_CUSTOM_DATA_TYPE_DMR_POS_CFG = 21, /* R127 / R138-TAONLY: DMR-позиція -- 8 Б: [0] версія 1; [2] індекс «Не частіше» 5/10/15/30/60 хв; решта -- налаштування
+	                                        * прибраного маяка, не читаються. Формат -- dmr_ta_pos.h. Номер = 21 ЯВНО. Довжину не змінювати. */
 #endif
 #if defined(ENABLE_POS_CELLS) && defined(LANGUAGE_BUILD_UKRAINIAN) && defined(ENABLE_APRS_RX) && !defined(ENABLE_APRS_RX_PROBE)   /* = POS_CELLS (pos_cells_cfg.h) */
 	CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS = 22, /* R132-POSCELLS: «Моя позиція» -- 8 комірок (назва + широта + довгота), одна активна -- 130 Б: [0] версія 1; [1] індекс активної 0..7

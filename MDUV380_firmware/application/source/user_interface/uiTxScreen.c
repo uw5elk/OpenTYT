@@ -217,7 +217,7 @@ menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 			else
 			{
 #if defined(DMR_POS)
-				dmrTaPosRefresh();   // R128-TAPOS: позиція для «TA Tx = APRS» -- налаштування APRS (або «Локація»), кеш для переривання
+				dmrTaPosRefresh();   // R128-TAPOS / R138-TAONLY: чи несе цей виклик позицію в TA (і яку) -- дозвіл для переривання
 #else
 				if (settingsLocationIsValid())
 				{
@@ -432,6 +432,9 @@ menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 				timeInSeconds = currentChannelData->tot * 15U;   // TOT рахуємо наново для нового каналу
 				ticksTimerStart(&nextSecondTimer, PIT_COUNTS_PER_SECOND);
 				soundSetMelody(MELODY_KEY_BEEP);
+#if defined(DMR_POS)
+				dmrTaPosRefresh();   // R138-TAONLY: інший канал -- інші TA Tx, ключ і, можливо, позиція
+#endif
 				if (isShowingLastHeard == false)
 				{
 					updateScreen();

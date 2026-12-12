@@ -1,7 +1,7 @@
 /*
  * test_pos_cells_ui.c -- R137-POSMENU: екран «APRS -> Налаштування -> Позиція» на хості. СПРАВЖНІ menuAprsSettings.c, uiPosCells.c і pos_cells.c
  * (світ заглушок -- з test_aprs_settings_ui.c, підключеного цілком, але без його main). Клавіші проходять тим самим шляхом, що на рації
- * (menuAprsSettingsTick). Перевіряє: вхід і вихід, виділення, активацію й стирання комірки, набір 13 цифр, «Неточність», назву, рядки «DMR-маяк».
+ * (menuAprsSettingsTick). Перевіряє: вхід і вихід, виділення, активацію й стирання комірки, набір 13 цифр, «Неточність», назву, рядки «DMR-позиція».
  */
 #define APRS_SETTINGS_UI_NO_MAIN
 #include "test_aprs_settings_ui.c"
@@ -13,9 +13,12 @@
 /* ---- заглушки, яких нема в базовому тесті ---- */
 settingsStruct_t nonVolatileSettings;
 menuDataGlobal_t menuDataGlobal;
-void dmrPosSetFlags(uint8_t v) { (void)v; }
-void dmrPosSetIntervalIdx(uint8_t v) { (void)v; }
-void dmrPosSetServer(uint32_t v) { (void)v; }
+static uint8_t s_dposIdx = 2;
+static int s_dposSaves;
+uint8_t dmrPosGetIntervalIdx(void) { return s_dposIdx; }
+void dmrPosSetIntervalIdx(uint8_t v) { if (v < 5U) { s_dposIdx = v; } }
+uint16_t dmrPosIntervalMin(uint8_t i) { static const uint16_t m[] = { 5, 10, 15, 30, 60 }; return m[(i < 5U) ? i : 2U]; }
+void dmrPosCfgSave(void) { s_dposSaves++; }
 void settingsSetUINT32(uint32_t *p, uint32_t v) { *p = v; }
 uint32_t trxTalkGroupOrPcId;
 const int16_t MELODY_KEY_BEEP[] = { 0 };
@@ -48,20 +51,6 @@ void displayThemeResetToDefault(void) { }
 void displayPrintCenteredDoubleHeight(uint16_t y, const char *t, ucFont_t f, bool d) { (void)d; displayPrintAt(0, y, t, f); }
 void aprsBeaconingInvalidateFixedPosition(void) { }
 void aprsBeaconingSetCurrentLocation(double a, double b) { (void)a; (void)b; }
-void dmrSmsPosRxCounts(uint8_t *h, uint8_t *r) { *h = *r = 0; }
-uint8_t dmrSmsLastResp(void) { return 0; }
-void dmrPosCfgSave(void) { }
-uint8_t dmrPosArsState(void) { return 0; }
-uint8_t dmrPosReqState(void) { return 0; }
-uint16_t dmrPosServerIntervalS(void) { return 0; }
-uint8_t dmrPosEvtState(uint8_t *m) { *m = 0; return 0; }
-void dmrPosDiag(uint8_t *tx, uint8_t *fail, uint8_t *why, uint8_t *rx, uint32_t *peer) { *tx = *fail = *why = *rx = 0; *peer = 0; }
-void dmrPosDiagTx(uint16_t *w, uint8_t *a) { *w = 0; *a = 0; }
-void dmrSmsRxCrc9Counts(uint8_t *a, uint8_t *b, uint8_t *c) { *a = *b = *c = 0; }
-uint16_t dmrPosIntervalMin(uint8_t i) { (void)i; return 5; }
-uint8_t dmrPosGetFlags(void) { return 0; }
-uint8_t dmrPosGetIntervalIdx(void) { return 0; }
-uint32_t dmrPosGetServer(void) { return 0; }
 static int s_mirrors, s_ticks, s_lastKeypad;
 void menuSatelliteScreenClearPredictions(bool b) { (void)b; s_mirrors++; }
 void uiDrawTickMark(int16_t cx, int16_t cy, themeItem_t fg, bool focused) { (void)cx; (void)cy; (void)fg; (void)focused; s_ticks++; }
@@ -206,6 +195,15 @@ static void testAmbiguityAndName(void)
 	aprsModeMsgSessionClose();
 }
 
+/* мовні поля -- у cp1251, тому рядок складається з тих самих макросів, що й меню */
+static bool rowHasMin(unsigned m)
+{
+	char v[16], w[48];
+	snprintf(v, sizeof(v), APRSM_V_MIN, m);
+	snprintf(w, sizeof(w), "%s:%s", DPOS_L_INT, v);
+	return rowHas(w);
+}
+
 static void testDmrRows(void)
 {
 	aprsModeUi_t *u;
@@ -217,10 +215,20 @@ static void testDmrRows(void)
 #if defined(DMR_POS)
 	{
 		const uint8_t *r = asGroupRows(AS_G_DMRPOS, &n);
-		CHECK(r[0] == AS_D_ON, "позиція є -- рядка «Позиції нема!» нема");
+		CHECK(n == 1 && r[0] == AS_D_INT, "R138-TAONLY: позиція є -- у групі лише «Не частіше»");
 		u->scroll = AS_G_DMRPOS; click(KEY_GREEN);
 		CHECK(!rowHas(POSC_APRS_NONE), "і на екрані його нема");
+		CHECK(rowHasMin(15), "рядок «Не частіше:15 хв»");
+		click(KEY_GREEN);
+		CHECK(s_dposIdx == 3 && rowHasMin(30), "зелена -- наступне значення, 30 хв (індекс %d)", s_dposIdx);
+		click(KEY_RIGHT);
+		CHECK(s_dposIdx == 4 && rowHasMin(60), "вправо -- 60 хв (індекс %d)", s_dposIdx);
+		click(KEY_RIGHT);
+		CHECK(s_dposIdx == 0 && rowHasMin(5), "далі по колу -- 5 хв (індекс %d)", s_dposIdx);
+		click(KEY_LEFT);
+		CHECK(s_dposIdx == 4 && rowHasMin(60), "вліво по колу -- 60 хв (індекс %d)", s_dposIdx);
 		click(KEY_RED);
+		CHECK(s_dposSaves > 0, "вихід із групи / налаштувань -- збереження (%d)", s_dposSaves);
 		s_locValid = false;
 		r = asGroupRows(AS_G_DMRPOS, &n);
 		CHECK(r[0] == AS_S_NOPOS, "позиції нема -- перший рядок «Позиції нема!»");
@@ -230,7 +238,7 @@ static void testDmrRows(void)
 		CHECK(AS_LEVEL(u) == AS_LEVEL_ROWS && u->sel == 0 && !u->edit.active, "рядок лише для читання");
 	}
 #else
-	CHECK(false, "збірка тесту без DMR-маяка");
+	CHECK(false, "збірка тесту без DMR-позиції");
 #endif
 	(void)n;
 	aprsModeMsgSessionClose();

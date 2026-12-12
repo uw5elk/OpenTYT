@@ -4,7 +4,7 @@
  * POS_CELLS визначено лише тоді, коли:
  *   ENABLE_POS_CELLS -- сам прапорець (Makefile, у CI -- лише build-ukrainian);
  *   LANGUAGE_BUILD_UKRAINIAN -- рядки меню й підписи в aprsmode_ua.h (cp1251);
- *   APRS_RX без ENABLE_APRS_RX_PROBE -- меню «APRS -> Налаштування» (групи «Позиція» і «DMR-маяк») є лише в користувацькій українській збірці з хабом APRS.
+ *   APRS_RX без ENABLE_APRS_RX_PROBE -- меню «APRS -> Налаштування» (групи «Позиція» і «DMR-позиція») є лише в користувацькій українській збірці з хабом APRS.
  * Без будь-якої з умов -- нічого з комірок не компілюється, а типова збірка без прапорців байт-у-байт та сама.
  */
 #ifndef _OPENGD77_POS_CELLS_CFG_H_
