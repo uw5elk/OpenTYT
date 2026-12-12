@@ -145,6 +145,88 @@ enum
 	NUM_CH_DETAILS_ITEMS
 };// The last item in the list is used so that we automatically get a total number of items in the list
 
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+/* R133-CHANLOC (форк): рядки координат каналу («Локація», «Шир», «Довг») лише плутають: відстань у рядку зони вимкнено ще в R91B, єдина власна позиція --
+ * «Моя позиція». Тому ці три рядки сховано (увага: «8 довго» на екрані каналу ще читає збережені координати). enum НЕ чіпано: швидкі клавіші зберігають саме номер пункту (QUICKKEY_ENTRYID). Показуються пункти з цієї
+ * таблиці (значення enum у порядку показу; ті самі #if, що й в enum). На відміну від «Дисплея» (R91B) currentItemIndex ТУТ ЛИШАЄТЬСЯ значенням enum -- у позицію
+ * списку його переводять лише листання й відмальовка, тож обробники пунктів і збереження швидкої клавіші не змінено. Байти lat/lon і CHANNEL_FLAG_USE_LOCATION у
+ * записі каналу не стираються й не переписуються. */
+#define CH_DETAILS_HIDE_LOCATION 1
+static const uint8_t chDetailsVisibleItems[] =
+{
+	CH_DETAILS_NAME,
+	CH_DETAILS_RXFREQ,
+	CH_DETAILS_TXFREQ,
+	CH_DETAILS_MODE,
+	CH_DETAILS_DMRID,
+	CH_DETAILS_DMR_CC,
+	CH_DETAILS_DMR_TS,
+	CH_DETAILS_RXGROUP,
+	CH_DETAILS_CONTACT,
+	CH_DETAILS_RXCSS,
+	CH_DETAILS_TXCSS,
+	CH_DETAILS_BANDWIDTH,
+	CH_DETAILS_FREQ_STEP,
+	CH_DETAILS_TOT,
+	CH_DETAILS_RXONLY,
+	CH_DETAILS_ZONE_SKIP,
+	CH_DETAILS_ALL_SKIP,
+	CH_DETAILS_VOX,
+	CH_DETAILS_POWER,
+	CH_DETAILS_SQUELCH,
+	CH_DETAILS_NO_BEEP,
+	CH_DETAILS_NO_ECO,
+	CH_DETAILS_TA_TX_TS1,
+	CH_DETAILS_TA_TX_TS2,
+	CH_DETAILS_APRS_CONFIG,
+	CH_DETAILS_DMR_FORCE_DMO,
+#if defined(ENABLE_AES)
+	CH_DETAILS_ENCRYPT,
+#endif
+#if defined(ENABLE_ROAM_RETRY)
+	CH_DETAILS_ROAM_LIST
+#endif
+};
+#define CH_DETAILS_NUM_VISIBLE   ((int)(sizeof(chDetailsVisibleItems) / sizeof(chDetailsVisibleItems[0])))
+
+static int chDetailsItemAt(int position)
+{
+	return (((position >= 0) && (position < CH_DETAILS_NUM_VISIBLE)) ? (int)chDetailsVisibleItems[position] : (int)chDetailsVisibleItems[0]);
+}
+
+/* Позиція пункту за значенням enum; -1, якщо пункт сховано. */
+static int chDetailsItemPosition(int item)
+{
+	for (int i = 0; i < CH_DETAILS_NUM_VISIBLE; i++)
+	{
+		if ((int)chDetailsVisibleItems[i] == item)
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* Пункт (значення enum) для рядка екрана loopOffset; MENU_OFFSET_* -- як у menuGetMenuOffset(). Та рахує від menuDataGlobal.currentItemIndex, тож на час виклику
+ * туди тимчасово йде позиція у видимому списку. */
+static int chDetailsMenuOffset(int loopOffset)
+{
+	int item = menuDataGlobal.currentItemIndex;
+
+	menuDataGlobal.currentItemIndex = chDetailsItemPosition(item);
+	int position = menuGetMenuOffset(CH_DETAILS_NUM_VISIBLE, loopOffset);
+	menuDataGlobal.currentItemIndex = item;
+
+	return ((position < 0) ? position : chDetailsItemAt(position));
+}
+
+/* Сусідній видимий пункт: step = 1 (униз) або CH_DETAILS_NUM_VISIBLE - 1 (угору), по колу. */
+static int chDetailsNeighbour(int item, int step)
+{
+	return chDetailsItemAt((chDetailsItemPosition(item) + step) % CH_DETAILS_NUM_VISIBLE);
+}
+#endif
+
 menuStatus_t menuChannelDetails(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
@@ -406,7 +488,11 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 #endif
 			if ((settingOption == false) || (i == 0))
 			{
+#if defined(CH_DETAILS_HIDE_LOCATION)
+				mNum = chDetailsMenuOffset(i);
+#else
 				mNum = menuGetMenuOffset(NUM_CH_DETAILS_ITEMS, i);
+#endif
 				if (mNum == MENU_OFFSET_BEFORE_FIRST_ENTRY)
 				{
 					continue;
@@ -1042,6 +1128,15 @@ static void handleEvent(uiEvent_t *ev)
 		}
 		else if ((QUICKKEY_TYPE(ev->function) == QUICKKEY_MENU) && (QUICKKEY_ENTRYID(ev->function) < NUM_CH_DETAILS_ITEMS))
 		{
+#if defined(CH_DETAILS_HIDE_LOCATION)
+			/* R133-CHANLOC: клавіша, збережена на сховану координату -- «Деталі» на першому пункті; її дію (вліво/вправо) не виконувати. */
+			if (chDetailsItemPosition((int)QUICKKEY_ENTRYID(ev->function)) < 0)
+			{
+				menuDataGlobal.currentItemIndex = chDetailsItemAt(0);
+				updateScreen(false, true);
+				return;
+			}
+#endif
 			menuDataGlobal.currentItemIndex = QUICKKEY_ENTRYID(ev->function);
 		}
 
@@ -1235,13 +1330,21 @@ static void handleEvent(uiEvent_t *ev)
 	{
 		if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
 		{
+#if defined(CH_DETAILS_HIDE_LOCATION)
+			menuDataGlobal.currentItemIndex = chDetailsNeighbour(menuDataGlobal.currentItemIndex, 1);
+#else
 			menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_DETAILS_ITEMS);
+#endif
 			updateScreen(false, true);
 			menuChannelDetailsExitCode |= MENU_STATUS_LIST_TYPE;
 		}
 		else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
 		{
+#if defined(CH_DETAILS_HIDE_LOCATION)
+			menuDataGlobal.currentItemIndex = chDetailsNeighbour(menuDataGlobal.currentItemIndex, CH_DETAILS_NUM_VISIBLE - 1);
+#else
 			menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_CH_DETAILS_ITEMS);
+#endif
 			updateScreen(false, true);
 			menuChannelDetailsExitCode |= MENU_STATUS_LIST_TYPE;
 		}
