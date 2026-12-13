@@ -28,7 +28,7 @@ TYPE_APRS_BEACON_CFG = 14
 TYPE_ROAM_CFG = 15
 TYPE_ROAM_NAMES = 16
 TYPE_VOLUME_LOW_CFG = 17      # R78: «Мін.гучність» -- 1 байт налаштування (прошивка пише з меню «Опції рації»)
-TYPE_POS_CELLS = 22           # R132-POSCELLS: «Позиції» -- 8 комірок «Моя позиція», 130 Б (tools/pos_cells_cfg.py; прошивка пише з «Інфо рації -> Локація»)
+TYPE_POS_CELLS = 22           # R132-POSCELLS: «Позиції» -- 8 комірок «Моя позиція», 130 Б (tools/pos_cells_cfg.py; прошивка пише з «APRS -> Налаштування -> Позиція»)
 TYPE_TONE_REPLY_CFG = 19      # R100: «Тон-відгук» -- 8 Б (tools/tone_reply_cfg.py; прошивка пише з меню «Тон-відгук»)
 
 DOC_TYPES = (TYPE_RCTL_CONFIG, TYPE_APRS_MODE_CFG, TYPE_APRS_BEACON_CFG, TYPE_ROAM_CFG, TYPE_ROAM_NAMES, TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG, TYPE_POS_CELLS)
