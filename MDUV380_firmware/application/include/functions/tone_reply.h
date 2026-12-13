@@ -4,6 +4,9 @@
  * тривалість. R102: відгук на КОЖЕН такий сигнал, без паузи-сторожа після відгуку; захисту від зациклення двох рацій з увімкненою функцією НЕМАЄ
  * (рішення власника: вмикати лише на одній).
  *
+ * R141-TONESTART: два режими «Старт». «Кінець» (типово) -- як описано вище. «Одразу» -- щойно сигнал протримався «Поріг», відлічується затримка і
+ * передається тон, НЕ чекаючи закриття шумодава; один тон на сигнал. Кореспондент, поки тримає PTT, тону не чує.
+ *
  * Лише FM. DMR не реалізовано: безпечного підтвердженого способу передати чутний тон у DMR нема (claude/r99-tone-recon.md).
  * Компілюється лише з -DENABLE_TONE_REPLY в українській збірці UV380 (TONE_REPLY_ENABLED нижче); без прапорця -- без змін.
  * Чиста частина (стан-машина, розбір/збирання блоку, межі значень) збирається й на хості з -DTONE_REPLY_HOST_TEST (tools/test_r99tone.py,
@@ -13,7 +16,7 @@
  *   [0] version (= 4)
  *   [1] тривалість тону, с (TONE_REPLY_DUR_MIN_S..TONE_REPLY_DUR_MAX_S)
  *   [2] затримка перед тоном, с (TONE_REPLY_DELAY_MIN_S..TONE_REPLY_DELAY_MAX_S)
- *   [3] біт 0 -- «увімкнено» (зберігається після вимкнення рації); решта бітів 0
+ *   [3] біт 0 -- «увімкнено» (зберігається після вимкнення рації); біт 1 -- «Старт» (R141: 0 = «Кінець», 1 = «Одразу»; лише у v4); решта бітів 0
  *   [4..5] частота тону, Гц, uint16 LE (TONE_REPLY_FREQ_MIN..TONE_REPLY_FREQ_MAX, крок TONE_REPLY_FREQ_STEP)
  *   [6] поріг тривалості сигналу, ДЕСЯТІ частки секунди (TONE_REPLY_THRESH_MIN_DS..TONE_REPLY_THRESH_MAX_DS, крок TONE_REPLY_THRESH_STEP_DS = 0,1 с;
  *       0 -- будь-яке відкриття шумодава); більше за MAX -- обрізається до MAX
@@ -35,6 +38,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "functions/sql_open_delay.h"   /* R141: межі «Затр.шуму» -- з них інтервал стабільного «закрито» */
 
 #define TONE_REPLY_CFG_VERSION   4U
 #define TONE_REPLY_CFG_V3        3U
@@ -54,6 +58,16 @@
 #define TONE_REPLY_DELAY_DEF_S   2U
 #define TONE_REPLY_STEP_S        1U        /* крок тривалості й затримки в меню й CPS */
 #define TONE_REPLY_FLAG_ENABLED  0x01U     /* [3] біт 0 */
+#define TONE_REPLY_FLAG_IMMEDIATE 0x02U    /* [3] біт 1, R141: «Старт:Одразу» (не плутати з TR_SAVED_OLD у tone_reply.c -- той лише в RAM) */
+
+/* R141: коли передавати тон (toneReplyCfg_t.start) */
+#define TONE_REPLY_START_END     0U        /* «Кінець»: після закриття шумодава (типово) */
+#define TONE_REPLY_START_NOW     1U        /* «Одразу»: щойно сигнал протримався поріг */
+/* R141: лише «Одразу» -- скільки шумодав має бути закритим БЕЗ ПЕРЕРВИ, щоб наступне відкриття вважалось новим сигналом. Після тону приймач
+ * читається «закрито», хоча сигнал триває: trxActivateTx ставить шум 255, перша перевірка -- через RSSI_NOISE_SAMPLE_PERIOD_PIT (25 мс), далі
+ * динамік може чекати «Затр.шуму» (до SQL_OPEN_DELAY_STEPS_MAX × SQL_OPEN_DELAY_STEP_MS = 500 мс) і CTCSS/DCS. Інтервал -- найбільша з цих
+ * навмисних затримок trx.c; CTCSS окремо покриває обгортка (несуча = не «закрито»). */
+#define TONE_REPLY_RECLOSE_MS    (SQL_OPEN_DELAY_STEPS_MAX * SQL_OPEN_DELAY_STEP_MS)
 
 /* R110: поріг -- у ДЕСЯТИХ частках секунди (0,1 с), діапазон 0..5,0 с (допущення брифу; власник меж не називав), типово 1,0 с. */
 #define TONE_REPLY_THRESH_MIN_DS  0U      /* 0,1 с: 0 -- відгук на будь-яке відкриття шумодава, включно зі сплесками шуму (ризик; попередження в CPS) */
@@ -85,6 +99,7 @@ typedef struct
 	uint8_t  durS;     /* с */
 	uint8_t  delayS;   /* с */
 	uint8_t  threshDs; /* 0,1 с: R110, поріг тривалості сигналу (R102 -- цілі секунди) */
+	uint8_t  start;    /* TONE_REPLY_START_* (R141) */
 } toneReplyCfg_t;
 
 typedef struct
@@ -92,7 +107,7 @@ typedef struct
 	uint8_t version;
 	uint8_t dur;       /* v2..v4: с; v1: ×100 мс */
 	uint8_t delay;     /* v2..v4: с; v1: ×100 мс */
-	uint8_t flags;     /* v2..v4: біт 0 -- увімкнено */
+	uint8_t flags;     /* v2..v4: біт 0 -- увімкнено; v4: біт 1 -- «Одразу» */
 	uint8_t freqLo;
 	uint8_t freqHi;
 	uint8_t thresh;    /* v4: 0,1 с; v3: с; v2: 0, не використовується */

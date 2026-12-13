@@ -11,7 +11,7 @@
   Г  підменю (trmChange з menuToneReply.c): ←/→ на межах не виходять за межі; Увімк/Вимк
 Текст коду:
   Д  головне меню: MENU_TONE_REPLY після MENU_RXGROUPS, перед NUM_MENU_ENTRIES (ID > 31 -- поза QuickKey, наявні не зсуваються), під TONE_REPLY_ENABLED;
-     явний індекс у data[], menuFunctions[], останній у mainMenuItems; назва -- TONEREPLY_MAIN без голосової підказки; підменю: 5 рядків, GREEN -- запис,
+     явний індекс у data[], menuFunctions[], останній у mainMenuItems; назва -- TONEREPLY_MAIN без голосової підказки; підменю: 6 рядків (R141), GREEN -- запис,
      RED -- повернення, exit-callback; «Опції рації» -- enum ідентичний стану до R99 (e2f20ed)
   Е  мутанти: без жорсткої межі тривалості, без міграції v1, v1/v2 без примусового запису, «увімкнено» не відновлюється, поріг не читається -- ловляться
 """
@@ -85,6 +85,7 @@ WRAP_PRE = r'''
 #include "functions/tone_reply.h"
 #define CODEPLUG_CUSTOM_DATA_TYPE_TONE_REPLY_CFG 19
 static uint8_t g_flash[8]; static int g_present = 0, g_writes = 0;
+static uint32_t ticksGetMillis(void) { return 0U; }   /* R141: toneReplyLoad() ставить s_trSm.t */
 static bool codeplugGetOpenGD77CustomDataBounded(int type, uint8_t *d, int len)
 { if ((type != 19) || !g_present || (len != 8)) return false; memcpy(d, g_flash, 8); return true; }
 static bool codeplugSetOpenGD77CustomData(int type, uint8_t *d, int len)
@@ -92,7 +93,7 @@ static bool codeplugSetOpenGD77CustomData(int type, uint8_t *d, int len)
 '''
 
 WRAP_MAIN = r'''
-enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_ROWS };
+enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_START, TRM_ROWS };
 %(TRM)s
 static void dump(const char *tag)
 {
@@ -246,8 +247,8 @@ def main():
     check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n(?:\s*//[^\n]*\n)*\s*\{ 0, MENU_TONE_REPLY \},\n#endif\n$", mm) is not None, "Д4: «Тон-відгук» -- останній пункт головного меню")
     check("menuName = TONEREPLY_MAIN;" in dl and re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n\t+if \(isToneItem == false\)\n\t+\{\n#endif", dl) is not None,
           "Д5: назва пункту -- TONEREPLY_MAIN, голосової підказки за вказівником на таблицю нема")
-    check("#if defined(TONE_REPLY_ENABLED)" in menu and "TRM_ROWS };" in menu and "enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_ROWS };" in menu,
-          "Д6: підменю -- 5 рядків (…, «Поріг»), лише під TONE_REPLY_ENABLED")
+    check("#if defined(TONE_REPLY_ENABLED)" in menu and "TRM_ROWS };" in menu and "enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_START, TRM_ROWS };" in menu,
+          "Д6: підменю -- 6 рядків (…, «Поріг», R141 «Старт»), лише під TONE_REPLY_ENABLED")
     g = carve(menu, "if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))", "\n\t}\n")
     r = carve(menu, "if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))", "\n\t}\n")
     check("toneReplySave()" in g and "menuSystemPopPreviousMenu();" in g and "toneReplyMenuCancel();" in r and "menuSystemPopPreviousMenu();" in r and

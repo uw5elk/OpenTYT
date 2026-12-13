@@ -7,7 +7,7 @@
 у кожному CI, тож розійтися вони не можуть.
 
 Формат блока v4 (8 Б, дзеркалить tone_reply.h; R110):
-    [0] версія = 4 | [1] тривалість, с | [2] затримка, с | [3] біт 0 -- «увімкнено» | [4..5] частота, Гц, uint16 LE |
+    [0] версія = 4 | [1] тривалість, с | [2] затримка, с | [3] біт 0 -- «увімкнено», біт 1 -- «Старт» (R141: 0 «Кінець», 1 «Одразу»; лише v4) | [4..5] частота, Гц, uint16 LE |
     [6] поріг сигналу, ДЕСЯТІ частки секунди (0..50 = 0..5,0 с, крок 0,1 с; більше -- обрізається до 50) | [7] резерв = 0
 Усередині модуля поріг -- ціле число десятих («thresh_ds»); у людському вводі/виводі -- секунди з однією десятковою (кома або крапка).
 Версія 3 (R102): [6] -- цілі секунди (0..5). Читається з міграцією: десяті = секунди ×10 (обрізання до 50), решта як є.
@@ -21,7 +21,7 @@ R102: паузи-сторожа після відгуку НЕМАЄ, захис
 
 Використання (рація ввімкнена ЗВИЧАЙНО, не в DFU):
   python3 tone_reply_cfg.py --show
-  python3 tone_reply_cfg.py --enable --freq 1000 --dur 10 --delay 2 --thresh 0.5
+  python3 tone_reply_cfg.py --enable --freq 1000 --dur 10 --delay 2 --thresh 0.5 --start одразу
   python3 tone_reply_cfg.py --disable
 """
 import argparse
@@ -37,13 +37,16 @@ HEADER = os.path.join(os.path.dirname(HERE), "application", "include", "function
 TYPE_TONE_REPLY_CFG = 19      # CODEPLUG_CUSTOM_DATA_TYPE_TONE_REPLY_CFG (codeplug.h)
 PAYLOAD_LEN = 8
 FLAG_ENABLED = 0x01
+FLAG_IMMEDIATE = 0x02        # R141: [3] біт 1 -- «Старт:Одразу»
+START_END, START_NOW = 0, 1  # TONE_REPLY_START_*
+START_NAMES = ("Кінець", "Одразу")
 LONG_TONE_S = 10              # попередження: довший тон -- довга передача без позивного
 
 
 # Дзеркало констант tone_reply.h (для .exe без дерева прошивки). Міняючи заголовок, міняй і тут -- інакше впаде test_r100cps.
 MIRROR = {"CFG_VERSION": 4, "CFG_V3": 3, "CFG_V2": 2, "CFG_V1": 1, "CFG_LEN": 8, "FREQ_MIN": 300, "FREQ_MAX": 3000, "FREQ_STEP": 50, "FREQ_DEF": 1000,
           "DUR_MIN_S": 1, "DUR_MAX_S": 60, "DUR_DEF_S": 10, "DELAY_MIN_S": 0, "DELAY_MAX_S": 10, "DELAY_DEF_S": 2, "STEP_S": 1,
-          "FLAG_ENABLED": 1, "THRESH_MIN_DS": 0, "THRESH_MAX_DS": 50, "THRESH_DEF_DS": 10, "THRESH_STEP_DS": 1, "THRESH_UNIT_MS": 100}
+          "FLAG_ENABLED": 1, "FLAG_IMMEDIATE": 2, "START_END": 0, "START_NOW": 1, "THRESH_MIN_DS": 0, "THRESH_MAX_DS": 50, "THRESH_DEF_DS": 10, "THRESH_STEP_DS": 1, "THRESH_UNIT_MS": 100}
 
 
 def parse_header(path=HEADER):
@@ -77,6 +80,16 @@ class ToneCfgError(ValueError):
     pass
 
 
+def parse_start(text):
+    """«кінець» / «одразу» (або end / now; регістр будь-який) -> START_END / START_NOW."""
+    s = str(text).strip().lower()
+    if s in ("кінець", "end"):
+        return START_END
+    if s in ("одразу", "now"):
+        return START_NOW
+    raise ToneCfgError("старт: «кінець» або «одразу», а не %r" % (text,))
+
+
 def fmt_thresh(ds, sep=","):
     """Десяті частки секунди -> «1,0» (людський вигляд; sep="." -- як у меню рації «Поріг:1.0с»)."""
     return "%d%s%d" % (ds // 10, sep, ds % 10)
@@ -99,7 +112,7 @@ def parse_thresh_s(text):
 
 
 def default_state():
-    return {"version": 0, "enabled": False, "freq": FREQ_DEF, "dur": DUR_DEF, "delay": DELAY_DEF, "thresh_ds": THRESH_DEF}
+    return {"version": 0, "enabled": False, "freq": FREQ_DEF, "dur": DUR_DEF, "delay": DELAY_DEF, "thresh_ds": THRESH_DEF, "start": START_END}
 
 
 def clamp(st):
@@ -114,7 +127,7 @@ def clamp(st):
 
 
 def parse_payload(payload):
-    """Як toneReplyCfgParse(): -> dict {"version", "enabled", "freq", "dur", "delay", "thresh_ds"}. version 0 -- блока нема / невідома версія / сміття (типові, вимкнено);
+    """Як toneReplyCfgParse(): -> dict {"version", "enabled", "freq", "dur", "delay", "thresh_ds", "start"}. version 0 -- блока нема / невідома версія / сміття (типові, вимкнено);
     1 -- мігровано з v1; 2 -- мігровано з v2 (поріг типовий); 3 -- мігровано з v3 (секунди ×10); 4 -- поточний формат."""
     st = default_state()
     if payload is None or len(payload) < PAYLOAD_LEN or payload[0] not in (VERSION, VERSION_V3, VERSION_V2, VERSION_V1):
@@ -130,34 +143,40 @@ def parse_payload(payload):
         st["enabled"] = bool(payload[3] & FLAG_ENABLED)
         if payload[0] == VERSION:
             st["thresh_ds"] = payload[6]                                   # десяті; > 50 обрізає clamp()
+            st["start"] = START_NOW if payload[3] & FLAG_IMMEDIATE else START_END   # v1..v3 -- «Кінець»
         elif payload[0] == VERSION_V3:
             st["thresh_ds"] = THRESH_MAX if payload[6] >= THRESH_MAX // 10 else payload[6] * 10   # секунди -> десяті (як у C: обрізання до множення)
     return clamp(st)
 
 
-def check_values(freq, dur, delay, thresh_ds=THRESH_DEF):
+def check_values(freq, dur, delay, thresh_ds=THRESH_DEF, start=START_END):
     """Для вводу користувача: значення поза межами або частота не кратна кроку -- помилка (прошивка мовчки обрізала б, а людина мала б інше на увазі)."""
     for name, v, lo, hi, unit in (("частота", freq, FREQ_MIN, FREQ_MAX, "Гц"), ("тривалість", dur, DUR_MIN, DUR_MAX, "с"), ("затримка", delay, DELAY_MIN, DELAY_MAX, "с"), ("поріг сигналу (десяті с)", thresh_ds, THRESH_MIN, THRESH_MAX, "×0,1 с")):
         if isinstance(v, bool) or not isinstance(v, int) or not (lo <= v <= hi):
             raise ToneCfgError("%s: ціле число %d..%d %s, а не %r" % (name, lo, hi, unit, v))
     if freq % FREQ_STEP:
         raise ToneCfgError("частота: крок %d Гц (%d не кратне)" % (FREQ_STEP, freq))
+    if start not in (START_END, START_NOW):
+        raise ToneCfgError("старт: %d (Кінець) або %d (Одразу), а не %r" % (START_END, START_NOW, start))
     return freq, dur, delay, thresh_ds
 
 
-def build_payload(enabled, freq, dur, delay, thresh_ds=THRESH_DEF):
+def build_payload(enabled, freq, dur, delay, thresh_ds=THRESH_DEF, start=START_END):
     """-> 8 байтів блока v4 (поріг -- ціле число десятих секунди). ToneCfgError -- значення поза межами."""
-    check_values(freq, dur, delay, thresh_ds)
-    return bytes([VERSION, dur, delay, FLAG_ENABLED if enabled else 0, freq & 0xFF, freq >> 8, thresh_ds, 0])
+    check_values(freq, dur, delay, thresh_ds, start)
+    flags = (FLAG_ENABLED if enabled else 0) | (FLAG_IMMEDIATE if start == START_NOW else 0)
+    return bytes([VERSION, dur, delay, flags, freq & 0xFF, freq >> 8, thresh_ds, 0])
 
 
-def warnings(enabled, dur, thresh_ds=THRESH_DEF):
+def warnings(enabled, dur, thresh_ds=THRESH_DEF, start=START_END):
     """Попередження (не блокують запис)."""
     w = []
     if enabled:
         w.append("Тон-відгук увімкнено: рація сама передаватиме тон у FM після кожного почутого сигналу (без позивного). Вмикайте лише на час перевірки.")
         if thresh_ds == 0:
             w.append("Поріг сигналу 0 с: відгук запуститься від будь-якого відкриття шумодава, у тому числі від сплесків шуму.")
+        if start == START_NOW:
+            w.append("Старт «Одразу»: тон накладається на сигнал -- кореспондент чує лише ту частину тону, що лишилась після того, як відпустив PTT.")
         w.append("Захисту від зациклення НЕМАЄ: дві рації з увімкненою функцією відповідатимуть одна одній без кінця. Вмикайте лише на одній.")
         if dur > LONG_TONE_S:
             w.append("Тривалість %d с -- понад %d с безперервної передачі на кожен сигнал: нагрів і зайнятий канал." % (dur, LONG_TONE_S))
@@ -175,7 +194,7 @@ def describe(st):
         head = "формат R102, поріг у цілих секундах переведено в десяті (буде записано новим) -- "
     else:
         head = ""
-    return head + "%s, %d Гц, тривалість %d с, затримка %d с, поріг сигналу %s с" % ("увімкнено" if st["enabled"] else "вимкнено", st["freq"], st["dur"], st["delay"], fmt_thresh(st["thresh_ds"]))
+    return head + "%s, %d Гц, тривалість %d с, затримка %d с, поріг сигналу %s с, старт «%s»" % ("увімкнено" if st["enabled"] else "вимкнено", st["freq"], st["dur"], st["delay"], fmt_thresh(st["thresh_ds"]), START_NAMES[st["start"]])
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -190,10 +209,10 @@ def read_state(ser, store=None):
     return parse_payload(raw), raw
 
 
-def write_state(ser, enabled, freq, dur, delay, thresh_ds=THRESH_DEF, safety_dir=None, now=None, log=print, store=None):
+def write_state(ser, enabled, freq, dur, delay, thresh_ds=THRESH_DEF, safety_dir=None, now=None, log=print, store=None, start=START_END):
     """Запис блока. У документ (store) -- просто правка. У рацію -- як «Роумінг»: перевірка меж -> страхова копія наявного блока у файл -> запис ->
     звірка читанням. Повертає (текст, шлях страхової копії|None). ToneCfgError -- погані значення; RuntimeError -- відмова/збій/незбіг."""
-    payload = build_payload(enabled, freq, dur, delay, thresh_ds)
+    payload = build_payload(enabled, freq, dur, delay, thresh_ds, start)
     if store is not None:
         ok, msg = store.write_block(None, TYPE_TONE_REPLY_CFG, payload)
         if not ok:
@@ -238,6 +257,7 @@ def main():
     ap.add_argument("--dur", type=int, default=None, help="тривалість %d..%d с" % (DUR_MIN, DUR_MAX))
     ap.add_argument("--delay", type=int, default=None, help="затримка %d..%d с" % (DELAY_MIN, DELAY_MAX))
     ap.add_argument("--thresh", default=None, help="поріг сигналу, с: %s..%s, крок 0,1 (кома або крапка; 0 -- будь-яке відкриття шумодава)" % (fmt_thresh(THRESH_MIN), fmt_thresh(THRESH_MAX)))
+    ap.add_argument("--start", default=None, help="коли тон: «кінець» (після закриття шумодава) або «одразу» (щойно сигнал протримався поріг); також end / now")
     ap.add_argument("--show", action="store_true", help="лише прочитати")
     ap.add_argument("--port", default=None)
     a = ap.parse_args()
@@ -251,7 +271,7 @@ def main():
         aks.show_cps(ser)
         st, _raw = read_state(ser)
         print("поточний стан:", describe(st))
-        if a.show or not (a.enable or a.disable or a.freq is not None or a.dur is not None or a.delay is not None or a.thresh is not None):
+        if a.show or not (a.enable or a.disable or a.freq is not None or a.dur is not None or a.delay is not None or a.thresh is not None or a.start is not None):
             return
         en = True if a.enable else (False if a.disable else st["enabled"])
         f = a.freq if a.freq is not None else st["freq"]
@@ -259,12 +279,13 @@ def main():
         dl = a.delay if a.delay is not None else st["delay"]
         try:
             th = parse_thresh_s(a.thresh) if a.thresh is not None else st["thresh_ds"]
+            sm = parse_start(a.start) if a.start is not None else st["start"]
         except ToneCfgError as e:
             sys.exit("ЗАПИС НЕ ВДАВСЯ: %s" % e)
-        for w in warnings(en, du, th):
+        for w in warnings(en, du, th, sm):
             print("УВАГА:", w)
         try:
-            text, _s = write_state(ser, en, f, du, dl, th)
+            text, _s = write_state(ser, en, f, du, dl, th, start=sm)
         except (ToneCfgError, RuntimeError) as e:
             sys.exit("ЗАПИС НЕ ВДАВСЯ: %s" % e)
         print(text)

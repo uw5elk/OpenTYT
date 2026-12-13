@@ -59,7 +59,7 @@ static toneReplyCfg_t g_cfg; static bool g_en;
 toneReplyCfg_t *toneReplyCfg(void) { return &g_cfg; }
 bool toneReplyIsEnabled(void) { return g_en; }
 void toneReplySetEnabled(bool on) { g_en = on; }
-enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_ROWS };
+enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_START, TRM_ROWS };
 @@ROW@@
 @@CHG@@
 static toneReplyCfg_t cfgTh(int ds) { toneReplyCfg_t c; c.freqHz = 1000; c.durS = 1; c.delayS = 0; c.threshDs = (uint8_t)ds; return c; }
@@ -183,7 +183,7 @@ def core(out, trc, payloads, tag=""):
         for p in payloads:
             st_ = trc.parse_payload(p)
             py = [str(st_["version"]), str(int(st_["enabled"])), str(st_["freq"]), str(st_["dur"]), str(st_["delay"]), str(st_["thresh_ds"]),
-                  trc.build_payload(st_["enabled"], st_["freq"], st_["dur"], st_["delay"], st_["thresh_ds"]).hex()]
+                  trc.build_payload(st_["enabled"], st_["freq"], st_["dur"], st_["delay"], st_["thresh_ds"], st_["start"]).hex()]
             if py != C.get(p):
                 mism.append((p.hex(), C.get(p), py))
         want(not mism, "П5: Python == C на %d блоках; розбіжностей %d, перші: %r" % (len(payloads), len(mism), mism[:3]))

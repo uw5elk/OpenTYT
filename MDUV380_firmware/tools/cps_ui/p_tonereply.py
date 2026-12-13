@@ -6,8 +6,8 @@
 
 Межі й типові значення -- з application/include/functions/tone_reply.h (у .exe -- дзеркало, звірене тестом). Старий формат R99 (v1, ×100 мс)
 показується мігрованим (секунди вгору, вимкнено, поріг типовий), формат R100 (v2) -- з типовим порогом 1,0 с, формат R102 (v3) -- поріг у секундах ×10; записується завжди v4 (R110: поле «Поріг сигналу» з кроком 0,1 с,
-кома або крапка, округлення до 0,1).
-Попередження (не блокують): увімкнено; увімкнено і поріг 0; увімкнено -- захисту від зациклення двох рацій НЕМАЄ; увімкнено і тривалість > 10 с.
+кома або крапка, округлення до 0,1). R141: поле «Старт: Кінець / Одразу».
+Попередження (не блокують): увімкнено; увімкнено і поріг 0; увімкнено -- захисту від зациклення двох рацій НЕМАЄ; увімкнено і тривалість > 10 с; увімкнено і «Одразу».
 Діє лише в прошивці зі збіркою «тон-відгук» (ENABLE_TONE_REPLY, build-ukrainian); в інших збірках блок ігнорується."""
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -42,7 +42,8 @@ class ToneReplyPanel(Panel):
         self.header("Тон-відгук", purpose="перевірка покриття й антени: рація у FM після почутого сигналу сама відповідає тоном заданої частоти й тривалості.")
         ttk.Label(self, text=("Лише FM і лише в прошивці зі збіркою «тон-відгук». Відгук -- на КОЖЕН сигнал, що тривав щонайменше порогу (%s..%s с, крок 0,1; 0 -- будь-яке відкриття шумодава), коли шумодав "
                               "закрився і минула затримка. Позивного у відповіді нема. Паузи після відгуку й захисту від зациклення немає: дві рації з "
-                              "увімкненою функцією відповідатимуть одна одній без кінця -- вмикайте лише на одній. На рації: головне меню → «Тон-відгук»."
+                              "увімкненою функцією відповідатимуть одна одній без кінця -- вмикайте лише на одній. Старт «Одразу» -- тон не чекає закриття шумодава (затримка "
+                              "відлічується, щойно сигнал протримався поріг), один тон на сигнал. На рації: головне меню → «Тон-відгук»."
                               % (trc.fmt_thresh(trc.THRESH_MIN), trc.fmt_thresh(trc.THRESH_MAX))),
                   wraplength=620, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=12, pady=(0, 6))
         box = ttk.LabelFrame(self, text="Налаштування тон-відгуку -- частина документа")
@@ -64,6 +65,10 @@ class ToneReplyPanel(Panel):
         self.sp_thresh = self._row(box, "Поріг сигналу, с (%s..%s, крок 0,1)" % (trc.fmt_thresh(trc.THRESH_MIN), trc.fmt_thresh(trc.THRESH_MAX)),
                                    lambda f: ttk.Spinbox(f, from_=trc.THRESH_MIN / 10.0, to=trc.THRESH_MAX / 10.0, increment=trc.THRESH_STEP / 10.0, format="%.1f",
                                                          textvariable=self.v_thresh, width=7, command=self.refresh_warnings))
+        self.v_start = tk.StringVar(value=trc.START_NAMES[trc.START_END])
+        self.cb_start = self._row(box, "Старт (коли передавати тон)",
+                                  lambda f: ttk.Combobox(f, values=list(trc.START_NAMES), textvariable=self.v_start, width=8, state="readonly"))
+        self.v_start.trace_add("write", lambda *_: self.refresh_warnings())
         self.v_dur.trace_add("write", lambda *_: self.refresh_warnings())
         self.v_thresh.trace_add("write", lambda *_: self.refresh_warnings())
         btn = ttk.Frame(box)
@@ -97,6 +102,7 @@ class ToneReplyPanel(Panel):
             self.v_dur.set(str(st["dur"]))
             self.v_delay.set(str(st["delay"]))
             self.v_thresh.set(trc.fmt_thresh(st["thresh_ds"], "."))
+            self.v_start.set(trc.START_NAMES[st["start"]])
             if raw is None:
                 text, fg = "У документі блока тон-відгуку немає -- %s." % trc.describe(st).split(" -- ", 1)[1], gt.P["muted"]
             elif st["version"] == trc.VERSION_V1:
@@ -137,7 +143,7 @@ class ToneReplyPanel(Panel):
             th = trc.parse_thresh_s(self.v_thresh.get())
         except trc.ToneCfgError:
             th = trc.THRESH_DEF
-        return trc.warnings(bool(self.v_enabled.get()), dur, th)
+        return trc.warnings(bool(self.v_enabled.get()), dur, th, trc.parse_start(self.v_start.get()))
 
     def refresh_warnings(self):
         w = self.warnings()
@@ -146,7 +152,7 @@ class ToneReplyPanel(Panel):
     # ------------------------------------------------------------------ застосування
 
     def _collect(self):
-        """Поля форми -> (enabled, freq, dur, delay, thresh_ds). ToneCfgError -- погане значення. Поріг -- секунди з комою або крапкою, округлення до 0,1."""
+        """Поля форми -> (enabled, freq, dur, delay, thresh_ds, start). ToneCfgError -- погане значення. Поріг -- секунди з комою або крапкою, округлення до 0,1."""
         vals = []
         for name, var in (("частота", self.v_freq), ("тривалість", self.v_dur), ("затримка", self.v_delay)):
             try:
@@ -154,6 +160,7 @@ class ToneReplyPanel(Panel):
             except ValueError:
                 raise trc.ToneCfgError("%s: потрібне ціле число" % name)
         vals.append(trc.parse_thresh_s(self.v_thresh.get()))
+        vals.append(trc.parse_start(self.v_start.get()))
         trc.check_values(*vals)
         return (bool(self.v_enabled.get()),) + tuple(vals)
 
@@ -162,9 +169,9 @@ class ToneReplyPanel(Panel):
         if not self._region_ok() or self.shell.busy:
             return
         try:
-            en, f, du, dl, th = self._collect()
+            en, f, du, dl, th, sm = self._collect()
             scratch = d.scratch_region()
-            trc.write_state(None, en, f, du, dl, th, store=scratch)
+            trc.write_state(None, en, f, du, dl, th, store=scratch, start=sm)
             changed = d.apply_region(scratch, {trc.TYPE_TONE_REPLY_CFG: "Тон-відгук"})
         except (trc.ToneCfgError, RuntimeError, D.DocumentError) as e:
             messagebox.showerror("Тон-відгук", str(e), parent=self.shell)

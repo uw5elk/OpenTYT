@@ -14,6 +14,7 @@ void toneReplyCfgDefaults(toneReplyCfg_t *c)
 	c->durS = TONE_REPLY_DUR_DEF_S;
 	c->delayS = TONE_REPLY_DELAY_DEF_S;
 	c->threshDs = TONE_REPLY_THRESH_DEF_DS;
+	c->start = TONE_REPLY_START_END;
 }
 
 void toneReplyCfgClamp(toneReplyCfg_t *c)
@@ -55,6 +56,10 @@ void toneReplyCfgClamp(toneReplyCfg_t *c)
 	{
 		c->threshDs = TONE_REPLY_THRESH_MAX_DS;
 	}
+	if (c->start != TONE_REPLY_START_NOW)
+	{
+		c->start = TONE_REPLY_START_END;
+	}
 }
 
 /* v1 (×100 мс) -> секунди: округлення ВГОРУ (0,5 с -> 1 с), далі межі нових констант. */
@@ -85,6 +90,7 @@ int toneReplyCfgParse(const toneReplyOnFlash_t *raw, toneReplyCfg_t *c, bool *en
 		if (raw->version == TONE_REPLY_CFG_VERSION)
 		{
 			c->threshDs = raw->thresh;    /* v4: десяті частки секунди (обрізання до MAX -- у toneReplyCfgClamp нижче) */
+			c->start = (((raw->flags & TONE_REPLY_FLAG_IMMEDIATE) != 0U) ? TONE_REPLY_START_NOW : TONE_REPLY_START_END);   /* R141: v1..v3 -- «Кінець» */
 		}
 		else if (raw->version == TONE_REPLY_CFG_V3)
 		{
@@ -103,7 +109,7 @@ void toneReplyCfgBuild(toneReplyOnFlash_t *raw, const toneReplyCfg_t *c, bool en
 	raw->version = TONE_REPLY_CFG_VERSION;
 	raw->dur = c->durS;
 	raw->delay = c->delayS;
-	raw->flags = (enabled ? TONE_REPLY_FLAG_ENABLED : 0U);
+	raw->flags = (uint8_t)((enabled ? TONE_REPLY_FLAG_ENABLED : 0U) | ((c->start == TONE_REPLY_START_NOW) ? TONE_REPLY_FLAG_IMMEDIATE : 0U));
 	raw->freqLo = (uint8_t)(c->freqHz & 0xFFU);
 	raw->freqHi = (uint8_t)(c->freqHz >> 8);
 	raw->thresh = c->threshDs;
@@ -121,6 +127,11 @@ void toneReplyCfgBuild(toneReplyOnFlash_t *raw, const toneReplyCfg_t *c, bool en
  * потрібне свіже закриття, а потім -- свіже відкриття.
  * Скасування (PTT, клавіша, зміна каналу): у затримці й тоні -- WAITCLOSE. Заборона TX у ЧЕКАЮ/RX/ЗАТРИМЦІ -- WAITCLOSE (цикл відкинуто).
  * Вимкнення функції -- зупинка тону (якщо йшов) і WAITCLOSE: при повторному вмиканні відкритий шумодав не запускає відгук.
+ * R141 «Старт:Одразу» (cfg->start == TONE_REPLY_START_NOW), решта -- як вище:
+ *   RX -- сигнал протримався поріг -> DELAY, не чекаючи закриття; закрився раніше порогу -> ЧЕКАЮ;
+ *   DELAY -- rxOpen не враховується (закрився чи відкрився знову) -> тон у запланований час, один;
+ *   WAITCLOSE -> ЧЕКАЮ лише після TONE_REPLY_RECLOSE_MS БЕЗПЕРЕРВНОГО «закрито» з дозволеною передачею (s->t -- початок цього відрізка):
+ *   інакше приймач, що ще не встиг відкритись після тону, дав би другий тон на той самий сигнал.
  * Захисту від зациклення двох рацій з увімкненою функцією НЕМАЄ (рішення власника).
  */
 int toneReplyStep(toneReplySm_t *s, uint32_t now, bool enabled, bool rxOpen, bool txAllowed, bool cancel, const toneReplyCfg_t *cfg)
@@ -162,17 +173,18 @@ int toneReplyStep(toneReplySm_t *s, uint32_t now, bool enabled, bool rxOpen, boo
 				s->state = TR_ST_WAITCLOSE;   /* під час сигналу заборонено передачу -- цикл відкинуто */
 				s->t = now;
 			}
-			else if (rxOpen == false)
+			else if ((rxOpen == false) || (cfg->start == TONE_REPLY_START_NOW))
 			{
 				if ((now - s->t) >= ((uint32_t)cfg->threshDs * TONE_REPLY_THRESH_UNIT_MS))
 				{
 					s->state = TR_ST_DELAY;
+					s->t = now;
 				}
-				else
+				else if (rxOpen == false)
 				{
 					s->state = TR_ST_IDLE;
+					s->t = now;
 				}
-				s->t = now;
 			}
 			break;
 
@@ -182,7 +194,7 @@ int toneReplyStep(toneReplySm_t *s, uint32_t now, bool enabled, bool rxOpen, boo
 				s->state = TR_ST_WAITCLOSE;   /* скасовано, або передачу заборонено (інший екран, TX inhibit...) -- цикл відкинуто */
 				s->t = now;
 			}
-			else if (rxOpen)
+			else if (rxOpen && (cfg->start != TONE_REPLY_START_NOW))
 			{
 				s->state = TR_ST_RX;   /* знову сигнал -- відгук після нього */
 				s->t = now;
@@ -209,8 +221,15 @@ int toneReplyStep(toneReplySm_t *s, uint32_t now, bool enabled, bool rxOpen, boo
 		default:
 			if ((rxOpen == false) && txAllowed)
 			{
-				s->state = TR_ST_IDLE;   /* шумодав закрито спостережено -- наступне відкриття буде «свіжим» */
-				s->t = now;
+				if ((cfg->start != TONE_REPLY_START_NOW) || ((now - s->t) >= TONE_REPLY_RECLOSE_MS))
+				{
+					s->state = TR_ST_IDLE;   /* шумодав закрито спостережено -- наступне відкриття буде «свіжим» */
+					s->t = now;
+				}
+			}
+			else if (cfg->start == TONE_REPLY_START_NOW)
+			{
+				s->t = now;   /* R141: відлік «закрито без перерви» -- спочатку */
 			}
 			break;
 	}
@@ -231,6 +250,7 @@ int toneReplyStep(toneReplySm_t *s, uint32_t now, bool enabled, bool rxOpen, boo
 #include "functions/dual_channel.h"
 #include "hardware/HR-C6000.h"
 #include "hardware/AT1846S.h"
+#include "hardware/radioHardwareInterface.h"
 #include "io/LEDs.h"
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiGlobals.h"
@@ -270,7 +290,7 @@ void toneReplyLoad(void)
 		s_trEnabledSaved = (uint8_t)(s_trEnabled | (((ver == (int)TONE_REPLY_CFG_V1) || (ver == (int)TONE_REPLY_CFG_V2) || (ver == (int)TONE_REPLY_CFG_V3)) ? TR_SAVED_OLD : 0U));   /* v1/v2/v3 -- у флеші лишається, доки користувач не збереже */
 	}
 	s_trSm.state = TR_ST_WAITCLOSE;   /* на старті нічого не передається; відгук -- лише від сигналу, що відкрив шумодав ПІСЛЯ старту (свіже відкриття) */
-	s_trSm.t = 0U;
+	s_trSm.t = ticksGetMillis();   /* R141: «Одразу» відлічує стабільне «закрито» від старту */
 	s_trTxFreq = 0U;
 }
 
@@ -299,7 +319,7 @@ bool toneReplySave(void)
 	toneReplyOnFlash_t raw;
 
 	toneReplyCfgClamp(&s_trCfg);
-	if ((s_trCfg.freqHz == s_trSaved.freqHz) && (s_trCfg.durS == s_trSaved.durS) && (s_trCfg.delayS == s_trSaved.delayS) && (s_trCfg.threshDs == s_trSaved.threshDs) &&
+	if ((s_trCfg.freqHz == s_trSaved.freqHz) && (s_trCfg.durS == s_trSaved.durS) && (s_trCfg.delayS == s_trSaved.delayS) && (s_trCfg.start == s_trSaved.start) && (s_trCfg.threshDs == s_trSaved.threshDs) &&
 			(s_trEnabled == (s_trEnabledSaved & 1U)) && ((s_trEnabledSaved & TR_SAVED_OLD) == 0U))
 	{
 		return true;   /* нічого не змінилось і у флеші вже v4 -- флеш не чіпаємо (v1/v2/v3 лишається, доки не збережено) */
@@ -460,6 +480,13 @@ void toneReplyTick(const void *evp)
 		cancel = true;   /* канал змінено не клавішею (роумінг тощо) */
 	}
 	rxOpen = ((s_trSm.state != TR_ST_TX) && (trxGetMode() == RADIO_MODE_ANALOG) && ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0));
+
+	/* R141 «Одразу»: після тону чекаємо зникнення не лише звуку, а й несучої -- динамік може бути ще закритий «Затр.шуму», CTCSS/DCS чи
+	 * голосовою підказкою, хоча той самий сигнал триває. Відкриттям (початком сигналу) несуча без звуку не вважається. */
+	if ((s_trCfg.start == TONE_REPLY_START_NOW) && (s_trSm.state == TR_ST_WAITCLOSE) && (trxGetMode() == RADIO_MODE_ANALOG) && currentRadioDevice->analogSignalReceived)
+	{
+		rxOpen = true;
+	}
 
 	act = toneReplyStep(&s_trSm, ticksGetMillis(), (s_trEnabled != 0U), rxOpen, trTxAllowed(), cancel, &s_trCfg);
 	if (act == TR_ACT_START)

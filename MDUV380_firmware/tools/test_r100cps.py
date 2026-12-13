@@ -113,7 +113,7 @@ def c_reference(payloads):
 def py_line(trc, p):
     st = trc.parse_payload(p)
     return "%d %d %d %d %d %d %s" % (st["version"], int(st["enabled"]), st["freq"], st["dur"], st["delay"], st["thresh_ds"],
-                                     trc.build_payload(st["enabled"], st["freq"], st["dur"], st["delay"], st["thresh_ds"]).hex())
+                                     trc.build_payload(st["enabled"], st["freq"], st["dur"], st["delay"], st["thresh_ds"], st["start"]).hex())
 
 
 def core(trc, dr, ref, payloads, tag=""):
@@ -138,17 +138,17 @@ def core(trc, dr, ref, payloads, tag=""):
         mism = [(p.hex(), r, py_line(trc, p)) for p, r in zip(payloads, ref) if py_line(trc, p) != r]
         want(len(ref) == len(payloads) and not mism, "К2: розбір/збирання Python == tone_reply.c на %d блоках; розбіжностей %d, перші: %r" % (len(payloads), len(mism), mism[:3]))
     v1 = trc.parse_payload(bytes([1, 5, 25, 1, 0xD6, 0x06, 0, 0]))
-    want(v1 == {"version": 1, "enabled": False, "freq": 1750, "dur": 1, "delay": 3, "thresh_ds": 10}, "К2: v1 0,5 с / 2,5 с -> 1 с / 3 с, вимкнено (навіть з бітом 0), поріг типовий: %r" % v1)
+    want(v1 == {"version": 1, "enabled": False, "freq": 1750, "dur": 1, "delay": 3, "thresh_ds": 10, "start": 0}, "К2: v1 0,5 с / 2,5 с -> 1 с / 3 с, вимкнено (навіть з бітом 0), поріг типовий: %r" % v1)
     v2 = trc.parse_payload(bytes([2, 20, 4, 1, 0xB8, 0x0B, 0, 0]))
-    want(v2 == {"version": 2, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 10}, "К2: v2 -> «увімкнено» зберігається, поріг типовий 1,0 с: %r" % v2)
+    want(v2 == {"version": 2, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 10, "start": 0}, "К2: v2 -> «увімкнено» зберігається, поріг типовий 1,0 с: %r" % v2)
     v2b = trc.parse_payload(bytes([2, 20, 4, 1, 0xB8, 0x0B, 4, 0]))
     want(v2b["thresh_ds"] == 10, "К2: у v2 байт [6] ігнорується (поріг типовий): %r" % v2b)
     v3 = trc.parse_payload(bytes([3, 20, 4, 1, 0xB8, 0x0B, 4, 0]))
-    want(v3 == {"version": 3, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 40}, "К2: v3 (R102): поріг 4 с -> 40 десятих, решта повністю: %r" % v3)
+    want(v3 == {"version": 3, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 40, "start": 0}, "К2: v3 (R102): поріг 4 с -> 40 десятих, решта повністю: %r" % v3)
     v3c = trc.parse_payload(bytes([3, 20, 4, 1, 0xB8, 0x0B, 200, 0]))
     want(v3c["thresh_ds"] == 50, "К2: v3 з порогом поза межами -- 5,0 с (50): %r" % v3c)
     v4 = trc.parse_payload(bytes([4, 20, 4, 1, 0xB8, 0x0B, 25, 0]))
-    want(v4 == {"version": 4, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 25}, "К2: v4 (R110): поріг 2,5 с як є: %r" % v4)
+    want(v4 == {"version": 4, "enabled": True, "freq": 3000, "dur": 20, "delay": 4, "thresh_ds": 25, "start": 0}, "К2: v4 (R110): поріг 2,5 с як є: %r" % v4)
     want(trc.parse_payload(bytes([4, 20, 4, 1, 0xB8, 0x0B, 51, 0]))["thresh_ds"] == 50, "К2: v4 з порогом 51 -- обрізання до 50")
     want(trc.parse_payload(None)["version"] == 0 and trc.parse_payload(b"\x02\x0a") ["version"] == 0, "К2: блока нема / короткий -- типові")
     want(trc.parse_payload(None)["thresh_ds"] == 10 and trc.parse_payload(bytes([9] * 8))["version"] == 0, "К2: сміття -- типові, поріг 1,0 с")
@@ -252,7 +252,7 @@ def run_core():
     mut("дзеркало розійшлось", "trc", '"DUR_MAX_S": 60,', '"DUR_MAX_S": 50,')
     mut("міграція вниз", "trc", 'st["dur"] = (payload[1] + 9) // 10', 'st["dur"] = payload[1] // 10')
     mut("19 поза документом", "dr", ", TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG, TYPE_POS_CELLS)", ", TYPE_VOLUME_LOW_CFG, TYPE_POS_CELLS)")
-    mut("без перевірки меж", "trc", "    check_values(freq, dur, delay, thresh_ds)\n    return bytes(", "    return bytes(")
+    mut("без перевірки меж", "trc", "    check_values(freq, dur, delay, thresh_ds, start)\n    flags = ", "    flags = ")
     mut("поріг не пишеться", "trc", "freq & 0xFF, freq >> 8, thresh_ds, 0])", "freq & 0xFF, freq >> 8, 10, 0])")
     mut("поріг v2 береться з байта", "trc", "        if payload[0] == VERSION:\n            st[\"thresh_ds\"] = payload[6]", "        if payload[0] != VERSION_V3:\n            st[\"thresh_ds\"] = payload[6]")
     mut("v3 не множиться на 10", "trc", "else payload[6] * 10", "else payload[6]")

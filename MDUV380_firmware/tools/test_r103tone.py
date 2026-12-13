@@ -87,6 +87,7 @@ static void AT1846sToneDevRestore(uint16_t d) { (void)d; }
 static void trxActivateRx(bool b) { (void)b; }
 static uint32_t ticksGetMillis(void) { return g_now; }
 static int trxGetMode(void) { return RADIO_MODE_ANALOG; }
+static struct { bool analogSignalReceived; } g_dev103, *currentRadioDevice = &g_dev103;   /* R141: несуча в toneReplyTick («Одразу») */
 static int audioAmpGetStatus(void) { return (g_rf && !trxTransmissionEnabled) ? AUDIO_AMP_CHANNEL_RF : 0; }
 static int menuSystemGetCurrentMenuNumber(void) { return g_menu; }
 '''

@@ -389,8 +389,8 @@ def main():
     mut("без межі порогу", "if (c->threshDs > TONE_REPLY_THRESH_MAX_DS)\n\t{\n\t\tc->threshDs = TONE_REPLY_THRESH_MAX_DS;\n\t}", "")
     mut("без жорсткої межі тривалості", "dur = (uint32_t)((cfg->durS > TONE_REPLY_DUR_MAX_S) ? TONE_REPLY_DUR_MAX_S : cfg->durS) * 1000U;", "dur = (uint32_t)cfg->durS * 1000U;")
     mut("без скасування в тоні", "if (cancel || (txAllowed == false) || ((now - s->t) >= dur))", "if ((txAllowed == false) || ((now - s->t) >= dur))")
-    mut("заборона в RX не відкидає цикл", "if (txAllowed == false)\n\t\t\t{\n\t\t\t\ts->state = TR_ST_WAITCLOSE;   /* під час сигналу заборонено передачу -- цикл відкинуто */\n\t\t\t\ts->t = now;\n\t\t\t}\n\t\t\telse if (rxOpen == false)",
-        "if (0)\n\t\t\t{\n\t\t\t\ts->state = TR_ST_WAITCLOSE;\n\t\t\t\ts->t = now;\n\t\t\t}\n\t\t\telse if (rxOpen == false)")
+    mut("заборона в RX не відкидає цикл", "if (txAllowed == false)\n\t\t\t{\n\t\t\t\ts->state = TR_ST_WAITCLOSE;   /* під час сигналу заборонено передачу -- цикл відкинуто */\n\t\t\t\ts->t = now;\n\t\t\t}\n\t\t\telse if ((rxOpen == false) || (cfg->start == TONE_REPLY_START_NOW))",
+        "if (0)\n\t\t\t{\n\t\t\t\ts->state = TR_ST_WAITCLOSE;\n\t\t\t\ts->t = now;\n\t\t\t}\n\t\t\telse if ((rxOpen == false) || (cfg->start == TONE_REPLY_START_NOW))")
     mut("вимкнення функції не вводить у WAITCLOSE", "s->state = TR_ST_WAITCLOSE;\n\t\ts->t = now;\n\t\treturn (wasTx ? TR_ACT_STOP : TR_ACT_NONE);", "s->state = TR_ST_IDLE;\n\t\ts->t = now;\n\t\treturn (wasTx ? TR_ACT_STOP : TR_ACT_NONE);")
     return finish()
 
