@@ -14,6 +14,7 @@
  * стокові пункти «Опцій рації» не зачеплено (докладно -- docs, розділ 12.2).
  */
 #include "user_interface/menuAprsHub.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 
 #if defined(APRS_RX)
 
@@ -226,19 +227,23 @@ static void handleEvent(uiEvent_t *ev)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, APRS_HUB_NUM);
 		updateScreen(false);
 		hubExitCode |= MENU_STATUS_LIST_TYPE;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, APRS_HUB_NUM);
 		updateScreen(false);
 		hubExitCode |= MENU_STATUS_LIST_TYPE;
 	}
+#if defined(MENU_GRID_ENABLED)
+	else if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))   /* R140-UIFIX-FIX1: ручка лише гортає, відкриває зелена */
+#else
 	else if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN) || KEYCHECK_SHORTUP(ev->keys, KEY_RIGHT))
+#endif
 	{
 		openItem(menuDataGlobal.currentItemIndex);
 	}

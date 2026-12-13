@@ -198,7 +198,7 @@ def test_grid_nav():
 
 # файл -> кількість пар KNOB_LIST_DOWN*/UP* (по одній на стан списку)
 KNOB_SCREENS = {"menuDisplayMenuList.c": 1, "menuContactList.c": 2, "menuLastHeard.c": 1, "menuLanguage.c": 1, "menuRxGroups.c": 1,
-                "menuZoneList.c": 3, "menuCodeplug.c": 2, "menuAESKeys.c": 1, "menuRCTLRemote.c": 2, "menuMessages.c": 2, "menuRoam.c": 1}
+                "menuZoneList.c": 3, "menuCodeplug.c": 2, "menuAESKeys.c": 1, "menuRCTLRemote.c": 2, "menuMessages.c": 2, "menuRoam.c": 1, "menuAprsHub.c": 1}
 
 
 def test_knob():
@@ -224,6 +224,9 @@ int main(void){ for (int k = 1; k <= 4; k++) printf("%%d%%d%%d%%d%%d%%d%%d%%d ",
         check(dn == n and up == n and 'include "user_interface/menu_grid.h"' in s, "П2: %s -- %d списк(и) з валкодером (%d/%d)" % (f, n, dn, up))
     check("ZE_STATE != ZE_ST_PICKER" in rd(os.path.join(UI, "menuZoneList.c")), "П2: вибір каналу в зону -- валкодер і далі ±10")
     check("CC_STATE != CC_ST_LIST" in rd(os.path.join(UI, "menuCodeplug.c")), "П2: «Кодплаг» -> список каналів -- валкодер і далі ±10")
+    hub = rd(os.path.join(UI, "menuAprsHub.c"))
+    check("#if defined(MENU_GRID_ENABLED)\n\telse if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))" in hub.replace("\r\n", "\n"),
+          "П2: у меню «APRS» з плитками ручка не відкриває пункт -- лише зелена")
     roam = rd(os.path.join(UI, "menuRoam.c"))
     check("(s_roam.view != ROAM_VIEW_MAIN) && (s_roam.view != ROAM_VIEW_ADD)" in roam, "П2: роумінг: головний (значення) і «Додати» (стрибок) -- без змін")
     for f, pat in (("menuFirmwareInfoScreen.c", r"#if defined\(MENU_GRID_ENABLED\)\s*case KEY_RIGHT:\s*#endif\s*case KEY_DOWN:"),
