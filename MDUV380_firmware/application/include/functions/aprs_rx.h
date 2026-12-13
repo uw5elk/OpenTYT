@@ -124,8 +124,6 @@ void aprsRxNoteI2sEvent(aprsRxI2sEvent_t ev);
 
 const aprsRxDb_t    *aprsRxDb(void);
 const aprsRxStats_t *aprsRxStats(void);
-/* Власна позиція (мікроградуси) -- для відстані й азимуту. false -- позиції нема. */
-bool aprsRxOwnPosition(int32_t *latU, int32_t *lonU);
 /* Відстань/азимут до станції від нашої позиції. false -- у станції або в нас нема позиції. */
 bool aprsRxStationGeo(const aprsStation_t *st, uint32_t *distM, uint16_t *bearing);
 /* Повернути лічильники/список до нуля (екран «APRS станції», діагностична сторінка). */

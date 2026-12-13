@@ -64,7 +64,6 @@ int  dmrDataTxFastEnd(void);
 /* HR-C6000 TX state-machine hooks (called from the ISR): is a data call queued, and
  * fetch the next burst (1 + fills dataType/payload; 0 when the queue is drained). */
 int  dmrDataTxActive(void);
-uint16_t dmrDataTxFinishMs(void);  /* скільки мс зайняло завершення останньої передачі */
 int  dmrDataTxNextBurst(uint8_t *dataTypeOut, uint8_t *payloadOut);  /* fills DMR_DATA_BURST_LEN bytes */
 void dmrDataTxEnd(void);   /* clear the data-call state (queue drained / TX ended) */
 

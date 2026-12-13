@@ -153,17 +153,6 @@ bool aprsRxBusy(uint32_t ms)
 	return stateValid() && s_rx.engaged && s_rx.i2sRunning && ((s_rx.demod.inFrame != 0) || (s_rx.quiet < blocks));
 }
 
-bool aprsRxOwnPosition(int32_t *latU, int32_t *lonU)
-{
-	if ((stateValid() == false) || (s_rx.ownHasPos == false))
-	{
-		return false;
-	}
-	*latU = s_rx.ownLatU;
-	*lonU = s_rx.ownLonU;
-	return true;
-}
-
 bool aprsRxStationGeo(const aprsStation_t *st, uint32_t *distM, uint16_t *bearing)
 {
 	if ((st == NULL) || ((st->flags & APRS_ST_HASPOS) == 0U) || (stateValid() == false) || (s_rx.ownHasPos == false))

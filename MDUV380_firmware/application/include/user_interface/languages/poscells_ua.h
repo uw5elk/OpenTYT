@@ -8,7 +8,6 @@
 
 #define POSC_LIST_FMT         "%d %s:"                 /* рядок списку: «N назва:» + галочка (активна) або «---» (порожня) */
 #define POSC_REN_TITLE_FMT    "Назва комірки %d"
-#define POSC_MSG_ACTIVE       "Активна\nкомірка %d"
 #define POSC_MSG_EMPTY        "Комірка порожня"
 #define POSC_MSG_SAVED        "Збережено"
 #define POSC_MSG_CLEARED      "Комірку стерто"

@@ -780,11 +780,6 @@ bool menuAprsStationsTick(uiEvent_t *ev)
 	return true;
 }
 
-const char *menuAprsStationsTypeStr(uint8_t type)
-{
-	return typeStr(type);
-}
-
 /* R19 Е1: спільний список пунктів у стоковому вигляді. Дивись коментар у menuAprsStations.h. */
 void menuAprsListDraw(int count, int sel, aprsListItemFn_t fn)
 {

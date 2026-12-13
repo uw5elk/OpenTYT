@@ -230,12 +230,6 @@ bool roamRecSuitable(const CodeplugChannel_t *rec)
 	return wakeHopChannelUsable(&info);
 }
 
-bool roamCurrentSuitable(void)
-{
-	return (roamRecSuitable(currentChannelData) && (uiDataGlobal.currentSelectedChannelNumber >= CODEPLUG_CHANNELS_MIN) &&
-			(uiDataGlobal.currentSelectedChannelNumber <= CODEPLUG_CHANNELS_MAX));
-}
-
 roamAssign_t roamChannelAssign(int num, uint8_t list)
 {
 	CodeplugChannel_t rec;

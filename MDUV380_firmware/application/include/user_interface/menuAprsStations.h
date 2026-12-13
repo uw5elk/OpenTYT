@@ -33,8 +33,7 @@ bool menuAprsStationsTick(uiEvent_t *ev);
 typedef void (*aprsListItemFn_t)(int index, char *buf, size_t cap, int *opt);
 void menuAprsListDraw(int count, int sel, aprsListItemFn_t fn);
 
-/* Короткий тип пакета і вік («45с», «12хв») -- для рядків «Монітора» (cp1251 з aprsrx_ua.h). */
-const char *menuAprsStationsTypeStr(uint8_t type);
+/* Вік пакета («45с», «12хв») -- для рядків «Монітора» (cp1251 з aprsrx_ua.h). */
 void menuAprsStationsAgeStr(char *b, size_t n, uint32_t sec);
 #endif
 

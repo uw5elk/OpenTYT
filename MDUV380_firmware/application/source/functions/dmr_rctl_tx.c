@@ -96,11 +96,6 @@ int dmrRctlSendCmd(uint32_t targetId, uint8_t cmd, uint32_t arg)
 	return 0;
 }
 
-int dmrRctlRequestCheck(uint32_t targetId)
-{
-	return dmrRctlSendCmd(targetId, DMR_RCTL_CMD_CHECK_REQ, 0);
-}
-
 /* Надіслати команду керування У СТОКОВОМУ ФОРМАТІ TYT (Motorola CSBK, відкритим текстом).
  * Це шлях сумісності: заводська рація розуміє наш кадр напряму (формат реверснуто з ефіру,
  * див. RCTL_COMPAT.md). На відміну від власного PDU -- без AES і без вибору ключа: команди

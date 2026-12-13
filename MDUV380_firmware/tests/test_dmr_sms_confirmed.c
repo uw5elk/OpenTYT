@@ -2,7 +2,7 @@
  * test_dmr_sms_confirmed.c -- контракт CRC-9 і розкладки блока CONFIRMED (R129-CRC).
  *
  * До R129 тест перевіряв ВЛАСНУ КОПІЮ алгоритму з dmr_sms.c (і пакування з реверсом бітів CRC-9 за нотаткою ok-dmrlib) -- тобто код звірявся сам
- * із собою. Тепер лінкується справжній functions/dmr_sms_pdu.c (dmrSmsPduCrc9 / dmrSmsPduConfBlock / dmrSmsPduCrc9Kind), а еталон -- вектори
+ * із собою. Тепер лінкується справжній functions/dmr_sms_pdu.c (dmrSmsPduCrc9 / dmrSmsPduConfBlock), а еталон -- вектори
  * RadioFoundry, обчислені поділом поліномів за текстом ETSI TS 102 361-1 B.3.10:
  *   https://github.com/RadioFoundry/RadioFoundry/blob/642ef6c9ae74/tests/host/dmr_ip_vectors.py
  *   (SPDX-License-Identifier: MIT, Copyright (c) 2026 The RadioFoundry Authors -- вектори нижче з виводу цього скрипта).
@@ -14,6 +14,23 @@
 #include "functions/dmr_sms_pdu.h"
 
 static int fails = 0;
+
+/* R143-AUDIT: як запаковано CRC-9 у блоці blk (2 + len Б). Була crc9Kind() у прошивці; після R138 її викликав лише цей тест. */
+#define CRC9_NONE  0   /* жодне з двох (напр. стокова TYT) */
+#define CRC9_ETSI  1   /* за ETSI -- як шлемо з R129 */
+#define CRC9_REV   2   /* біти реверсовані -- як слали до R129 */
+
+static int crc9Kind(const uint8_t *blk, int len, uint16_t mask)
+{
+	uint8_t  dbsn = (uint8_t)(blk[0] >> 1);
+	uint16_t air = (uint16_t)(((blk[0] & 1U) << 8) | blk[1]);
+	uint16_t c9 = dmrSmsPduCrc9(blk + 2, len, dbsn, mask);
+	uint16_t rev = 0;
+	for (int i = 0; i < 9; i++) { rev |= (uint16_t)(((c9 >> i) & 1U) << (8 - i)); }
+	if (air == c9)  { return CRC9_ETSI; }
+	if (air == rev) { return CRC9_REV; }
+	return CRC9_NONE;
+}
 
 static void expect_u16(const char *what, unsigned got, unsigned exp)
 {
@@ -72,7 +89,7 @@ int main(void)
 			dmrSmsPduConfBlock(b, data + k * 10, 10, (uint8_t)k, DMR_SMS_CRC9_MASK_R12);
 			snprintf(what, sizeof what, "RF cnf block %d (rate-1/2, маска 0x0F0)", k);
 			expect_mem(what, b, want[k], 12);
-			if (dmrSmsPduCrc9Kind(b, 10, DMR_SMS_CRC9_MASK_R12) != DMR_SMS_CRC9_ETSI) { fails++; printf("  FAIL Crc9Kind(RF block %d) != ETSI\n", k); }
+			if (crc9Kind(b, 10, DMR_SMS_CRC9_MASK_R12) != CRC9_ETSI) { fails++; printf("  FAIL crc9Kind(RF block %d) != ETSI\n", k); }
 		}
 	}
 
@@ -89,19 +106,19 @@ int main(void)
 		uint8_t w[2] = { (uint8_t)((5 << 1) | (c9 >> 8)), (uint8_t)(c9 & 0xFF) };
 		expect_mem("r34 блок: octet0 = DBSN<<1 | crc9>>8, octet1 = crc9 & 0xFF", b, w, 2);
 		expect_mem("r34 блок: 16 Б даних без змін", b + 2, s16, 16);
-		if (dmrSmsPduCrc9Kind(b, 16, DMR_SMS_CRC9_MASK_R34) != DMR_SMS_CRC9_ETSI) { fails++; printf("  FAIL Crc9Kind(наш r34) != ETSI\n"); }
-		else { printf("  ok   Crc9Kind(наш r34 блок) = ETSI\n"); }
+		if (crc9Kind(b, 16, DMR_SMS_CRC9_MASK_R34) != CRC9_ETSI) { fails++; printf("  FAIL crc9Kind(наш r34) != ETSI\n"); }
+		else { printf("  ok   crc9Kind(наш r34 блок) = ETSI\n"); }
 		/* старе пакування (реверс) розпізнається як REV, зіпсоване -- NONE */
 		uint8_t old[18];
 		memcpy(old, b, 18);
 		unsigned rev = 0;
 		for (int i = 0; i < 9; i++) { rev |= ((c9 >> i) & 1U) << (8 - i); }
 		old[0] = (uint8_t)((5 << 1) | (rev >> 8)); old[1] = (uint8_t)(rev & 0xFF);
-		if (dmrSmsPduCrc9Kind(old, 16, DMR_SMS_CRC9_MASK_R34) != DMR_SMS_CRC9_REV) { fails++; printf("  FAIL Crc9Kind(реверс) != REV\n"); }
-		else { printf("  ok   Crc9Kind(старе пакування з реверсом) = REV\n"); }
+		if (crc9Kind(old, 16, DMR_SMS_CRC9_MASK_R34) != CRC9_REV) { fails++; printf("  FAIL crc9Kind(реверс) != REV\n"); }
+		else { printf("  ok   crc9Kind(старе пакування з реверсом) = REV\n"); }
 		old[7] ^= 0x10;
-		if (dmrSmsPduCrc9Kind(old, 16, DMR_SMS_CRC9_MASK_R34) != DMR_SMS_CRC9_NONE) { fails++; printf("  FAIL Crc9Kind(зіпсований) != NONE\n"); }
-		else { printf("  ok   Crc9Kind(зіпсований блок) = NONE\n"); }
+		if (crc9Kind(old, 16, DMR_SMS_CRC9_MASK_R34) != CRC9_NONE) { fails++; printf("  FAIL crc9Kind(зіпсований) != NONE\n"); }
+		else { printf("  ok   crc9Kind(зіпсований блок) = NONE\n"); }
 	}
 
 	/* === BBD_0004 (стокова TYT, rate-3/4): її CRC-9 не за ETSI -- NONE на всіх 4 блоках (довідково; RX їх не відкидає) === */
@@ -112,7 +129,7 @@ int main(void)
 			{ 0x05, 0x7a, 0x99, 0x04, 0x0d, 0x00, 0x0a, 0x00, 0x48, 0x00, 0x65, 0x00, 0x6c, 0x00, 0x6c, 0x00, 0x6f, 0x00 },
 			{ 0x07, 0xb2, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xec, 0xfc, 0x3c, 0xeb } };
 		int none = 0;
-		for (int k = 0; k < 4; k++) { none += (dmrSmsPduCrc9Kind(blk[k], 16, DMR_SMS_CRC9_MASK_R34) == DMR_SMS_CRC9_NONE); }
+		for (int k = 0; k < 4; k++) { none += (crc9Kind(blk[k], 16, DMR_SMS_CRC9_MASK_R34) == CRC9_NONE); }
 		if (none != 4) { fails++; printf("  FAIL BBD_0004: NONE на %d блоках із 4\n", none); }
 		else { printf("  ok   BBD_0004: CRC-9 стокової не за ETSI і не реверс (4/4 NONE)\n"); }
 	}

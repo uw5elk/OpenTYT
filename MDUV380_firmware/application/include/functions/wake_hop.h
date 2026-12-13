@@ -103,7 +103,6 @@ bool     roamRecSuitable(const CodeplugChannel_t *rec);             /* запи�
 bool     roamRecStepList(CodeplugChannel_t *rec, int dir);                 /* «Деталі каналу»: список запису ±1 без обертання; false -- вгору відхилено (канал непридатний) */
 uint8_t  roamChannelList(int num);                                  /* список каналу num кодплагу (читається один байт; не зайнятий -> 0) */
 uint8_t  roamCurrentList(void);                                     /* список поточного каналу */
-bool     roamCurrentSuitable(void);                                 /* поточний канал придатний для списку */
 
 /* Результат призначення списку. */
 typedef enum { ROAM_ASSIGN_OK = 0, ROAM_ASSIGN_ERR, ROAM_ASSIGN_UNSUITABLE, ROAM_ASSIGN_READONLY, ROAM_ASSIGN_BAD } roamAssign_t;

@@ -138,7 +138,6 @@ void aprsModeMsgSessionClose(void);
 bool aprsModeMsgSessionActive(void);
 aprsModeCfg_t       *aprsModeCfg(void);
 const aprsModeEff_t *aprsModeEff(void);
-const aprsModeDefaults_t *aprsModeDefaults(void);
 void aprsModeCfgChanged(uint16_t whatChanged);   /* оверрайди/налаштування змінено: перерахувати, підлаштувати радіо, відкласти запис */
 void aprsModeCfgReset(void);                     /* зняти чернетку й шумодав (станційні поля лежать у кодплазі -- не чіпає) */
 /* APRS-unify */
@@ -167,7 +166,6 @@ void aprsMsgBgTick(void);
  * береться ЗАРАЗ (режим: його; поза режимом: стоковий) і фіксується в завданні. Саму передачу робить aprsMsgBgTick() -- навіть
  * після виходу з режиму. */
 int aprsModeMsgSend(const char *to, const char *cp1251Text);
-bool aprsModeHasCall(void);                      /* власний позивний режиму дійсний (без нього передавати нічого) */
 
 /* ---- для приймача (aprs_rx.c) ---------------------------------------------------------------------------- */
 /* Повідомлення/ACK, адресовані нам, ДО відсіву дублікатів (незалежно від того, відкрито «Режим APRS»): ACK на наше -- скасувати

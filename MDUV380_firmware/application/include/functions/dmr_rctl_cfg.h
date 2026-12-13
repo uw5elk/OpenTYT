@@ -82,7 +82,6 @@ int dmrRctlConfigSetAllow(uint8_t mask);
 #define DMR_RCTL_UI_HIDE_ACCESS_MENU  0x10
 #define DMR_RCTL_UI_ALL                0x10
 int     dmrRctlMenuHidden(void);
-uint8_t dmrRctlConfigUiFlags(void);
 int     dmrRctlConfigSetUiFlags(uint8_t flags);
 
 /* Тривалість відповіді форка-цілі на Monitor (сек). Ніколи 0: якщо не виставлено --

@@ -377,11 +377,6 @@ void dmrDataTxLoad(const uint8_t *bursts, uint8_t count)
 	dmrDataTxLoadDelayed(bursts, count, 100);
 }
 
-uint16_t dmrDataTxFinishMs(void)
-{
-	return (uint16_t)((uint32_t)s_txFinishPolls * DMR_DATA_TX_FINISH_POLL_MS);
-}
-
 uint8_t dmrDataTxSeq(void)
 {
 	return s_txSeq;

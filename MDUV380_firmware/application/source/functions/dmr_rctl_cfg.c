@@ -322,12 +322,6 @@ int dmrRctlMenuHidden(void)
 	return ((s_cfg.allow & DMR_RCTL_UI_HIDE_ACCESS_MENU) != 0) ? 1 : 0;
 }
 
-uint8_t dmrRctlConfigUiFlags(void)
-{
-	cfg_ensure();
-	return (uint8_t)(s_cfg.allow & DMR_RCTL_UI_ALL);
-}
-
 int dmrRctlConfigSetUiFlags(uint8_t flags)
 {
 	cfg_ensure();

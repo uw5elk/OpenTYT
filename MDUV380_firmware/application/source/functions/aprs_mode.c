@@ -338,11 +338,6 @@ const aprsModeEff_t *aprsModeEff(void)
 	return &mem()->eff;
 }
 
-const aprsModeDefaults_t *aprsModeDefaults(void)
-{
-	return &mem()->def;
-}
-
 uint32_t aprsModeBeaconCount(void)
 {
 	return mem()->beacons;
@@ -1305,11 +1300,6 @@ void aprsMsgBgInit(void)
 aprsHist_t *aprsModeHist(void)
 {
 	return histBlk();
-}
-
-bool aprsModeHasCall(void)
-{
-	return aprsModeIsActive() && aprsModeCallValid(mem()->eff.call);
 }
 
 /* R13 (П.6): ПОТОЧНИЙ власний позивний-SSID для нового завдання черги — «CALL» або «CALL-SS». У «Режимі APRS» — позивний/SSID режиму,

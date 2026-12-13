@@ -102,18 +102,6 @@ void dmrSmsPduConfBlock(uint8_t *out, const uint8_t *data, int len, uint8_t dbsn
 	memcpy(out + 2, data, (size_t)len);
 }
 
-int dmrSmsPduCrc9Kind(const uint8_t *blk, int len, uint16_t mask)
-{
-	uint8_t  dbsn = (uint8_t)(blk[0] >> 1);
-	uint16_t air = (uint16_t)(((blk[0] & 1U) << 8) | blk[1]);
-	uint16_t c9 = dmrSmsPduCrc9(blk + 2, len, dbsn, mask);
-	uint16_t rev = 0;
-	for (int i = 0; i < 9; i++) { rev |= (uint16_t)(((c9 >> i) & 1U) << (8 - i)); }
-	if (air == c9)  { return DMR_SMS_CRC9_ETSI; }
-	if (air == rev) { return DMR_SMS_CRC9_REV; }
-	return DMR_SMS_CRC9_NONE;
-}
-
 /* Програмна перевірка CRC заголовка (див. dmr_sms_pdu.h). Навіщо: апаратний прапорець CRC
  * HR-C6000 для відповіді, що приходить одразу після нашої передачі, буває хибно «невалідним»
  * (так було з квитанцією RCTL-CSBK); тоді рішення приймаємо самі, за тими самими байтами. */
