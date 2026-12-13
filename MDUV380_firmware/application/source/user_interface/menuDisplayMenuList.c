@@ -148,36 +148,36 @@ typedef struct
 	uint32_t rgb;
 } menuGridStyle_t;
 
-#define MENU_GRID_OTHER_RGB  0x808080U
+#define MENU_GRID_OTHER_RGB  0x8C8C8CU
 
 static const menuGridStyle_t menuGridStyles[] =
 {
-	{ MENU_ZONE_LIST,          MENU_GRID_ICON_ZONE,       0x28AADCU },
+	{ MENU_ZONE_LIST,          MENU_GRID_ICON_ZONE,       0x00B4FFU },
 #if defined(CODEPLUG_MENU_ENABLED)
-	{ MENU_CODEPLUG_CHANNELS,  MENU_GRID_ICON_CHANNELS,   0x28AA50U },
+	{ MENU_CODEPLUG_CHANNELS,  MENU_GRID_ICON_CHANNELS,   0x00D23CU },
 #endif
-	{ MENU_CONTACTS_MENU,      MENU_GRID_ICON_CONTACTS,   0x146EE6U },
-	{ MENU_OPTIONS,            MENU_GRID_ICON_SETTINGS,   0x787D87U },
-	{ MENU_LAST_HEARD,         MENU_GRID_ICON_LAST_HEARD, 0xF09100U },
-	{ MENU_RADIO_INFOS,        MENU_GRID_ICON_RADIO_INFO, 0x5A5AC8U },
-	{ MENU_SATELLITE,          MENU_GRID_ICON_SATELLITE,  0xE15032U },
+	{ MENU_CONTACTS_MENU,      MENU_GRID_ICON_CONTACTS,   0x0055FFU },
+	{ MENU_OPTIONS,            MENU_GRID_ICON_SETTINGS,   0x8C9BB4U },
+	{ MENU_LAST_HEARD,         MENU_GRID_ICON_LAST_HEARD, 0xFF8C00U },
+	{ MENU_RADIO_INFOS,        MENU_GRID_ICON_RADIO_INFO, 0x4B3CFFU },
+	{ MENU_SATELLITE,          MENU_GRID_ICON_SATELLITE,  0xFF2800U },
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
-	{ MENU_MESSAGES,           MENU_GRID_ICON_SMS,        0xA55ADCU },
+	{ MENU_MESSAGES,           MENU_GRID_ICON_SMS,        0xB400FFU },
 #endif
 #if defined(APRS_RX)
-	{ MENU_APRS_HUB,           MENU_GRID_ICON_APRS,       0x28B48CU },
+	{ MENU_APRS_HUB,           MENU_GRID_ICON_APRS,       0x00D0A0U },
 #endif
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
-	{ MENU_RCTL_REMOTE,        MENU_GRID_ICON_RCTL,       0xC83C3CU },
+	{ MENU_RCTL_REMOTE,        MENU_GRID_ICON_RCTL,       0xE6001EU },
 #endif
 #if defined(ENABLE_ROAM_RETRY)
-	{ MENU_ROAM,               MENU_GRID_ICON_ROAM,       0x2896A0U },
+	{ MENU_ROAM,               MENU_GRID_ICON_ROAM,       0x00C8E0U },
 #endif
 #if defined(RXGROUP_UI_ENABLED)
-	{ MENU_RXGROUPS,           MENU_GRID_ICON_RXGROUPS,   0x8C6E50U },
+	{ MENU_RXGROUPS,           MENU_GRID_ICON_RXGROUPS,   0xC87800U },
 #endif
 #if defined(TONE_REPLY_ENABLED)
-	{ MENU_TONE_REPLY,         MENU_GRID_ICON_TONE,       0xD2508CU },
+	{ MENU_TONE_REPLY,         MENU_GRID_ICON_TONE,       0xFF28B4U },
 #endif
 };
 
@@ -466,13 +466,24 @@ static void handleEvent(uiEvent_t *ev)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+#if defined(MENU_GRID_ENABLED)
+	// R140: у плитках ▲/▼ -- між рядами (та сама колонка), а валкодер (нижче) -- по пунктах
+	if ((menuSystemGetCurrentMenuNumber() == MENU_MAIN_MENU) && (menuDataGlobal.numItems > 0) &&
+			(KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_UP)))
+	{
+		menuDataGlobal.currentItemIndex = menuGridRowStep(menuDataGlobal.currentItemIndex, menuDataGlobal.numItems, (KEYCHECK_PRESS(ev->keys, KEY_DOWN) ? 1 : -1));
+		updateScreen(false);
+		menuDisplayListExitCode |= MENU_STATUS_LIST_TYPE;
+	}
+	else
+#endif
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);
 		menuDisplayListExitCode |= MENU_STATUS_LIST_TYPE;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);

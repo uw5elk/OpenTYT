@@ -1,23 +1,23 @@
 /*
  * test_pos_cells_ui.c -- R137-POSMENU: екран «APRS -> Налаштування -> Позиція» на хості. СПРАВЖНІ menuAprsSettings.c, uiPosCells.c і pos_cells.c
  * (світ заглушок -- з test_aprs_settings_ui.c, підключеного цілком, але без його main). Клавіші проходять тим самим шляхом, що на рації
- * (menuAprsSettingsTick). Перевіряє: вхід і вихід, виділення, активацію й стирання комірки, набір 13 цифр, «Неточність», назву, рядки «DMR-позиція».
+ * (menuAprsSettingsTick). Перевіряє: вхід і вихід, виділення, активацію й стирання комірки, набір 13 цифр, «Неточність», назву; R140: редактор «*» і рядок «DPRS» у групі «Маяк».
  */
 #define APRS_SETTINGS_UI_NO_MAIN
 #include "test_aprs_settings_ui.c"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiNameEditor.h"
+#include "functions/dmr_ta_pos.h"
 
 #define PUI (uiDataGlobal.MessageBox.message)
 
 /* ---- заглушки, яких нема в базовому тесті ---- */
 settingsStruct_t nonVolatileSettings;
 menuDataGlobal_t menuDataGlobal;
-static uint8_t s_dposIdx = 2;
+static uint8_t s_dposMin = 15;
 static int s_dposSaves;
-uint8_t dmrPosGetIntervalIdx(void) { return s_dposIdx; }
-void dmrPosSetIntervalIdx(uint8_t v) { if (v < 5U) { s_dposIdx = v; } }
-uint16_t dmrPosIntervalMin(uint8_t i) { static const uint16_t m[] = { 5, 10, 15, 30, 60 }; return m[(i < 5U) ? i : 2U]; }
+uint8_t dmrPosGetIntervalMin(void) { return s_dposMin; }
+void dmrPosSetIntervalMin(uint8_t v) { if (((v >= 1U) && (v <= DMR_POS_MIN_MAX)) || (v == DMR_POS_MIN_OFF)) { s_dposMin = v; } }
 void dmrPosCfgSave(void) { s_dposSaves++; }
 void settingsSetUINT32(uint32_t *p, uint32_t v) { *p = v; }
 uint32_t trxTalkGroupOrPcId;
@@ -195,12 +195,70 @@ static void testAmbiguityAndName(void)
 	aprsModeMsgSessionClose();
 }
 
+static bool cellIs(int i, uint32_t lat, uint32_t lon) { posCellsBlock_t b = blk(); return (b.cell[i].lat == lat) && (b.cell[i].lon == lon); }
+static void knob(char k, int times) { for (int i = 0; i < times; i++) { click(k); } }
+
+static void testCoordEditor(void)
+{
+	posCellsBlock_t b;
+
+	start();
+	CHECK(menuAprsSettingsEnterPosition(), "вхід");
+	PUI[29] = 2; click('*');
+	CHECK(PUI[28] == 3 && PUI[14] == 13 && PUI[16] == 0 && strncmp(PUI, "5045010204369", 13) == 0, "«*»: редактор із поточними координатами (%.13s)", PUI);
+	CHECK(PUI[15] == 0, "N/E комірки");
+	knob(KEY_LEFT, 1); CHECK(PUI[16] == 0, "ручка назад на першій цифрі -- без переходу через край");
+	knob(KEY_RIGHT, 20); CHECK(PUI[16] == 12, "ручка вперед упирається в останню (%d)", PUI[16]);
+	knob(KEY_LEFT, 9); CHECK(PUI[16] == 3, "курсор на 4-й цифрі");
+	click('9');
+	CHECK(strncmp(PUI, "5049010204369", 13) == 0 && PUI[16] == 4, "замінено лише знак під курсором, курсор далі (%.13s, %d)", PUI, PUI[16]);
+	click(KEY_GREEN);
+	CHECK(PUI[28] == 0 && cellIs(2, (50U << 23) | 49010U, 0x0A00AAAAU), "записано; довгота байт-у-байт: %08X %08X", (unsigned)blk().cell[2].lat, (unsigned)blk().cell[2].lon);
+	CHECK(nonVolatileSettings.location.lat == ((50U << 23) | 49010U), "активна комірка -- одразу в «Локації»");
+
+	PUI[29] = 2; click('*'); click('1'); click('2'); click(KEY_RED);
+	CHECK(PUI[28] == 0 && PUI[29] == 2 && cellIs(2, (50U << 23) | 49010U, 0x0A00AAAAU) && AS_LEVEL(aprsModeUi()) == AS_LEVEL_ROWS, "червона -- без змін, назад у список");
+
+	click('*'); click('9'); click('0'); click(KEY_GREEN);
+	CHECK(PUI[28] == 3 && cellIs(2, (50U << 23) | 49010U, 0x0A00AAAAU), "90.49 -- поза межами, не записано, лишаємось у редакторі");
+	click(KEY_RED); click('*'); knob(KEY_RIGHT, 6); click('1'); click('8'); click('1'); click(KEY_GREEN);
+	CHECK(PUI[28] == 3 && cellIs(2, (50U << 23) | 49010U, 0x0A00AAAAU), "довгота 181 -- не записано");
+	click(KEY_RED);
+	/* проміжні значення не блокуються: 49 -> 94 -> 44 по одній цифрі */
+	click('*'); click('9'); CHECK(PUI[0] == '9', "перша цифра широти 9 приймається (межі -- лише при записі)");
+	click('4'); knob(KEY_LEFT, 2); click('4'); click(KEY_GREEN);
+	CHECK(PUI[28] == 0 && (blk().cell[2].lat >> 23) == 44U, "після виправлення записано 44.49");
+
+	click('*'); click(KEY_DOWN); sk2click(KEY_DOWN);
+	CHECK(PUI[15] == 3, "▼ -- S, SK2+▼ -- W");
+	click(KEY_GREEN);
+	b = blk();
+	CHECK((b.cell[2].lat & 0x80000000U) != 0U && (b.cell[2].lon & 0x80000000U) != 0U, "S/W записано");
+	click('*'); CHECK(PUI[15] == 3, "редактор показує S/W комірки");
+	click(KEY_UP); sk2click(KEY_UP); click(KEY_GREEN);
+	b = blk();
+	CHECK((b.cell[2].lat & 0x80000000U) == 0U && (b.cell[2].lon & 0x80000000U) == 0U, "▲ -- N, SK2+▲ -- E");
+
+	/* 5-й знак дробу (з ПК): незмінену координату не округлюємо */
+	posCellsSetCoords(&b, 6, (50U << 23) | 45017U, (30U << 23) | 52348U);
+	s_pflashValid = false; (void)posCellsStore(&b); posCellsMirror(&b, false);
+	PUI[29] = 6; click('*'); knob(KEY_RIGHT, 12); click('9'); click(KEY_GREEN);
+	CHECK(cellIs(6, (50U << 23) | 45017U, (30U << 23) | 52390U), "змінено лише довготу: %08X %08X", (unsigned)blk().cell[6].lat, (unsigned)blk().cell[6].lon);
+
+	PUI[29] = 0; click('*');
+	CHECK(PUI[28] == 3 && strncmp(PUI, "0000000000000", 13) == 0 && PUI[15] == 0, "порожня комірка -- нулі, N/E (%.13s)", PUI);
+	click(KEY_RED); CHECK(blk().cell[0].lat == 0x7F000000U, "червона -- комірка лишилась порожня");
+	PUI[29] = 8; click('*'); CHECK(PUI[28] == 0, "на «Неточність» «*» редактора не відкриває");
+	PUI[29] = 2; sk2click('*'); CHECK(PUI[28] == 0, "SK2+«*» -- ні");
+	aprsModeMsgSessionClose();
+}
+
 /* мовні поля -- у cp1251, тому рядок складається з тих самих макросів, що й меню */
 static bool rowHasMin(unsigned m)
 {
 	char v[16], w[48];
 	snprintf(v, sizeof(v), APRSM_V_MIN, m);
-	snprintf(w, sizeof(w), "%s:%s", DPOS_L_INT, v);
+	snprintf(w, sizeof(w), "%s:%s", DPOS_L_INT, (m == 0U) ? APRSM_V_OFF : v);
 	return rowHas(w);
 }
 
@@ -210,32 +268,38 @@ static void testDmrRows(void)
 	int n;
 
 	start();
+	s_dposMin = 15;
 	CHECK(menuAprsSettingsEnter(), "налаштування");
 	u = aprsModeUi();
 #if defined(DMR_POS)
 	{
-		const uint8_t *r = asGroupRows(AS_G_DMRPOS, &n);
-		CHECK(n == 1 && r[0] == AS_D_INT, "R138-TAONLY: позиція є -- у групі лише «Не частіше»");
-		u->scroll = AS_G_DMRPOS; click(KEY_GREEN);
-		CHECK(!rowHas(POSC_APRS_NONE), "і на екрані його нема");
-		CHECK(rowHasMin(15), "рядок «Не частіше:15 хв»");
-		click(KEY_GREEN);
-		CHECK(s_dposIdx == 3 && rowHasMin(30), "зелена -- наступне значення, 30 хв (індекс %d)", s_dposIdx);
-		click(KEY_RIGHT);
-		CHECK(s_dposIdx == 4 && rowHasMin(60), "вправо -- 60 хв (індекс %d)", s_dposIdx);
-		click(KEY_RIGHT);
-		CHECK(s_dposIdx == 0 && rowHasMin(5), "далі по колу -- 5 хв (індекс %d)", s_dposIdx);
-		click(KEY_LEFT);
-		CHECK(s_dposIdx == 4 && rowHasMin(60), "вліво по колу -- 60 хв (індекс %d)", s_dposIdx);
+		const uint8_t *r = asGroupRows(AS_G_BEACON, &n);
+		CHECK(r[n - 1] == AS_D_INT, "R140: позиція є -- останній рядок «Маяка» DPRS, «Позиції нема!» сховано");
+		u->scroll = AS_G_BEACON; click(KEY_GREEN);
+		u->sel = (uint8_t)(n - 1);
+		click(KEY_UP); click(KEY_DOWN);   /* перемалювати на рядку DPRS */
+		CHECK(rowHasMin(15) && !rowHas(POSC_APRS_NONE), "рядок «DPRS:15 хв»");
+		click(KEY_RIGHT); CHECK(s_dposMin == 16 && rowHasMin(16), "вправо +1 (%d)", s_dposMin);
+		click(KEY_LEFT); click(KEY_LEFT); CHECK(s_dposMin == 14, "вліво -1 (%d)", s_dposMin);
+		click(KEY_GREEN); CHECK(s_dposMin == 15, "зелена +1 (%d)", s_dposMin);
+		sk2click(KEY_RIGHT); CHECK(s_dposMin == 25, "SK2 +10 (%d)", s_dposMin);
+		sk2click(KEY_LEFT); sk2click(KEY_LEFT); CHECK(s_dposMin == 5, "SK2 -10 (%d)", s_dposMin);
+		s_dposMin = 1; click(KEY_LEFT);
+		CHECK(s_dposMin == DMR_POS_MIN_OFF && rowHasMin(0), "нижче 1 хв -- «Вимк» (%d)", s_dposMin);
+		click(KEY_LEFT); CHECK(s_dposMin == 180 && rowHasMin(180), "по колу -- 180 хв (%d)", s_dposMin);
+		click(KEY_RIGHT); CHECK(s_dposMin == DMR_POS_MIN_OFF, "180 -> «Вимк»");
+		click(KEY_RIGHT); CHECK(s_dposMin == 1, "«Вимк» -> 1 хв");
+		s_dposSaves = 0;
 		click(KEY_RED);
-		CHECK(s_dposSaves > 0, "вихід із групи / налаштувань -- збереження (%d)", s_dposSaves);
+		CHECK(s_dposSaves > 0 && AS_LEVEL(u) == AS_LEVEL_GROUPS, "червона з «Маяка» -- збереження одразу (%d)", s_dposSaves);
 		s_locValid = false;
-		r = asGroupRows(AS_G_DMRPOS, &n);
-		CHECK(r[0] == AS_S_NOPOS, "позиції нема -- перший рядок «Позиції нема!»");
+		r = asGroupRows(AS_G_BEACON, &n);
+		CHECK(r[n - 1] == AS_S_NOPOS && r[n - 2] == AS_D_INT, "позиції нема -- після DPRS «Позиції нема!»");
 		click(KEY_GREEN);
+		u->sel = (uint8_t)(n - 1); click(KEY_UP); click(KEY_DOWN);
 		CHECK(rowHas(POSC_APRS_NONE), "видно на екрані");
 		click(KEY_GREEN);
-		CHECK(AS_LEVEL(u) == AS_LEVEL_ROWS && u->sel == 0 && !u->edit.active, "рядок лише для читання");
+		CHECK(AS_LEVEL(u) == AS_LEVEL_ROWS && u->sel == n - 1 && !u->edit.active, "рядок лише для читання");
 	}
 #else
 	CHECK(false, "збірка тесту без DMR-позиції");
@@ -250,6 +314,7 @@ int main(void)
 	testActivate();
 	testDigits();
 	testAmbiguityAndName();
+	testCoordEditor();
 	testDmrRows();
 	if (s_fail != 0)
 	{

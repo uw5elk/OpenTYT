@@ -71,11 +71,11 @@ TXERR_RPT_LINE1, TXERR_RPT_LINE2 = "Ретранслятор", "не відпо�
 # Головне меню (mainMenuItems[] в українській збірці CI, плитки R139-MENUGRID): (поле stringsTable_t або None, рядок із окремого мовного заголовка або None,
 # значок із menu_grid_icons.txt, колір плитки RGB888 -- menuGridStyles[] у menuDisplayMenuList.c). Порядок -- як у прошивці.
 MAIN_MENU_TILES = (
-    ("zone", None, "zone", 0x28AADC), ("cp_channels", None, "channels", 0x28AA50), ("contacts", None, "contacts", 0x146EE6),
-    ("options", None, "settings", 0x787D87), ("last_heard", None, "last_heard", 0xF09100), ("radio_info", None, "radio_info", 0x5A5AC8),
-    ("satellite", None, "satellite", 0xE15032), ("messages", None, "sms", 0xA55ADC), ("aprs_options", None, "aprs", 0x28B48C),
-    ("remote_control", None, "rctl", 0xC83C3C), (None, "Роумінг", "roam", 0x2896A0), (None, "Списки прийому", "rxgroups", 0x8C6E50),
-    (None, "Тон-відгук", "tone", 0xD2508C),
+    ("zone", None, "zone", 0x00B4FF), ("cp_channels", None, "channels", 0x00D23C), ("contacts", None, "contacts", 0x0055FF),
+    ("options", None, "settings", 0x8C9BB4), ("last_heard", None, "last_heard", 0xFF8C00), ("radio_info", None, "radio_info", 0x4B3CFF),
+    ("satellite", None, "satellite", 0xFF2800), ("messages", None, "sms", 0xB400FF), ("aprs_options", None, "aprs", 0x00D0A0),
+    ("remote_control", None, "rctl", 0xE6001E), (None, "Роумінг", "roam", 0x00C8E0), (None, "Списки прийому", "rxgroups", 0xC87800),
+    (None, "Тон-відгук", "tone", 0xFF28B4),
 )
 MAIN_MENU_FIELDS = tuple(f for f, _t, _i, _c in MAIN_MENU_TILES if f is not None)
 # Геометрія плиток (menu_grid.h; звіряє test_r139menugrid).

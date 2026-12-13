@@ -23,6 +23,7 @@
  * (Options > RCTL access, menuRCTLConfig.c).
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -270,13 +271,13 @@ static void pickCmdEvent(uiEvent_t *ev)
 		menuSystemPopPreviousMenu();
 		return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, DMR_RCTL_STOCK_NUM_CMDS);
 		updatePickCmd();
 		return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, DMR_RCTL_STOCK_NUM_CMDS);
 		updatePickCmd();
@@ -451,11 +452,11 @@ static void pickContactEvent(uiEvent_t *ev)
 
 	if (count == 0) { return; }   // порожній список -- лише RED працює
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, count); updatePickContact(); return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, count); updatePickContact(); return;
 	}

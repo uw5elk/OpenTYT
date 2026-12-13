@@ -11,6 +11,21 @@
 #define MENU_GRID_ENABLED
 #endif
 
+/* R140: валкодер (у меню -- KEY_RIGHT за годинниковою / KEY_LEFT проти) гортає списки так само, як ▼ / ▲. Разом із плитками
+ * (ENABLE_MENU_GRID); без прапорця обидва макроси -- дослівно стокові умови, типова збірка не змінюється.
+ * _IF -- для екранів, де ◄► в частині станів мають свою дію: cond -- чи гортати валкодером у цьому стані. */
+#if defined(MENU_GRID_ENABLED)
+#define KNOB_LIST_DOWN(keys)          (KEYCHECK_PRESS(keys, KEY_DOWN) || KEYCHECK_PRESS(keys, KEY_RIGHT))
+#define KNOB_LIST_UP(keys)            (KEYCHECK_PRESS(keys, KEY_UP) || KEYCHECK_PRESS(keys, KEY_LEFT))
+#define KNOB_LIST_DOWN_IF(keys, cond) (KEYCHECK_PRESS(keys, KEY_DOWN) || ((cond) && KEYCHECK_PRESS(keys, KEY_RIGHT)))
+#define KNOB_LIST_UP_IF(keys, cond)   (KEYCHECK_PRESS(keys, KEY_UP) || ((cond) && KEYCHECK_PRESS(keys, KEY_LEFT)))
+#else
+#define KNOB_LIST_DOWN(keys)          KEYCHECK_PRESS(keys, KEY_DOWN)
+#define KNOB_LIST_UP(keys)            KEYCHECK_PRESS(keys, KEY_UP)
+#define KNOB_LIST_DOWN_IF(keys, cond) KEYCHECK_PRESS(keys, KEY_DOWN)
+#define KNOB_LIST_UP_IF(keys, cond)   KEYCHECK_PRESS(keys, KEY_UP)
+#endif
+
 #if defined(MENU_GRID_ENABLED)
 
 void uiUtilityRenderMenuStatus(void);   /* uiUtilities.c: статус-рядок y=0..15 */
@@ -47,6 +62,17 @@ static inline int menuGridPageOf(int index)
 static inline int menuGridCellOf(int index)
 {
 	return index % MENU_GRID_PER_PAGE;
+}
+
+/* R140: ▲ (dir = -1) / ▼ (dir = 1) -- між рядами по 4, наскрізно по сторінках, у тій самій колонці, по колу; якщо в цільовому (неповному
+ * останньому) ряду колонки нема -- останній пункт. */
+static inline int menuGridRowStep(int index, int numItems, int dir)
+{
+	int rows = (numItems + MENU_GRID_COLUMNS - 1) / MENU_GRID_COLUMNS;
+	int row = ((index / MENU_GRID_COLUMNS) + dir + rows) % rows;
+	int target = (row * MENU_GRID_COLUMNS) + (index % MENU_GRID_COLUMNS);
+
+	return (target < numItems) ? target : (numItems - 1);
 }
 
 static inline int menuGridCellX(int cell)

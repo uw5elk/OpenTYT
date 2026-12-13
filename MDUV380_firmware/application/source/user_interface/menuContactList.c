@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
@@ -338,7 +339,7 @@ static void handleEvent(uiEvent_t *ev)
 	switch (contactListDisplayState)
 	{
 		case MENU_CONTACT_LIST_DISPLAY:
-			if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+			if (KNOB_LIST_DOWN(ev->keys))
 			{
 				menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 				uiDataGlobal.currentSelectedContactIndex = (contactListType == MENU_CONTACT_LIST_CONTACT_DIGITAL)
@@ -348,7 +349,7 @@ static void handleEvent(uiEvent_t *ev)
 				updateScreen(false);
 				menuContactListExitCode |= MENU_STATUS_LIST_TYPE;
 			}
-			else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+			else if (KNOB_LIST_UP(ev->keys))
 			{
 				menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 				uiDataGlobal.currentSelectedContactIndex = (contactListType == MENU_CONTACT_LIST_CONTACT_DIGITAL)
@@ -671,12 +672,12 @@ static void handleSubMenuEvent(uiEvent_t *ev)
 				break;
 		}
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	else if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, ((contactListType == MENU_CONTACT_LIST_CONTACT_DIGITAL) ? NUM_CONTACT_LIST_QUICK_MENU_ITEMS : 1));
 		updateSubMenuScreen();
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, ((contactListType == MENU_CONTACT_LIST_CONTACT_DIGITAL) ? NUM_CONTACT_LIST_QUICK_MENU_ITEMS : 1));
 		updateSubMenuScreen();

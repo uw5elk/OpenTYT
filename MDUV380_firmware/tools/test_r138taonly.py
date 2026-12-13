@@ -8,13 +8,13 @@ DMR_STATE_TX_START_5 і прапорець «вийшло в ефір» з DMR_S
 суперкадр = 6 кадрів; після відпускання PTT суперкадр дограється до кінця (як DMR_STATE_TX_1 -> TX_END_1). Час НЕ виміряний на залізі.
 
   Т1-Т3  кодування LC (колишній R128-TAPOS): позиція APRS = незалежний еталон; лише «Локація» -- байт-у-байт як стоково;
-  Т4     таймер: перший PTT несе позицію; раніше за «Не частіше» -- ні; після -- так; значення 5/10/15/30/60 з блоку 21;
+  Т4     таймер: перший PTT несе позицію; раніше за інтервал DPRS -- ні; після -- так; старі значення 5/10/15/30/60 з блоку 21 (R140: див. test_r140uifix);
   Т5     нова позиція -> одразу; зміна каналу / TG без нової позиції таймер не скидає;
   Т6     короткий PTT (суперкадр із GPS не вийшов) і обірваний суперкадр таймер не «з'їдають»;
   Т7     «APRS» без часу -> TA вимкнено; «Обидва» -> лише текст (GPS-блока нема, loopSize 9);
   Т8     AES-канал -- без позиції (і в «Обидва»); немає позиції -- без позиції; канал без APRS у TA -- кодплаг не читається;
   Т9     голос без екрана передачі (RCTL-монітор) і невдале пробудження -- без позиції; передача даних дозвіл не витрачає;
-  Т10    блок 21: типовий, чужа версія, поза межами; запис міняє лише байт [2];
+  Т10    блок 21: типовий, чужа версія, поза межами; запис міняє лише байт [3] (R140: хвилини);
   статика: службу маяка прибрано (файли, виклики, меню, мовні поля), refresh до trxSetTX() і після стрибка роумінгу.
 Мутанти на кожен пункт.
 """
@@ -291,7 +291,7 @@ int main(int argc, char **argv)
 	{
 		int idx = atoi(argv[2]);
 		if (idx >= 0) { uint8_t b[8] = { 1, 2, (uint8_t)idx, 0, 0xFF, 0xE7, 3, 0 }; memcpy(W_blk, b, 8); W_blkHave = 1; }
-		uint32_t m = dmrPosIntervalMin(dmrPosGetIntervalIdx());
+		uint32_t m = dmrPosGetIntervalMin();
 		printf("MIN %u\n", (unsigned)m);
 		ptt(2000, 1, 1, "first");
 		ms(m * MIN_MS - 10000); ptt(2000, 1, 1, "early");
@@ -360,19 +360,19 @@ int main(int argc, char **argv)
 	}
 	else if (!strcmp(s, "CFG"))
 	{
-		printf("D %u\n", dmrPosGetIntervalIdx());
-		dmrPosSetIntervalIdx(2); dmrPosCfgSave(); printf("W0 %d\n", W_writes);
-		dmrPosSetIntervalIdx(4); W_cfgSession = 1; mainTick(); printf("W1 %d\n", W_writes);
+		printf("D %u\n", dmrPosGetIntervalMin());
+		dmrPosSetIntervalMin(15); dmrPosCfgSave(); printf("W0 %d\n", W_writes);
+		dmrPosSetIntervalMin(30); W_cfgSession = 1; mainTick(); printf("W1 %d\n", W_writes);
 		W_cfgSession = 0; mainTick(); printf("W2 %d %02X%02X%02X%02X%02X%02X%02X%02X\n", W_writes, W_blk[0], W_blk[1], W_blk[2], W_blk[3], W_blk[4], W_blk[5], W_blk[6], W_blk[7]);
-		W_blk[1] = 0x55; W_blk[3] = 7; W_blk[4] = 0x11;
-		dmrPosSetIntervalIdx(1); dmrPosSetIntervalIdx(9); dmrPosCfgSave();
+		W_blk[1] = 0x55; W_blk[2] = 7; W_blk[4] = 0x11;
+		dmrPosSetIntervalMin(10); dmrPosSetIntervalMin(0); dmrPosSetIntervalMin(200); dmrPosCfgSave();
 		printf("W3 %d %02X%02X%02X%02X%02X%02X%02X%02X\n", W_writes, W_blk[0], W_blk[1], W_blk[2], W_blk[3], W_blk[4], W_blk[5], W_blk[6], W_blk[7]);
 	}
 	else if (!strcmp(s, "BAD"))   /* BAD version idx */
 	{
 		uint8_t b[8] = { (uint8_t)atoi(argv[2]), 2, (uint8_t)atoi(argv[3]), 0, 0, 0, 0, 0 };
 		memcpy(W_blk, b, 8); W_blkHave = 1;
-		printf("D %u\n", dmrPosGetIntervalIdx());
+		printf("D %u\n", dmrPosGetIntervalMin());
 	}
 	return 0;
 }
@@ -495,11 +495,11 @@ def scenarios(exe, report=True, full=True):
     ok(o["ARMED"] == [["1"]] and o["voice"]["gps"] > 0, "Т9: передача даних дозвіл PTT не витрачає (%s)" % o["ARMED"])
 
     o = run(exe, "CFG")
-    ok(o["D"] == [["2"]] and o["W0"] == [["0"]], "Т10: блоку нема -> 15 хв; типове значення не пишеться")
-    ok(o["W1"] == [["0"]] and o["W2"] == [["1", "01020400FFE70300"]], "Т10: під час «Налаштувань» запису нема; потім один, формат R127 (%s)" % o["W2"])
-    ok(o["W3"] == [["2", "0155010711E70300"]], "Т10: у наявному блоці міняється лише байт [2]; поза межами ігнорується (%s)" % o["W3"])
-    ok(run(exe, "BAD", 2, 0)["D"] == [["2"]] and run(exe, "BAD", 1, 5)["D"] == [["2"]] and run(exe, "BAD", 1, 3)["D"] == [["3"]],
-       "Т10: чужа версія / індекс поза межами -> типовий")
+    ok(o["D"] == [["15"]] and o["W0"] == [["0"]], "Т10: блоку нема -> 15 хв; типове значення не пишеться")
+    ok(o["W1"] == [["0"]] and o["W2"] == [["1", "0102021EFFE70300"]], "Т10: під час «Налаштувань» запису нема; потім один, хвилини в байті [3] (%s)" % o["W2"])
+    ok(o["W3"] == [["2", "0155070A11E70300"]], "Т10: у наявному блоці міняється лише байт [3]; 0 та 200 ігноруються (%s)" % o["W3"])
+    ok(run(exe, "BAD", 2, 0)["D"] == [["15"]] and run(exe, "BAD", 1, 5)["D"] == [["15"]] and run(exe, "BAD", 1, 3)["D"] == [["30"]],
+       "Т10: чужа версія / старий індекс поза межами -> 15 хв")
     return bad
 
 
@@ -525,11 +525,11 @@ def statics():
     check("DMR_SMS_PORT_LRRP" in sms and "DMR_SMS_PORT_ARS" in sms, "Ст3: порти 4001/4005 у прийомі лишились")
     check(udp == "" or "dmrDataTxLoad" not in udp[:200], "Ст3: гілка 4001/4005 власних пакетів не шле")
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
-    check(set(re.findall(r"\bAS_D_\w+", menu)) == {"AS_D_INT"}, "Ст4: у групі «DMR-позиція» лише «Не частіше» (%s)" % sorted(set(re.findall(r"\bAS_D_\w+", menu))))
+    check(set(re.findall(r"\bAS_D_\w+", menu)) == {"AS_D_INT"}, "Ст4: від DMR-позиції в меню лише рядок «DPRS» (%s)" % sorted(set(re.findall(r"\bAS_D_\w+", menu))))
     ua = open(os.path.join(INC, "user_interface", "languages", "aprsmode_ua.h"), "rb").read().decode("cp1251")
     v = dict(re.findall(r'#define (DPOS_\w+)\s+"([^"]*)"', ua))
-    check(v == {"DPOS_G_TITLE": "DMR-позиція", "DPOS_L_INT": "Не частіше"}, "Ст5: мовні поля DPOS (cp1251): %s" % v)
-    check(len(v.get("DPOS_L_INT", "") + ":60 хв") <= 18, "Ст5: рядок «Не частіше:60 хв» <= 18 стовпців")
+    check(v == {"DPOS_L_INT": "DPRS"}, "Ст5: мовні поля DPOS (cp1251): %s" % v)
+    check(len(v.get("DPOS_L_INT", "") + ":180 хв") <= 18, "Ст5: рядок «DPRS:180 хв» <= 18 стовпців")
     a = TXS.index("dmrTaPosRefresh();")
     b = TXS.index("trxSetTX();", a)
     pre = TXS[:a]

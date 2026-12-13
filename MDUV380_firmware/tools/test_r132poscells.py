@@ -428,7 +428,7 @@ def main():
     # --- П7: меню (R137-POSMENU) ---
     menu = rd(os.path.join(SRC, "user_interface", "menuAprsSettings.c"))
     check(re.search(r"asRowsPos\[\] = \{ APRSM_F_AMB \};", menu) is not None, "П7: «Позиція» під POS_CELLS: під комірками лише «Неточність»")
-    check(re.search(r"asRowsDmrPos\[\] = \{\s*#if defined\(POS_CELLS\)\s*AS_S_NOPOS,", menu) is not None, "П7: «DMR-маяк» -- перший рядок «Позиції нема!»")
+    check(re.search(r", AS_D_INT\s*#if defined\(POS_CELLS\)\s*, AS_S_NOPOS", menu) is not None, "П7: R140: «Маяк» -- «Позиції нема!» одразу після «DPRS»")
     check("settingsLocationIsValid()" in func(menu, "static const uint8_t *asGroupRows("), "П7: «Позиції нема!» лише коли позиції нема")
     ids = re.search(r"AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,[^\n]*\n\s*AS_S_NOPOS", menu)
     check(ids is not None, "П7: AS_S_NOPOS -- останній у enum AS_S_* (наявні id не зсунуто)")
@@ -436,7 +436,7 @@ def main():
     d = dict(re.findall(r'#define\s+(POSC_\w+)\s+"([^"]*)"', ua))
     check(d.get("POSC_APRS_NONE") == "Позиції нема!" and "POSC_APRS_LABEL" not in d, "П7: «Позиції нема!» є, рядка «Позиція: <назва>» нема")
     check(all(len(d[k]) <= 16 for k in ("POSC_APRS_NONE", "POSC_TITLE", "POSC_APRS_TX_NONE")), "П7: рядки меню й заголовок ≤ 16 символів")
-    check(all(len(d[k]) <= 26 for k in ("POSC_HINT_CELL", "POSC_HINT_EXTRA", "POSC_HINT_COORD")), "П7: підказки ≤ 26 символів")
+    check(all(len(d[k]) <= 26 for k in ("POSC_HINT_CELL", "POSC_HINT_EXTRA", "POSC_HINT_COORD", "POSC_HINT_EDIT")), "П7: підказки ≤ 26 символів")
     check("AS_S_NOPOS" in func(menu, "static void asRowGreen"), "П7: рядок лише для читання (green -- no-op)")
     radio = rd(os.path.join(SRC, "user_interface", "menuRadioInfos.c"))
     check("uiPosCells" not in radio and all(re.search(r"#if defined\(POS_CELLS\)\s*if \(displayMode == RADIO_INFOS_LOCATION\)\s*\{\s*displayMode%s;" % op, radio) for op in (r"\+\+", "--")), "П7: «Інформація»: списку комірок нема, гортання в обидва боки пропускає «Локацію»")

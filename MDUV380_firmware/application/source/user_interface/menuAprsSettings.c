@@ -22,7 +22,7 @@
 #include "user_interface/languages/aprsmode_ua.h"
 #include "user_interface/languages/aprsrx_ua.h"
 #include "user_interface/uiSmsKeys.h"   /* підказка літер і шпаргалка розкладки -- спільні з SMS */
-#include "functions/dmr_ta_pos.h"   /* R138-TAONLY: група «DMR-позиція» (лише DMR_POS) */
+#include "functions/dmr_ta_pos.h"   /* R140: рядок «DPRS» у групі «Маяк» (лише DMR_POS) */
 #include "user_interface/uiPosCells.h"   /* R137-POSMENU: група «Позиція» -- список 8 комірок (лише POS_CELLS) */
 #if defined(POS_CELLS)
 #include "user_interface/languages/poscells_ua.h"
@@ -40,7 +40,7 @@ extern const uint16_t initialIntervalsInSecs[];
 #define AM_FREQ_STEP        1250UL         /* 12,5 кГц в одиницях 10 Гц */
 
 #if defined(DMR_POS)
-/* R138-TAONLY: рядок групи «DMR-позиція» -- номер після стокових AS_S_* (32..49) */
+/* R140: рядок «DPRS» (група «Маяк») -- номер після стокових AS_S_* (32..49) */
 #define AS_D_INT            56
 #endif
 
@@ -921,28 +921,28 @@ enum
 	AS_S_MODE = 32, AS_S_POWER, AS_S_BINT, AS_S_COMPR, AS_S_SLOW, AS_S_FAST, AS_S_LOWSPD, AS_S_HISPD, AS_S_ANGLE, AS_S_SLOPE,
 	AS_S_TIME, AS_S_DECAY, AS_S_SOURCE, AS_S_BCNWIN,
 	AS_S_QSY, AS_S_BAUD, AS_S_SILENT, AS_S_USEPOS,   /* R21 З4 / APRS-unify: прапорці СЛОТА конфігу APRS (QSY, 300 бод, «тихо», «використовувати позицію»), лише при APRS_R21_QSY */
-	AS_S_NOPOS     /* R137-POSMENU: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиції нема!» у «DMR-позиція» (< AS_D_INT); нові рядки -- в кінці, номери наявних не зсунуто */
+	AS_S_NOPOS     /* R137-POSMENU: рядок ЛИШЕ ДЛЯ ЧИТАННЯ «Позиції нема!» у «Маяку» після «DPRS»; нові рядки -- в кінці, номери наявних не зсунуто */
 };
 
 #if defined(FORK_NO_GPS_MENU)
 /* APRS-fix N1.5: без GPS у групі «Розумний маяк» не лишається жодного видимого рядка -- групу зі списку прибрано (AS_G_SMART навмисно не визначено). */
-#if defined(DMR_POS)
-enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_POS, AS_G_RX, AS_G_DMRPOS, AS_G_RESET, AS_G_COUNT };   /* R127-DMRPOS: «DMR-позиція» -- перед «Скинути» */
-#else
 enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_POS, AS_G_RX, AS_G_RESET, AS_G_COUNT };
-#endif
-#else
-#if defined(DMR_POS)
-enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_SMART, AS_G_POS, AS_G_RX, AS_G_DMRPOS, AS_G_RESET, AS_G_COUNT };
 #else
 enum { AS_G_STATION = 0, AS_G_BEACON, AS_G_SMART, AS_G_POS, AS_G_RX, AS_G_RESET, AS_G_COUNT };
-#endif
 #endif
 
 static const uint8_t asRowsStation[] = { APRSM_F_CALL, APRSM_F_SSID, APRSM_F_SYMBOL, APRSM_F_COMMENT };
 static const uint8_t asRowsBeacon[] = { AS_S_MODE, AS_S_POWER, AS_S_BINT, APRSM_F_PATH1, APRSM_F_PATH2, AS_S_COMPR
 #if defined(APRS_R21_QSY)
 		, AS_S_QSY, AS_S_BAUD, AS_S_SILENT
+#endif
+#if defined(DMR_POS)
+		/* R140: «DPRS» -- інтервал позиції в TA голосу (увімкнення -- «TA Tx TS1/TS2» каналу); «Позиції нема!» -- останнім, показується
+		 * лише коли позиції нема (asGroupRows()) */
+		, AS_D_INT
+#if defined(POS_CELLS)
+		, AS_S_NOPOS
+#endif
 #endif
 		};
 #if !defined(FORK_NO_GPS_MENU)
@@ -967,15 +967,6 @@ static const uint8_t asRowsPos[] = {
 		};
 #endif /* POS_CELLS */
 static const uint8_t asRowsRx[] = { APRSM_F_FREQ, APRSM_F_SQL, AS_S_BCNWIN };
-#if defined(DMR_POS)
-/* R138-TAONLY (рішення 22): лише «Не частіше» -- як часто позиція додається в TA. Увімкнення -- «TA Tx TS1/TS2» каналу. */
-static const uint8_t asRowsDmrPos[] = {
-#if defined(POS_CELLS)
-		AS_S_NOPOS,     /* R137-POSMENU: ПЕРШИЙ рядок; показується лише коли позиції нема (asGroupRows()) */
-#endif
-		AS_D_INT };
-#endif
-
 typedef struct
 {
 	const uint8_t *rows;
@@ -994,13 +985,10 @@ static const asGroup_t asGroups[AS_G_COUNT] =
 #endif
 	{ asRowsPos,     AS_N(asRowsPos),     APRSM_G_POS },
 	{ asRowsRx,      AS_N(asRowsRx),      APRSM_G_RX },
-#if defined(DMR_POS)
-	{ asRowsDmrPos,  AS_N(asRowsDmrPos),  DPOS_G_TITLE },
-#endif
 	{ NULL,          0U,                  APRSM_G_RESET }
 };
 
-/* Видимі рядки групи g. R137-POSMENU: у «DMR-позиція» перший рядок («Позиції нема!») -- лише коли позиції нема. */
+/* Видимі рядки групи g. R140: у «Маяку» останній рядок («Позиції нема!») -- лише коли позиції нема. */
 static const uint8_t *asGroupRows(int g, int *n)
 {
 	const asGroup_t *grp = &asGroups[((g >= 0) && (g < AS_G_COUNT)) ? g : 0];
@@ -1008,9 +996,8 @@ static const uint8_t *asGroupRows(int g, int *n)
 
 	*n = (int)grp->n;
 #if defined(POS_CELLS) && defined(DMR_POS)
-	if ((g == AS_G_DMRPOS) && settingsLocationIsValid())
+	if ((g == AS_G_BEACON) && settingsLocationIsValid())
 	{
-		rows++;
 		(*n)--;
 	}
 #endif
@@ -1235,10 +1222,18 @@ static void asStockValue(int r, char *b, size_t n)
 }
 
 #if defined(DMR_POS)
-/* ←→ / GREEN на «Не частіше»: значення по колу. */
-static void dposStep(int dir)
+/* ←→ / GREEN на «DPRS»: «Вимк», 1..180 хв по колу; big (SK2) -- крок 10. Позиція в колі: 0 -- «Вимк», 1..180 -- хвилини. */
+static void dposStep(int dir, bool big)
 {
-	dmrPosSetIntervalIdx((uint8_t)wrapStep((int)dmrPosGetIntervalIdx(), dir, DMR_POS_INT_NUM - 1));
+	uint8_t min = dmrPosGetIntervalMin();
+	int v = (min == DMR_POS_MIN_OFF) ? 0 : (int)min;
+
+	v = (v + (dir * (big ? 10 : 1))) % ((int)DMR_POS_MIN_MAX + 1);
+	if (v < 0)
+	{
+		v += (int)DMR_POS_MIN_MAX + 1;
+	}
+	dmrPosSetIntervalMin((v == 0) ? (uint8_t)DMR_POS_MIN_OFF : (uint8_t)v);
 }
 #endif
 
@@ -1247,7 +1242,14 @@ static void asValue(int r, char *b, size_t n)
 #if defined(DMR_POS)
 	if (r == AS_D_INT)
 	{
-		snprintf(b, n, APRSM_V_MIN, (unsigned)dmrPosIntervalMin(dmrPosGetIntervalIdx()));
+		if (dmrPosGetIntervalMin() == DMR_POS_MIN_OFF)
+		{
+			snprintf(b, n, "%s", APRSM_V_OFF);
+		}
+		else
+		{
+			snprintf(b, n, APRSM_V_MIN, (unsigned)dmrPosGetIntervalMin());
+		}
 		return;
 	}
 #endif
@@ -1454,7 +1456,7 @@ static void asRowGreen(int r)
 #if defined(DMR_POS)
 	if (r == AS_D_INT)
 	{
-		dposStep(1);
+		dposStep(1, false);
 		return;
 	}
 #endif
@@ -1549,7 +1551,7 @@ static int asLevelEvent(uiEvent_t *ev)
 	{
 		AS_LEVEL(u) = AS_LEVEL_GROUPS;
 #if defined(DMR_POS)
-		if (u->scroll == AS_G_DMRPOS)
+		if (u->scroll == AS_G_BEACON)
 		{
 			dmrPosCfgSave();   /* R127-DMRPOS: блок 21 -- лише якщо змінено */
 		}
@@ -1572,7 +1574,7 @@ static int asLevelEvent(uiEvent_t *ev)
 #if defined(DMR_POS)
 		if (r == AS_D_INT)
 		{
-			dposStep(dir);
+			dposStep(dir, BUTTONCHECK_DOWN(ev, BUTTON_SK2));
 		}
 		else
 #endif

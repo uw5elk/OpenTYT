@@ -29,6 +29,7 @@
  * LEGAL: encrypted traffic is illegal on amateur bands in most jurisdictions. PMR/commercial.
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -933,11 +934,11 @@ static void listEvent(uiEvent_t *ev)
 
 	if (count == 0) { return; }
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, count + 1); listUpdate(); return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, count + 1); listUpdate(); return;
 	}
@@ -1597,11 +1598,11 @@ static void pickContactEvent(uiEvent_t *ev)
 
 	if (count == 0) { return; }   // порожній список - тільки RED працює
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, count); pickContactUpdate(); return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, count); pickContactUpdate(); return;
 	}

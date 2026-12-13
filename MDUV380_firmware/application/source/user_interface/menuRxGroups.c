@@ -13,6 +13,7 @@
  *   [33] номер контакту, якого вийнято (позиція у складі), [34] 1 = видалення почато з «Вийняти» останнього контакту, [36..37] кількість каналів, що посилаються на список.
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -721,8 +722,8 @@ menuStatus_t menuRxGroups(uiEvent_t *ev, bool isFirstRun)
 
 	if (ev->hasEvent && (ev->events & KEY_EVENT))
 	{
-		bool down = KEYCHECK_PRESS(ev->keys, KEY_DOWN);
-		bool up = KEYCHECK_PRESS(ev->keys, KEY_UP);
+		bool down = KNOB_LIST_DOWN(ev->keys);
+		bool up = KNOB_LIST_UP(ev->keys);
 		int n = (int)menuDataGlobal.numItems;
 
 		if ((down || up) && !rxgIsConfirm() && (n > 0))

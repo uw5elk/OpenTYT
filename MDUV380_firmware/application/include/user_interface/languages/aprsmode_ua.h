@@ -342,8 +342,7 @@
 #define APRSM_V_USEPOS_SLOT   "Слот"
 #define APRSM_V_USEPOS_RADIO  "Рація"
 
-/* R138-TAONLY: група «DMR-позиція» (APRS -> Налаштування) -- позиція лише в TA голосового виклику; рядок «мітка:значення» <= 18 стовпців */
-#define DPOS_G_TITLE         "DMR-позиція"
-#define DPOS_L_INT           "Не частіше"
+/* R140: рядок «DPRS» у «APRS -> Налаштування -> Маяк» -- інтервал позиції в TA голосового виклику («Вимк» / 1..180 хв); рядок «мітка:значення» <= 18 стовпців */
+#define DPOS_L_INT           "DPRS"
 
 #endif /* USER_INTERFACE_LANGUAGES_APRSMODE_UA_H_ */

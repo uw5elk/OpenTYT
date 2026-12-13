@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -131,6 +132,9 @@ static void handleEvent(uiEvent_t *ev)
 				return;
 				break;
 
+#if defined(MENU_GRID_ENABLED)
+			case KEY_LEFT:   // R140: валкодер гортає сторінки, як ▲/▼
+#endif
 			case KEY_UP:
 				if (displayMode > FIRMWARE_INFO_BUILD_DETAILS)
 				{
@@ -139,6 +143,9 @@ static void handleEvent(uiEvent_t *ev)
 				}
 				break;
 
+#if defined(MENU_GRID_ENABLED)
+			case KEY_RIGHT:
+#endif
 			case KEY_DOWN:
 				if (displayMode < maxCreditsPages)
 				{

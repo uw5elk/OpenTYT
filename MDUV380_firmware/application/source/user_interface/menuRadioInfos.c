@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "functions/roaming_gate.h"   /* R74: ROAMING_EFFECTIVE() */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
@@ -1061,6 +1062,21 @@ static void handleEvent(uiEvent_t *ev)
 		}
 	}
 
+
+#if defined(MENU_GRID_ENABLED)
+	// R140: валкодер гортає сторінки там, де ◄► не мають своєї дії (графік батареї -- стиль; набір цифр -- стерти)
+	if ((keypadInputDigitsLength == 0) && (displayMode != RADIO_INFOS_BATTERY_GRAPH))
+	{
+		if (ev->keys.key == KEY_LEFT)
+		{
+			ev->keys.key = KEY_UP;
+		}
+		else if (ev->keys.key == KEY_RIGHT)
+		{
+			ev->keys.key = KEY_DOWN;
+		}
+	}
+#endif
 
 	if (ev->keys.event & KEY_MOD_PRESS)
 	{

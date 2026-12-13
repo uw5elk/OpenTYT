@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 #include "user_interface/uiUtilities.h"
@@ -915,13 +916,13 @@ static void zeListEvent(uiEvent_t *ev)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);
 		menuZoneExitCode |= MENU_STATUS_LIST_TYPE;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);
@@ -996,13 +997,13 @@ static void zeHandleEvent(uiEvent_t *ev)
 	}
 #endif
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN_IF(ev->keys, ZE_STATE != ZE_ST_PICKER))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		zeDraw();
 		menuZoneExitCode |= MENU_STATUS_LIST_TYPE;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP_IF(ev->keys, ZE_STATE != ZE_ST_PICKER))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		zeDraw();
@@ -1162,13 +1163,13 @@ static void handleEvent(uiEvent_t *ev)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);
 		menuZoneExitCode |= MENU_STATUS_LIST_TYPE;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		updateScreen(false);

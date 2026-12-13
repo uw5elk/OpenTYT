@@ -9,6 +9,7 @@
  *   [0] стан CC_ST_*, [1..2] курсор списку каналів (uint16, лишається на час дій), [3] курсор вибору зони не потрібен -- він у menuDataGlobal.currentItemIndex.
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
@@ -303,12 +304,12 @@ static void ccHandleEvent(uiEvent_t *ev)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN_IF(ev->keys, CC_STATE != CC_ST_LIST))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		ccDraw();
 		}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KNOB_LIST_UP_IF(ev->keys, CC_STATE != CC_ST_LIST))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, menuDataGlobal.numItems);
 		ccDraw();
@@ -415,7 +416,7 @@ menuStatus_t menuCodeplugChannels(uiEvent_t *ev, bool isFirstRun)
 		ccHandleEvent(ev);
 
 		// Сигнал «перший пункт списку» лише на гортанні (як у інших списках)
-		if ((ev->events & KEY_EVENT) && (KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_UP) ||
+		if ((ev->events & KEY_EVENT) && (KNOB_LIST_DOWN_IF(ev->keys, CC_STATE != CC_ST_LIST) || KNOB_LIST_UP_IF(ev->keys, CC_STATE != CC_ST_LIST) ||
 				((CC_STATE == CC_ST_LIST) && (KEYCHECK_PRESS(ev->keys, KEY_LEFT) || KEYCHECK_PRESS(ev->keys, KEY_RIGHT)))))
 		{
 			exitCode |= MENU_STATUS_LIST_TYPE;

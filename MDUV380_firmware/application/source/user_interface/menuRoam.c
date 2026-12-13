@@ -16,6 +16,7 @@
  * Рядки -- roam_ui.h (укр. з languages/roam_ua.h), не stringsTable_t. Сама логіка автопереходу -- wake_hop*.c.
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -840,8 +841,8 @@ static void listRed(void)
 /* Клавіші головного екрана й трьох екранів списків: вгору/вниз гортають, червона -- назад; решта -- по екрану. */
 static void listEvent(uiEvent_t *ev, menuStatus_t *ec)
 {
-	bool down = KEYCHECK_PRESS(ev->keys, KEY_DOWN);
-	bool up = KEYCHECK_PRESS(ev->keys, KEY_UP);
+	bool down = KNOB_LIST_DOWN_IF(ev->keys, (s_roam.view != ROAM_VIEW_MAIN) && (s_roam.view != ROAM_VIEW_ADD));
+	bool up = KNOB_LIST_UP_IF(ev->keys, (s_roam.view != ROAM_VIEW_MAIN) && (s_roam.view != ROAM_VIEW_ADD));
 	bool right = KEYCHECK_PRESS(ev->keys, KEY_RIGHT);
 	bool left = KEYCHECK_PRESS(ev->keys, KEY_LEFT);
 	bool green = KEYCHECK_SHORTUP(ev->keys, KEY_GREEN);

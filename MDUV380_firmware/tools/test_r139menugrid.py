@@ -96,8 +96,9 @@ def test_m2_wrap():
     check(run_c(prog) == "12 0 8", "М2: ▲ з першого -> останній (12, стор. 2), ▼ з останнього -> перший, ▼ з 7 -> 8 (стор. 2)")
     dl = rd(os.path.join(UI, "menuDisplayMenuList.c"))
     h = function_text(dl, "static void handleEvent(uiEvent_t *ev)\n{")
-    check("menuSystemMenuIncrement(" in h and "menuSystemMenuDecrement(" in h and "MENU_GRID" not in h,
-          "М2: клавіші плиток -- той самий handleEvent(), що й у списку (без окремих гілок і нових клавіш)")
+    check("menuSystemMenuIncrement(" in h and "menuSystemMenuDecrement(" in h and "KNOB_LIST_DOWN(ev->keys)" in h and "KNOB_LIST_UP(ev->keys)" in h and
+          re.search(r"#if defined\(MENU_GRID_ENABLED\).*?MENU_MAIN_MENU.*?menuGridRowStep\(.*?#endif", h, re.S) is not None,
+          "М2: R140: валкодер -- по пунктах (Increment/Decrement), ▲/▼ у плитках -- між рядами (під MENU_GRID_ENABLED)")
 
 
 def test_m3_names():
@@ -148,7 +149,7 @@ def test_m4_preview():
     block = block[:block.index("\n};")]
     order = [block.index(m + " ") if (m + " ") in block else -1 for m, _i, _c in styles]
     check(-1 not in order and order == sorted(order), "М4: порядок плиток передпоказу -- як у mainMenuItems[]")
-    check("#define MENU_GRID_OTHER_RGB  0x808080U" in dl and "uint8_t icon = MENU_GRID_ICON_OTHER;" in dl, "М4: пункт без свого значка -- запасний значок і сірий")
+    check("#define MENU_GRID_OTHER_RGB  0x8C8C8CU" in dl and "uint8_t icon = MENU_GRID_ICON_OTHER;" in dl, "М4: пункт без свого значка -- запасний значок і сірий (R140: яскравіший)")
     check(gen.main(["--check"]) == 0, "М4: menu_grid_icons.h і _data.py згенеровані з menu_grid_icons.txt")
     icons = gen.parse(rd(os.path.join(HERE, "menu_grid_icons.txt")))
     check(dict(icons) == data.ICONS and len(icons) == 14 and all(len(d) == 72 for _n, d in icons), "М4: 14 значків 24x24 по 72 байти")

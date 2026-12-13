@@ -18,6 +18,7 @@
  */
 
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
@@ -221,14 +222,14 @@ static void handleEvent(uiEvent_t *ev, menuStatus_t *exitCode)
 		return;
 	}
 
-	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	if (KNOB_LIST_DOWN(ev->keys))
 	{
 		menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, AES_NUM_ITEMS);
 		*exitCode |= MENU_STATUS_LIST_TYPE;
 		updateScreen();
 		return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_UP))
+	if (KNOB_LIST_UP(ev->keys))
 	{
 		menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, AES_NUM_ITEMS);
 		*exitCode |= MENU_STATUS_LIST_TYPE;

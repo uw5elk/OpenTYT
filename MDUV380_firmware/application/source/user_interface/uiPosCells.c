@@ -23,11 +23,13 @@
 #define PUI_MODE_LIST    0
 #define PUI_MODE_NAME    1
 #define PUI_MODE_DIGITS  2
+#define PUI_MODE_EDIT    3    /* R140: редактор наявних координат («*»): усі 13 цифр на місці, курсор по них */
 
 /* набір координат -- у тих самих байтах, що й редактор назви (режими взаємовиключні) */
 #define PUI_DIGITS       (PUI_BUF)          /* [0..12] цифри + 0 */
 #define PUI_LEN          (PUI_BUF[14])
 #define PUI_HEMI         (PUI_BUF[15])
+#define PUI_POS          (PUI_BUF[16])      /* R140: цифра під курсором редактора, 0..12 */
 #define PUI_HEMI_SOUTH   0x01
 #define PUI_HEMI_WEST    0x02
 #define PUI_COORD_LEN    13
@@ -53,6 +55,44 @@ static bool nameEditorOn(void)
 static bool digitsOn(void)
 {
 	return ((PUI_MODE == PUI_MODE_DIGITS) && (PUI_LEN > 0) && (PUI_LEN <= PUI_COORD_LEN));
+}
+
+static bool editOn(void)
+{
+	return ((PUI_MODE == PUI_MODE_EDIT) && (PUI_LEN == PUI_COORD_LEN) && ((uint8_t)PUI_POS < PUI_COORD_LEN));
+}
+
+/* R140: цифри з збереженої частини fixed32: deg (w знаків) і 4 знаки дробу (крок показу 1e-4 градуса). */
+static void digitsFromPart(char *d, uint32_t v, int w)
+{
+	uint32_t n = (((v & 0x7FFFFFFFU) >> 23) * 10000U) + ((v & 0x7FFFFFU) / 10U);
+
+	for (int i = w + 3; i >= 0; i--)
+	{
+		d[i] = (char)('0' + (n % 10U));
+		n /= 10U;
+	}
+}
+
+/* R140: «*» на комірці -- редактор із поточними координатами й N/S, E/W; порожня комірка -- нулі. */
+static void editOpen(uint8_t cur)
+{
+	posCellsBlock_t b;
+	uint32_t lat = 0U, lon = 0U;
+
+	(void)posCellsLoad(&b);
+	if (posCellIsValid(&b, cur))
+	{
+		lat = b.cell[cur].lat;
+		lon = b.cell[cur].lon;
+	}
+	digitsFromPart(PUI_BUF, lat, 2);
+	digitsFromPart(PUI_BUF + 6, lon, 3);
+	PUI_DIGITS[PUI_COORD_LEN] = 0;
+	PUI_LEN = PUI_COORD_LEN;
+	PUI_HEMI = (char)((((lat & 0x80000000U) != 0U) ? PUI_HEMI_SOUTH : 0) | (((lon & 0x80000000U) != 0U) ? PUI_HEMI_WEST : 0));
+	PUI_POS = 0;
+	PUI_MODE = PUI_MODE_EDIT;
 }
 
 void posCellsUiOpen(void)
@@ -146,7 +186,23 @@ static void digitsDraw(void)
 	}
 	displayThemeApply(THEME_ITEM_FG_TEXT_INPUT, THEME_ITEM_BG);
 	displayPrintCenteredDoubleHeight((int16_t)((DISPLAY_SIZE_Y / 2) - (dblHeight ? FONT_SIZE_3_HEIGHT : (FONT_SIZE_3_HEIGHT / 2))), buf, FONT_SIZE_3, dblHeight);
+	if (editOn())
+	{
+		/* R140: цифра під курсором -- інверсно; місце в рядку «DD.DDDDx DDD.DDDDx» (крапки, літера й пробіл пропускаються) */
+		int d = (int)PUI_POS;
+		int at = d + ((d >= 2) ? 1 : 0) + ((d >= 6) ? 2 : 0) + ((d >= 9) ? 1 : 0);
+		int16_t x = (int16_t)(((DISPLAY_SIZE_X - ((int)strlen(buf) * 8)) / 2) + (at * 8));
+		int16_t y = (int16_t)((DISPLAY_SIZE_Y / 2) - (FONT_SIZE_3_HEIGHT / 2));
+		char one[2] = { buf[at], 0 };
+
+		displayFillRect(x, y, 8, FONT_SIZE_3_HEIGHT, false);
+		(void)displayPrintCore(x, y, one, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+	}
 	displayThemeResetToDefault();
+	if (editOn())
+	{
+		displayPrintAt(0, PUI_HINT_Y - 12, POSC_HINT_EDIT, FONT_SIZE_1);
+	}
 	displayPrintAt(0, PUI_HINT_Y, POSC_HINT_COORD, FONT_SIZE_1);
 }
 
@@ -224,7 +280,7 @@ void posCellsUiDraw(const char *extraRow, int extraOpt)
 		return;
 	}
 #endif
-	if (digitsOn())
+	if (digitsOn() || editOn())
 	{
 		digitsDraw();
 		return;
@@ -260,6 +316,18 @@ static bool commitCoords(void)
 		return false;
 	}
 	(void)posCellsLoad(&b);
+	if ((PUI_MODE == PUI_MODE_EDIT) && posCellIsValid(&b, cur))
+	{
+		/* R140: редактор показує 4 знаки дробу з 5 збережених (ПК може записати й 5-й): незмінену частину не округлюємо */
+		if (((lat & 0x7FFFFFFFU) / 10U) == ((b.cell[cur].lat & 0x7FFFFFFFU) / 10U))
+		{
+			lat = (lat & 0x80000000U) | (b.cell[cur].lat & 0x7FFFFFFFU);
+		}
+		if (((lon & 0x7FFFFFFFU) / 10U) == ((b.cell[cur].lon & 0x7FFFFFFFU) / 10U))
+		{
+			lon = (lon & 0x80000000U) | (b.cell[cur].lon & 0x7FFFFFFFU);
+		}
+	}
 	posCellsSetCoords(&b, cur, lat, lon);
 	wasActive = (b.active == cur);
 	if (posCellsStore(&b) == false)
@@ -368,7 +436,8 @@ static bool digitKey(uiEvent_t *ev)
 	return true;
 }
 
-static posUiResult_t digitsEvent(uiEvent_t *ev)
+/* ВГОРУ/ВНИЗ -- N/S, із SK2 -- E/W (набір і редактор). false -- інша клавіша. */
+static bool hemiKey(uiEvent_t *ev)
 {
 	bool up = KEYCHECK_PRESS(ev->keys, KEY_UP);
 
@@ -383,6 +452,69 @@ static posUiResult_t digitsEvent(uiEvent_t *ev)
 		voicePromptsInit();
 		voicePromptsAppendString(s);
 		voicePromptsPlay();
+		return true;
+	}
+	return false;
+}
+
+/* R140: редактор -- валкодер рухає курсор (без переходу через край), цифра замінює знак під курсором і йде далі; ЗЕЛЕНА -- записати,
+ * ЧЕРВОНА -- вийти без змін. Межі широти й довготи перевіряються лише при записі (posCellCoordsValid()). */
+static posUiResult_t editEvent(uiEvent_t *ev)
+{
+	int pos = (int)PUI_POS;
+
+	if (hemiKey(ev))
+	{
+		return POSUI_REDRAW;
+	}
+	if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT))
+	{
+		PUI_POS = (char)((pos < (PUI_COORD_LEN - 1)) ? (pos + 1) : pos);
+		return POSUI_REDRAW;
+	}
+	if (KEYCHECK_PRESS(ev->keys, KEY_LEFT))
+	{
+		PUI_POS = (char)((pos > 0) ? (pos - 1) : pos);
+		return POSUI_REDRAW;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	{
+		PUI_MODE = PUI_MODE_LIST;
+		return POSUI_REDRAW;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
+	{
+		if (commitCoords())
+		{
+			PUI_MODE = PUI_MODE_LIST;
+			nextKeyBeepMelody = (int16_t *)MELODY_ACK_BEEP;
+		}
+		else
+		{
+			nextKeyBeepMelody = (int16_t *)MELODY_NACK_BEEP;
+		}
+		return POSUI_REDRAW;
+	}
+	if (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0)
+	{
+		int v = menuGetKeypadKeyValue(ev, true);
+
+		if (v != 99)
+		{
+			digitVoice(pos, (char)('0' + v));
+			PUI_DIGITS[pos] = (char)('0' + v);
+			PUI_POS = (char)((pos < (PUI_COORD_LEN - 1)) ? (pos + 1) : pos);
+			nextKeyBeepMelody = (int16_t *)MELODY_KEY_BEEP;
+			return POSUI_REDRAW;
+		}
+	}
+	return POSUI_NONE;
+}
+
+static posUiResult_t digitsEvent(uiEvent_t *ev)
+{
+	if (hemiKey(ev))
+	{
 		return POSUI_REDRAW;
 	}
 	if (KEYCHECK_PRESS(ev->keys, KEY_LEFT))
@@ -507,6 +639,10 @@ posUiResult_t posCellsUiEvent(uiEvent_t *ev)
 	{
 		return digitsEvent(ev);
 	}
+	if (editOn())
+	{
+		return editEvent(ev);
+	}
 	cur = cursorGet();
 	PUI_CURSOR = cur;
 	PUI_MODE = PUI_MODE_LIST;
@@ -587,6 +723,11 @@ posUiResult_t posCellsUiEvent(uiEvent_t *ev)
 			nextKeyBeepMelody = (int16_t *)MELODY_NACK_BEEP;
 			uiNotificationShowShort(1500, POSC_MSG_ERR, true);
 		}
+		return POSUI_REDRAW;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_STAR) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
+	{
+		editOpen(cur);
 		return POSUI_REDRAW;
 	}
 #if defined(UI_NAME_EDITOR)

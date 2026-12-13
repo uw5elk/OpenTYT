@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiLocalisation.h"
@@ -243,7 +244,7 @@ void menuLastHeardHandleEvent(uiEvent_t *ev)
 
 	if (uiDataGlobal.lastHeardCount > 0)
 	{
-		if (KEYCHECK_PRESS(ev->keys, KEY_DOWN) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
+		if (KNOB_LIST_DOWN(ev->keys) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
 		{
 			if (menuDataGlobal.currentItemIndex < (uiDataGlobal.lastHeardCount - 1))
 			{
@@ -276,7 +277,7 @@ void menuLastHeardHandleEvent(uiEvent_t *ev)
 				menuLastHeardExitCode |= MENU_STATUS_LIST_TYPE;
 			}
 		}
-		else if (KEYCHECK_PRESS(ev->keys, KEY_UP) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
+		else if (KNOB_LIST_UP(ev->keys) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
 		{
 			if (menuDataGlobal.currentItemIndex > 0)
 			{
