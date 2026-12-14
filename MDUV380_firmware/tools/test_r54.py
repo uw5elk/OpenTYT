@@ -3,7 +3,7 @@
 """R54: таблиця частот супутників у CPS (tools/sat_table.py, satellites.txt, sat_table_data.py). Хост-тести, без рації й без Tk.
 
 P1  ОРИГІНАЛЬНИЙ файл користувача на 11 рядків (tools/testdata/satellites_user_2026-11-01.txt): очікувані значення в Гц / 0,1 Гц, усі 11 проходять перевірку без помилок;
-P2  стартова таблиця (R55): рівно 8 рядків, без NORAD 62461, 62690 і 40931; Rx3 AO-123 = 0, тон AO-91 = 670, решта як в оригіналі; вбудований модуль == satellites.txt;
+P2  стартова таблиця (R147): рівно 7 рядків; п'ять із оригіналу (Rx3 AO-123 = 0, тон AO-91 = 670) і нові SO-131 та NO-44; вбудований модуль == satellites.txt;
 P3  сталі звіряються з прошивкою: смуги приймання й межі передачі (trx.c), довжина імені й AdditionalData (satellite.h), зсуви шляху APRS і SSID (aprs.c), поділ на 10 (menuSatelliteScreen.c);
 P4  стійкість парсера: порожні рядки, зайві пробіли, малі літери «u», без літери, дробові субтони, CRLF/BOM, без заголовка, сміття, мало полів, довге ім'я, дублікат NORAD;
 P5  шлях APRS: кодування/розбір ↔ те, що читає прошивка; SSID лише 0..9; хвіст [14..23] зберігається;
@@ -94,35 +94,43 @@ def test_p1_original():
 
 
 def test_p2_starter():
-    """R55: стартова таблиця -- 8 рядків (IO-86 прибрано, AO-123 без Rx3); оригінал-фікстура (11 рядків) лишається незмінним (P1)."""
+    """R147: стартова таблиця -- 7 рядків, лише супутники, з якими реально зв'язатися; оригінал-фікстура (11 рядків) лишається незмінним (P1)."""
     rows, notes = stb.default_rows()
-    check(len(rows) == 8 and not notes, "P2: стартова таблиця -- 8 рядків (%d, %r)" % (len(rows), notes))
+    check(len(rows) == 7 and not notes, "P2: стартова таблиця -- 7 рядків (%d, %r)" % (len(rows), notes))
     nums = {r.norad for r in rows}
-    check(62461 not in nums and 62690 not in nums and 40931 not in nums, "P2: POEM 4 (62461), SO-124 (62690) і IO-86 (40931) прибрано")
-    check(nums == set(EXPECT) - {62461, 62690, 40931}, "P2: решта 8 на місці: %r" % sorted(nums))
+    check(not ({62461, 62690, 40931, 40908, 43678, 57172} & nums), "P2: прибраних NORAD нема")
+    kept = {43017, 61781, 25544, 27607, 59112}
+    check(nums == kept | {101101, 26931}, "P2: склад: %r" % sorted(nums))
     for r in rows:
+        if r.norad not in kept:
+            continue
         exp = EXPECT[r.norad]
         if r.norad == 61781:
             exp = exp[:7] + (0,) + exp[8:]          # AO-123: Rx3 436.210 -> 0 (R55)
         check(row_tuple(r) == exp, "P2: %d проти оригіналу (з поправкою R55 для AO-123)" % r.norad)
-    ao123 = [r for r in rows if r.norad == 61781][0]
-    check(ao123.rx3 == 0, "P2: Rx3 AO-123 = 0")
-    check([r for r in rows if r.norad == 43017][0].ctcss == 670, "P2: тон AO-91 лишено 67 (670)")
+    by = {r.norad: r for r in rows}
+    check(row_tuple(by[101101]) == ("SO-131", 436_888_000, 145_925_000, 0, 0, 0, 0, 436_888_000, 0, ""), "P2: SO-131: %r" % (row_tuple(by[101101]),))
+    check(row_tuple(by[26931]) == ("NO-44", 145_825_000, 0, 0, 0, 145_825_000, 145_825_000, 0, 0, "W3ADO-1"), "P2: NO-44: %r" % (row_tuple(by[26931]),))
+    errors, warns, nofreq = stb.validate_slots([slot_of(r) for r in rows])
+    check(not errors and not warns and not nofreq, "P2: усі 7 проходять перевірку частот: %r %r %r" % (errors, warns, nofreq))
+    check(by[61781].rx3 == 0, "P2: Rx3 AO-123 = 0")
+    check(by[43017].ctcss == 670, "P2: тон AO-91 лишено 67 (670)")
     orig_lines = []
     for ln in open(ORIG, encoding="ascii").read().split("\n"):
-        if not ln.strip() or ln.startswith(("62461U", "62690U", "40931U")):
+        if not ln.strip() or ln.startswith(("62461U", "62690U", "40931U", "40908U", "43678U", "57172U")):
             continue
         if ln.startswith("61781U"):
             ln = ln.replace("436.210", "      0")
         orig_lines.append(ln)
     cur_lines = [ln for ln in open(os.path.join(HERE, "satellites.txt"), encoding="ascii").read().split("\n") if ln.strip()]
-    check(cur_lines == orig_lines, "P2: рядки satellites.txt збігаються з оригіналом без трьох прибраних, AO-123 -- з Rx3 = 0")
+    check(cur_lines[:-2] == orig_lines, "P2: перші рядки satellites.txt -- з оригіналу без змін значень")
+    check([ln.split(",")[0] for ln in cur_lines[-2:]] == ["101101U", "26931U"], "P2: додано два рядки -- SO-131 і NO-44")
     import sat_table_data
     check([ln for ln in cur_lines] == list(sat_table_data.LINES), "P2: sat_table_data.py синхронний з satellites.txt (перегенеруй: python3 MDUV380_firmware/tools/sat_table.py)")
-    check(sat_table_data.VERIFIED_DATE == stb.STARTER_VERIFIED_DATE == "2026-11-01", "P2: VERIFIED_DATE == 2026-11-01")
+    check(sat_table_data.VERIFIED_DATE == stb.STARTER_VERIFIED_DATE == "2026-12-14", "P2: VERIFIED_DATE == 2026-12-14")
     check(os.path.isfile(os.path.join(HERE, "satellites_sources.md")), "P2: є satellites_sources.md")
     md = read(HERE, "satellites_sources.md")
-    for tag in ("2026-11-01", "⚠", "AO-91", "AO-123", "IO-86", "POEM 4", "SO-124", "JE9PEL", "SatNOGS"):
+    for tag in ("2026-11-01", "2026-12-14", "⚠", "AO-91", "AO-123", "IO-86", "POEM 4", "SO-124", "JE9PEL", "SatNOGS", "SO-131", "NO-44", "LilacSat", "PO-101", "UmKA-1"):
         check(tag in md, "P2: у satellites_sources.md згадано «%s»" % tag)
 
 

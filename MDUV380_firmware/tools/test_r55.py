@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """R55: стартова таблиця без недостовірного, субтони лише на передачу, вік TLE і таблиці. Хост-тести, без рації й без Tk.
 
-E1  склад стартової таблиці: 8 рядків, без NORAD 62461 / 62690 / 40931, Rx3 AO-123 = 0, тон AO-91 = 670; джерела пояснюють кожне прибрання; оригінал-фікстура (11 рядків) не змінилась;
+E1  склад стартової таблиці (R147): 7 рядків, без NORAD 62461 / 62690 / 40931 / 40908 / 43678 / 57172, Rx3 AO-123 = 0, тон AO-91 = 670; джерела пояснюють кожне прибрання; оригінал-фікстура (11 рядків) не змінилась;
 E2  вік TLE в усіх порогових точках: 7 / 8 / 30 / 31 діб, ISS 3 / 4 доби (за назвою і за NORAD), дробові доби, епоха в майбутньому, нечитна епоха; МУТАНТИ для кожного порога;
 E3  підсумок віку, старі слоти для окремого підтвердження запису, текст колонки;
 E4  субтони лише на передачу: слот, блок прошивки й код екрана супутників не мають приймального субтону; «TX 67» у підсумку слота; парсер таблиці читає стовпець CTCSS як тон передачі;
@@ -56,15 +56,15 @@ def aged(name, days, norad=50001, now=NOW):
 # ---------------------------------------------------------------------------------------------------------------------------------
 def test_e1_table():
     rows, notes = stb.default_rows()
-    check(len(rows) == 8 and not notes, "E1: стартова таблиця -- 8 рядків (%d, %r)" % (len(rows), notes))
+    check(len(rows) == 7 and not notes, "E1: стартова таблиця -- 7 рядків (%d, %r)" % (len(rows), notes))
     by = {r.name: r for r in rows}
-    check(set(by) == {"AO-91", "AO-123", "ISS", "LilacSat", "PO-101", "SO-50", "SONATE-2", "UmKA-1"}, "E1: склад: %r" % sorted(by))
+    check(set(by) == {"AO-91", "AO-123", "ISS", "SO-50", "SONATE-2", "SO-131", "NO-44"}, "E1: склад: %r" % sorted(by))
     nums = {r.norad for r in rows}
-    check(not ({62461, 62690, 40931} & nums), "E1: немає NORAD 62461, 62690, 40931")
+    check(not ({62461, 62690, 40931, 40908, 43678, 57172} & nums), "E1: немає NORAD 62461, 62690, 40931")
     check(by["AO-123"].rx3 == 0 and by["AO-123"].rx1 == 435_400_000 and by["AO-123"].tx1 == 145_850_000, "E1: Rx3 AO-123 = 0, решта AO-123 без змін")
     check(by["AO-91"].ctcss == 670 and by["AO-91"].rx1 == 145_960_000 and by["AO-91"].tx1 == 435_250_000, "E1: тон AO-91 = 670")
     errors, warns, nofreq = stb.validate_slots([stb.fill_slot(st.Slot(r.name), r) for r in rows])
-    check(not errors and not warns and not nofreq, "E1: усі 8 проходять перевірку частот")
+    check(not errors and not warns and not nofreq, "E1: усі 7 проходять перевірку частот")
     # фікстура-оригінал не змінилась (11 рядків, IO-86 і Rx3 AO-123 на місці)
     orows, onotes = stb.read_table_file(ORIG)
     ob = {r.name: r for r in orows}
@@ -185,9 +185,9 @@ def test_e5_firmware_readonly():
 
 
 def test_e6_table_date():
-    d0 = datetime.date(2026, 11, 1)
+    d0 = datetime.date(2026, 12, 14)
     check(stb.TABLE_RECHECK_DAYS == 90, "E6: поріг нагадування 90 діб у константі")
-    check(stb.builtin_verified_date() == d0, "E6: VERIFIED_DATE вбудованої таблиці == 2026-11-01")
+    check(stb.builtin_verified_date() == d0, "E6: VERIFIED_DATE вбудованої таблиці == 2026-12-14")
     for n, remind in ((0, False), (89, False), (90, False), (91, True), (300, True)):
         today = d0 + datetime.timedelta(days=n)
         txt = stb.table_recheck_text(d0, today)
@@ -196,8 +196,8 @@ def test_e6_table_date():
             check("AMSAT" in txt and "https://www.amsat.org/live-fm-satellites/" in txt and ("%d діб" % n) in txt, "E6: у нагадуванні AMSAT FM, адреса і скільки діб: %s" % txt)
     check(stb.table_age_days(d0, d0 + datetime.timedelta(days=5)) == 5 and stb.table_age_days(d0, d0 - datetime.timedelta(days=3)) == 0 and stb.table_age_days(None, d0) is None,
           "E6: діб тому: 5; дата в майбутньому -> 0; невідома -> None")
-    check(stb.table_date_text("вбудована", d0, d0 + datetime.timedelta(days=3)) == "вбудована, перевірена 2026-11-01 (3 діб тому)", "E6: підпис вбудованої: %s" % stb.table_date_text("вбудована", d0, d0 + datetime.timedelta(days=3)))
-    check(stb.table_date_text("файл x.txt", d0, d0) == "файл x.txt, змінено 2026-11-01 (0 діб тому)" and "невідома" in stb.table_date_text("файл x.txt", None, d0), "E6: підпис свого файла й невідомої дати")
+    check(stb.table_date_text("вбудована", d0, d0 + datetime.timedelta(days=3)) == "вбудована, перевірена 2026-12-14 (3 діб тому)", "E6: підпис вбудованої: %s" % stb.table_date_text("вбудована", d0, d0 + datetime.timedelta(days=3)))
+    check(stb.table_date_text("файл x.txt", d0, d0) == "файл x.txt, змінено 2026-12-14 (0 діб тому)" and "невідома" in stb.table_date_text("файл x.txt", None, d0), "E6: підпис свого файла й невідомої дати")
     check(stb.table_recheck_text(None, d0) == "", "E6: дата невідома -- без нагадування")
     # дата зміни файла
     p = os.path.join(tempfile.mkdtemp(prefix="r55_"), "satellites.txt")
@@ -205,7 +205,8 @@ def test_e6_table_date():
     ts = datetime.datetime(2026, 7, 4, 12, 0).timestamp()
     os.utime(p, (ts, ts))
     check(stb.file_date(p) == datetime.date(2026, 7, 4) and stb.file_date(p + ".нема") is None, "E6: дата зміни файла береться з mtime")
-    check(stb.table_recheck_text(stb.file_date(p), d0) != "" and stb.table_age_days(stb.file_date(p), d0) == 120, "E6: файл 4 липня -> 120 діб -> нагадування")
+    nov1 = datetime.date(2026, 11, 1)
+    check(stb.table_recheck_text(stb.file_date(p), nov1) != "" and stb.table_age_days(stb.file_date(p), nov1) == 120, "E6: файл 4 липня -> 120 діб -> нагадування")
     # МУТАНТ порога
     old = stb.TABLE_RECHECK_DAYS
     stb.TABLE_RECHECK_DAYS = 30

@@ -28,7 +28,7 @@ import re
 import sat_tle as st
 
 TABLE_FILE = "satellites.txt"
-STARTER_VERIFIED_DATE = "2026-11-01"       # R55: коли стартову таблицю звірено з документацією (claude/satellite-sources.md); пишеться в sat_table_data.VERIFIED_DATE
+STARTER_VERIFIED_DATE = "2026-12-14"       # R55: коли стартову таблицю звірено з документацією (claude/satellite-sources.md); пишеться в sat_table_data.VERIFIED_DATE
 TABLE_RECHECK_DAYS = 90                    # R55: після цього строку CPS нагадує звірити частоти з AMSAT «FM Satellites»
 AMSAT_FM_URL = "https://www.amsat.org/live-fm-satellites/"
 
@@ -151,7 +151,9 @@ _CAT = re.compile(r"^(\d{1,9})\s*[uU]?$")
 
 
 def norad_of(tle):
-    """NORAD набору TLE (число) або None (напр., літерний номер формату Alpha-5)."""
+    """NORAD набору (число) або None (напр., літерний номер формату Alpha-5 у файлі TLE). Набір із CSV несе повний номер окремо (R147: шестизначні)."""
+    if tle.norad is not None:
+        return tle.norad
     c = (tle.catalog or "").strip()
     return int(c) if c.isdigit() else None
 

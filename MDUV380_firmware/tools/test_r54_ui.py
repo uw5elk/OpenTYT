@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """R54 (Tk): розділ «Супутники» -- таблиця частот, форма всіх трьох наборів і шляху APRS, перевірка перед записом, верстка.
 
-U1  розділ відкривається з вбудованою таблицею (R55: 8 рядків); секції «3. Таблиця частот» і «4. Відбір і слоти»; біля адреси Celestrak нема «НЕ ПЕРЕВІРЕНО»;
+U1  розділ відкривається з вбудованою таблицею (R147: 7 рядків); секції «3. Таблиця частот» і «4. Відбір і слоти»; біля адреси Celestrak нема «НЕ ПЕРЕВІРЕНО»;
 U2  форма слота показує й застосовує ВСІ набори: RX/TX, субтон, субтон взведення, APRS, маяк, шлях APRS; старий виклик із чотирма полями працює; хиба -- слот не змінено;
 U3  мітки в таблиці слотів: «без частот» (тег nofreq), помилка (тег bad); підсумок перевірки під таблицею;
 U4  запис в рацію: помилка частоти -- відмова ДО підтвердження; попередження про передачу й слоти без частот -- у тексті підтвердження;
@@ -96,7 +96,7 @@ def test_u1_u6():
         p._redraw_slots()
         txt = "\n".join(labels_of(p))
         # --- U1 ---
-        check(len(p.table_rows) == 8 and "вбудована" in p.table_label.cget("text") and "Рядків у таблиці: 8" in p.table_count_label.cget("text"), "U1: вбудована таблиця, 8 рядків: %s" % p.table_label.cget("text"))
+        check(len(p.table_rows) == 7 and "вбудована" in p.table_label.cget("text") and "Рядків у таблиці: 7" in p.table_count_label.cget("text"), "U1: вбудована таблиця, 7 рядків: %s" % p.table_label.cget("text"))
         check("3. Таблиця частот" in txt and "4. Відбір і слоти" in txt and "3. Відбір і слоти" not in txt, "U1: секції пронумеровані 3 і 4")
         check("НЕ ПЕРЕВІРЕНО" not in p.src_var.get() and all("НЕ ПЕРЕВІРЕНО" not in s[0] for s in __import__("cps_ui.p_satellites", fromlist=["SOURCES"]).SOURCES), "U1: біля Celestrak нема «НЕ ПЕРЕВІРЕНО»")
         check("НЕ ПЕРЕВІРЕНО" not in txt.replace("на залізі НЕ ПЕРЕВІРЕНІ", ""), "U1: у підписах розділу «НЕ ПЕРЕВІРЕНО» лишилось лише про частоти на залізі")
@@ -188,12 +188,12 @@ def test_u1_u6():
         # --- U5: своя таблиця ---
         check(p.load_table_file(ORIG) and len(p.table_rows) == 11 and p.shell.settings.get("sat_table") == ORIG and ORIG in p.table_label.cget("text"), "U5: свою таблицю відкрито, шлях запам'ятано")
         p._on_builtin_table()
-        check(len(p.table_rows) == 8 and not p.shell.settings.get("sat_table"), "U5: повернення до вбудованої, шлях забуто")
+        check(len(p.table_rows) == 7 and not p.shell.settings.get("sat_table"), "U5: повернення до вбудованої, шлях забуто")
         bad = os.path.join(tempfile.mkdtemp(prefix="r54bad_"), "x.txt")
         open(bad, "w", encoding="utf-8").write("це не таблиця\nзовсім\n")
         dlg.errors.clear()
-        check(p.load_table_file(bad) is False and dlg.errors and len(p.table_rows) == 8, "U5: файл без придатних рядків -- помилка, поточна таблиця лишається")
-        check(p.load_table_file(os.path.join(os.path.dirname(bad), "нема.txt")) is False and len(p.table_rows) == 8, "U5: файла нема -- помилка")
+        check(p.load_table_file(bad) is False and dlg.errors and len(p.table_rows) == 7, "U5: файл без придатних рядків -- помилка, поточна таблиця лишається")
+        check(p.load_table_file(os.path.join(os.path.dirname(bad), "нема.txt")) is False and len(p.table_rows) == 7, "U5: файла нема -- помилка")
         # ~/MD-UV390UKR/satellites.txt підхоплюється
         from pathlib import Path
         home = tempfile.mkdtemp(prefix="r54home_")
@@ -211,12 +211,12 @@ def test_u1_u6():
         p._on_builtin_table()
 
         # --- U6: заповнити порожні ---
-        p.slots = [st.Slot("LilacSat"), st.Slot("ISS", rx1=145_000_000), st.Slot("NOPE")]
+        p.slots = [st.Slot("NO-44"), st.Slot("ISS", rx1=145_000_000), st.Slot("NOPE")]
         p._redraw_slots()
         dlg.infos.clear()
         p._on_fill_table()
         msg = dlg.infos[-1]
-        check(p.slots[0].rx1 == 437_200_000 and p.slots[1].rx1 == 145_000_000 and p.slots[1].tx1 == 0 and "Заповнено: LilacSat" in msg and "не чіпаю: ISS" in msg and "NOPE" in msg,
+        check(p.slots[0].rx1 == 145_825_000 and p.slots[1].rx1 == 145_000_000 and p.slots[1].tx1 == 0 and "Заповнено: NO-44" in msg and "не чіпаю: ISS" in msg and "NOPE" in msg,
               "U6: заповнення порожніх: %s" % msg)
         p.slots = []
         dlg.infos.clear()

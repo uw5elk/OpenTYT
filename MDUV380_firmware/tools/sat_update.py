@@ -20,6 +20,7 @@ import sat_table as stb
 import sat_tle as st
 
 CELESTRAK_CATNR = "https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=tle"
+CELESTRAK_CATNR_CSV = "https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=csv"   # R147: номери понад 99999 мають лише OMM, FORMAT=tle -> 404
 TLE_CACHE_HOURS = 2                  # не опитувати Celestrak частіше (гіпотеза, див. docstring)
 NET_TIMEOUT_S = 30
 NO_NET_TEXT = "Немає зв'язку. Детально → відкрити файл TLE."
@@ -170,7 +171,7 @@ def fetch_tles(rows, now, cache_dir, fetch=None, hours=None, group_url=None):
             if net_down:
                 res.errors.append("%s (%d): не запитано -- мережа зникла під час оновлення" % (r.name, r.norad))
                 continue
-            url = CELESTRAK_CATNR % r.norad
+            url = (CELESTRAK_CATNR_CSV if r.norad > 99999 else CELESTRAK_CATNR) % r.norad
             res.requests.append(url)
             try:
                 raw = fetch(url, NET_TIMEOUT_S)

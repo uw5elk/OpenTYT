@@ -48,7 +48,7 @@ def tle_text(items):
     return "\n".join(out) + "\n"
 
 
-NAMES = {43017: "AO-91", 61781: "AO-123", 25544: "ISS (ZARYA)", 40908: "LILACSAT-2", 43678: "PO-101", 27607: "SAUDISAT 1C (SO-50)", 59112: "SONATE-2", 57172: "UMKA-1"}
+NAMES = {43017: "AO-91", 61781: "AO-123", 25544: "ISS (ZARYA)", 26931: "PCSAT (NO-44)", 27607: "SAUDISAT 1C (SO-50)", 59112: "SONATE-2", 101101: "UNNE-1B (HADES-E2)"}
 
 
 class Net:
@@ -68,10 +68,23 @@ class Net:
         return r
 
 
+def csv_text(norad, age):
+    """Набір OMM CSV (так Celestrak віддає номери понад 99999, R147); епоха -- та сама доба, що в tle_text з тим самим віком."""
+    epoch = datetime.datetime(2026, 1, 1) + datetime.timedelta(days=305 - age - 1)
+    return ("OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,"
+            "CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT\n"
+            "%s,2026-227CP,%s,15.19870558,.0001075,97.4341,56.4930,21.3863,338.7417,0,U,%d,999,1114,.46335662E-3,.988E-4,0\n"
+            % (NAMES[norad], epoch.strftime("%Y-%m-%dT%H:%M:%S.000000"), norad)).encode()
+
+
+def catnr_url(norad):
+    return (su.CELESTRAK_CATNR_CSV if norad > 99999 else su.CELESTRAK_CATNR) % norad
+
+
 def make_routes(group_nums, extra=None, age=1):
     routes = {st.CELESTRAK_AMATEUR: tle_text([(NAMES[n], n, age) for n in group_nums]).encode()}
     for n, v in (extra or {}).items():
-        routes[su.CELESTRAK_CATNR % n] = v
+        routes[catnr_url(n)] = v
     return routes
 
 
@@ -86,19 +99,19 @@ def rows():
 # ---------------------------------------------------------------------------------------------------------------------------------
 def test_g1_g3_net():
     rs = rows()
-    group = [43017, 61781, 25544, 40908, 43678, 27607]                  # у групі 6 із 8; 59112 і 57172 -- окремі запити
+    group = [43017, 61781, 25544, 27607, 26931]                          # у групі 5 із 7; 59112 і 101101 -- окремі запити
     d = tempfile.mkdtemp(prefix="r56c_")
-    net = Net(make_routes(group, {59112: tle_text([("SONATE-2", 59112, 1)]).encode(), 57172: su.NotFound("404", 404)}))
+    net = Net(make_routes(group, {59112: tle_text([("SONATE-2", 59112, 1)]).encode(), 101101: su.NotFound("404", 404)}))
     base = utcnow()
     res = su.fetch_tles(rs, base, d, fetch=net)
-    check(net.calls == [st.CELESTRAK_AMATEUR, su.CELESTRAK_CATNR % 59112, su.CELESTRAK_CATNR % 57172], "G1: запити -- група, потім CATNR для відсутніх у порядку таблиці: %r" % net.calls)
-    check(len([t for t in res.tles if t.ok]) == 7 and res.not_found == [57172] and not res.errors, "G1: 7 наборів, 57172 -- 404 (не помилка): %r %r" % (len(res.tles), res.not_found))
+    check(net.calls == [st.CELESTRAK_AMATEUR, su.CELESTRAK_CATNR % 59112, su.CELESTRAK_CATNR_CSV % 101101], "G1: запити -- група, потім CATNR для відсутніх у порядку таблиці: %r" % net.calls)
+    check(len([t for t in res.tles if t.ok]) == 6 and res.not_found == [101101] and not res.errors, "G1: 6 наборів, 101101 -- 404 (не помилка): %r %r" % (len(res.tles), res.not_found))
     check(res.requests == net.calls and not res.from_cache, "G1: result.requests збігається з реальними запитами")
     # --- G2: кеш ---
     net2 = Net(make_routes([], {}))
     res2 = su.fetch_tles(rs, base + datetime.timedelta(minutes=119), d, fetch=net2)
-    check(net2.calls == [] and len([t for t in res2.tles if t.ok]) == 7, "G2: за 1 год 59 хв -- жодного запиту, дані з кешу (%r)" % net2.calls)
-    check(su.GROUP_KEY in res2.from_cache and 57172 in res2.not_found, "G2: 404 теж у кеші -- про 57172 не питаємо знову")
+    check(net2.calls == [] and len([t for t in res2.tles if t.ok]) == 6, "G2: за 1 год 59 хв -- жодного запиту, дані з кешу (%r)" % net2.calls)
+    check(su.GROUP_KEY in res2.from_cache and 101101 in res2.not_found, "G2: 404 теж у кеші -- про 101101 не питаємо знову")
     net3 = Net(make_routes(group, {59112: tle_text([("SONATE-2", 59112, 1)]).encode()}))
     su.fetch_tles(rs, base + datetime.timedelta(minutes=121), d, fetch=net3)
     check(len(net3.calls) == 3, "G2: за 2 год 01 хв -- запитуємо знову (%d запитів)" % len(net3.calls))
@@ -120,7 +133,7 @@ def test_g1_g3_net():
         d1 = tempfile.mkdtemp(prefix="r56c1_")
         su.fetch_tles(rs, base, d1, fetch=Net(make_routes(group, {59112: tle_text([("SONATE-2", 59112, 1)]).encode()})))
         su.fetch_tles(rs, base + datetime.timedelta(minutes=5), d1, fetch=n1)
-        check(any("57172" in u for u in n1.calls), "G2/мутант: без мітки «нема» номер 57172 запитується знову (тест це бачить)")
+        check(any("101101" in u for u in n1.calls), "G2/мутант: без мітки «нема» номер 101101 запитується знову (тест це бачить)")
     finally:
         su.cache_is_none = old_none
     # --- G3: без мережі ---
@@ -143,16 +156,16 @@ def test_g1_g3_net():
     check(raised is not None, "G3: інтервал минув, мережі нема -- зупинка, а не мовчазне використання старого кешу")
     # збій окремого номера: мережа зникла після групи
     d5 = tempfile.mkdtemp(prefix="r56c5_")
-    routes = make_routes(group, {59112: su.NetError("час очікування відповіді вичерпано (30 с)"), 57172: tle_text([("UMKA-1", 57172, 1)]).encode()})
+    routes = make_routes(group, {59112: su.NetError("час очікування відповіді вичерпано (30 с)"), 101101: csv_text(101101, 1)})
     n5 = Net(routes)
     r5 = su.fetch_tles(rs, base, d5, fetch=n5)
-    check(len(r5.errors) == 2 and "SONATE-2" in r5.errors[0] and "57172" in r5.errors[1] and len(n5.calls) == 2,
+    check(len(r5.errors) == 2 and "SONATE-2" in r5.errors[0] and "101101" in r5.errors[1] and len(n5.calls) == 2,
           "G3: мережа зникла на першому окремому запиті -- другий не робимо (%r, запитів %d)" % (r5.errors, len(n5.calls)))
     # HTTP 500 на одному номері -- решта триває
     d6 = tempfile.mkdtemp(prefix="r56c6_")
-    n6 = Net(make_routes(group, {59112: su.NetError("сервер відповів кодом 500", 500), 57172: tle_text([("UMKA-1", 57172, 1)]).encode()}))
+    n6 = Net(make_routes(group, {59112: su.NetError("сервер відповів кодом 500", 500), 101101: csv_text(101101, 1)}))
     r6 = su.fetch_tles(rs, base, d6, fetch=n6)
-    check(len(r6.errors) == 1 and "500" in r6.errors[0] and len(n6.calls) == 3 and 57172 not in r6.not_found, "G3: код 500 на одному номері -- решта триває: %r" % (r6.errors,))
+    check(len(r6.errors) == 1 and "500" in r6.errors[0] and len(n6.calls) == 3 and 101101 not in r6.not_found, "G3: код 500 на одному номері -- решта триває: %r" % (r6.errors,))
     # відповідь-сміття
     d7 = tempfile.mkdtemp(prefix="r56c7_")
     raised = None
@@ -201,7 +214,7 @@ def plan_checks(build=su.build_plan):
     so_fresh = slot_from("SO-50", 27607, 0, by["SO-50"])                       # у слоті епоха свіжіша за файл
     slots = [ao91, iss_blank, my, so_fresh]
     before = [s.pack() for s in slots]
-    new_t = tles([(43017, 1), (25544, 1), (27607, 3), (61781, 1), (40908, 2)])   # 43678, 59112, 57172 -- без TLE
+    new_t = tles([(43017, 1), (25544, 1), (27607, 3), (61781, 1), (26931, 2)])   # 59112, 101101 -- без TLE
     plan = build(slots, rs, new_t, NOW)
     chk([s.pack() for s in slots] == before, "G4: вхідні слоти не змінено")
     names = [s.name for s in plan.slots]
@@ -220,14 +233,14 @@ def plan_checks(build=su.build_plan):
     chk(plan.slots[2].pack() == my.pack() and "MYSAT" in plan.manual, "G4: ручний слот поза таблицею не чіпається")
     # SO-50: у слоті свіжіше
     chk(plan.slots[3].pack() == so_fresh.pack() and any(n == "SO-50" and "свіжіший" in why for n, why in plan.unchanged), "G4: свіжіший TLE у слоті не замінюється файлом")
-    # нові з таблиці: AO-123, LilacSat
+    # нові з таблиці: AO-123, NO-44
     added = [n for n, _a, _w in plan.added]
-    chk("AO-123" in added and "LilacSat" in added, "G4: відсутні в слотах супутники додано з таблиці: %r" % added)
+    chk("AO-123" in added and "NO-44" in added, "G4: відсутні в слотах супутники додано з таблиці: %r" % added)
     ao123 = [s for s in plan.slots if s.name == "AO-123"][0]
     chk(ao123.rx1 == by["AO-123"].rx1 and ao123.rx3 == 0 and ao123.ctcss == 670, "G4: новий слот має частоти й тони з таблиці")
     # без TLE
     miss = {n for n, _k in plan.missing}
-    chk(miss == {"PO-101", "SONATE-2", "UmKA-1"} and not any(s.name in miss for s in plan.slots), "G4: рядки таблиці без TLE пропущено й перелічено: %r" % (plan.missing,))
+    chk(miss == {"SONATE-2", "SO-131"} and not any(s.name in miss for s in plan.slots), "G4: рядки таблиці без TLE пропущено й перелічено: %r" % (plan.missing,))
     # той самий TLE -> без змін
     p2 = build(plan.slots, rs, new_t, NOW)
     chk(not p2.updated and not p2.added and not p2.changed, "G4: повторний прохід тими самими TLE нічого не міняє (%r %r)" % (p2.updated, p2.added))
@@ -301,7 +314,7 @@ def test_g5_texts():
     pos = [t.find(k) for k in ("Оновлено TLE:", "Додано:", "Без змін:", "Немає TLE:", "Частоти відрізняються від таблиці")]
     check(all(p >= 0 for p in pos) and pos == sorted(pos), "G5: усі п'ять рядків підсумку в порядку з брифу: %r" % pos)
     check("AO-91 (вік було 20 дн., стало 1 дн.)" in t, "G5: вік нових TLE показано")
-    check("Це не помилка" in t and "PO-101" in t, "G5: «Немає TLE» названо і пояснено")
+    check("Це не помилка" in t and "SO-131" in t, "G5: «Немає TLE» названо і пояснено")
     plan2 = su.build_plan([], rs, [], NOW)
     t2 = su.plan_text(plan2, NOW)
     check("Оновлено TLE: нічого." in t2 and "Без змін: нічого." in t2 and "Частоти відрізняються" not in t2, "G5: порожній план -- «нічого», розбіжностей нема")

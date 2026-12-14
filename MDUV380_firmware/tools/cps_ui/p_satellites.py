@@ -673,7 +673,7 @@ class SatellitesPanel(Panel):
         return path
 
     def _on_open_file(self):
-        path = filedialog.askopenfilename(parent=self.shell, title="Файл TLE", initialdir=output_dir(), filetypes=[("Файл TLE", "*.tle *.txt"), ("Усі файли", "*.*")])
+        path = filedialog.askopenfilename(parent=self.shell, title="Файл TLE", initialdir=output_dir(), filetypes=[("TLE або CSV (OMM)", "*.tle *.txt *.csv"), ("Усі файли", "*.*")])
         if path:
             self.load_file(path)
 
@@ -706,7 +706,7 @@ class SatellitesPanel(Panel):
             e = t.epoch
             age = (st.datetime.datetime.now(st.datetime.timezone.utc).replace(tzinfo=None) - e).total_seconds() / 86400.0 if e else None
             note = "; ".join(t.problems + t.warnings)
-            self.tle_tree.insert("", "end", iid=str(i), values=(t.name, t.short_name(), t.catalog, e.strftime("%Y-%m-%d") if e else "?",
+            self.tle_tree.insert("", "end", iid=str(i), values=(t.name, t.short_name(), t.number_text, e.strftime("%Y-%m-%d") if e else "?",
                                                                  ("%d" % age) if age is not None else "?", note))
         self._update_counts()
 

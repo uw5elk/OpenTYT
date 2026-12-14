@@ -140,7 +140,7 @@ def radio_slots():
     return [t56.slot_from("AO-91", 43017, 20, by["AO-91"], rx1=145_970_000), t56.slot_from("MYSAT", 43017, 5, None, rx1=145_500_000, tx1=145_500_000, ctcss=1000)]
 
 
-GROUP = [(43017, 1), (61781, 1), (25544, 1), (40908, 2), (43678, 3), (27607, 3)]
+GROUP = [(43017, 1), (61781, 1), (25544, 1), (27607, 3)]                    # NO-44 ніде нема -- «Немає TLE»
 EXTRA_OK = {}
 
 
@@ -148,7 +148,8 @@ def make_routes():
     import sat_tle as st
     import test_r56 as t56
     r = routes_for(GROUP)
-    r[__import__("sat_update").CELESTRAK_CATNR % 59112] = t56.tle_text([("SONATE-2", 59112, 1)]).encode()
+    r[t56.catnr_url(59112)] = t56.tle_text([("SONATE-2", 59112, 1)]).encode()
+    r[t56.catnr_url(101101)] = t56.csv_text(101101, 1)            # R147: шестизначний номер -- лише CSV
     return r
 
 
@@ -166,7 +167,7 @@ def test_w1_main():
         p.load_builtin_table()
         check(p.update_btn_all.cget("text") == "Оновити супутники" and str(p.update_btn_all.cget("style")) == "Big.TButton", "W1: велика кнопка «Оновити супутники»")
         check(p.radio_status_label.cget("text") == "Рація не прочитана", "W1: рядок стану: %r" % p.radio_status_label.cget("text"))
-        check("вбудована, перевірена 2026-11-01 (0 діб тому)" in p.table_label.cget("text"), "W1: рядок таблиці: %s" % p.table_label.cget("text"))
+        check("вбудована, перевірена 2026-12-14 (0 діб тому)" in p.table_label.cget("text"), "W1: рядок таблиці: %s" % p.table_label.cget("text"))
         check(p.detail_btn.cget("text") == "Детально ▸" and not p.detail_open and not p.detail.winfo_ismapped(), "W1: «Детально ▸» згорнуто")
         shown = [w for w in lp.walk_viewable(p) if w.winfo_class() in ("Treeview", "TLabelframe", "TEntry")]
         check(not shown, "W1: у згорнутому вигляді не видно ні таблиць, ні полів, ні рамок (%d)" % len(shown))
@@ -184,7 +185,7 @@ def test_w1_main():
         check(not p.detail_open and not p.detail.winfo_ismapped(), "W1: повторне натискання знову згортає")
         # рядок таблиці з пропущеними рядками і нагадування займають місце лише коли є текст
         check(not p.recheck_label.winfo_ismapped(), "W1: порожнє нагадування не займає місця")
-        p.now_override = NOW + datetime.timedelta(days=100)
+        p.now_override = NOW + datetime.timedelta(days=150)          # понад 90 діб після звірки 2026-12-14
         p.load_builtin_table()
         lp.spin(app, 0.2)
         check(p.recheck_label.winfo_ismapped() and "amsat.org" in p.recheck_label.cget("text"), "W1: нагадування з'являється в головному вигляді")
@@ -227,7 +228,9 @@ def test_w2_w6_flow():
             ao = by["AO-91"]
             check(ao.rx1 == 145_970_000 and abs(ao.age_days(NOW) - 1) < 0.01, "W2: AO-91: ручний RX1 лишився, TLE оновлено")
             check("MYSAT" in by and by["MYSAT"].ctcss == 1000, "W2: ручний слот поза таблицею записано без змін")
-            check({"AO-123", "ISS", "LilacSat", "SO-50", "PO-101", "SONATE-2"} <= set(by) and "UmKA-1" not in by, "W2: додано з таблиці лише ті, для кого є TLE: %r" % sorted(by))
+            check({"AO-123", "ISS", "SO-50", "SONATE-2", "SO-131"} <= set(by) and "NO-44" not in by, "W2: додано з таблиці лише ті, для кого є TLE, SO-131 -- із CSV: %r" % sorted(by))
+            so131 = by["SO-131"]
+            check(so131.rx1 == 436_888_000 and so131.tx1 == 145_925_000 and abs(so131.age_days(NOW) - 1) < 0.01, "W2: SO-131: частоти з таблиці, вік TLE 1 доба")
             check(any("Готово: %d супутників" % len(w) in m or "Готово: %d супутники" % len(w) in m for m in d.infos), "W2: після запису «Готово: N супутників, найстаріший TLE X діб»: %r" % (d.infos[-1][:120] if d.infos else d.infos))
             check(p.radio_state == st.ST_OK and not p.is_dirty() and "У рації: %d" % len(w) in p.radio_status_label.cget("text"), "W2: слоти перечитано з рації, рядок стану оновлено: %s" % p.radio_status_label.cget("text"))
             # --- W5: кеш: друге натискання в межах інтервалу ---
@@ -282,7 +285,7 @@ def test_w2_w6_flow():
             text, btns, vals, _d = env.d.choices[0]
             check(env.radio.reads == 0 and "radio" not in vals and "Записати" not in " ".join(btns), "W3: без рації нічого не читаємо й запис не пропонуємо: %r" % btns)
             check("Рацію не знайдено -- запис не пропонується" in text, "W3: підсумок говорить про це")
-            check(len(p.slots) == 7 and not env.radio.writes, "W3: результат лишився в слотах (%d)" % len(p.slots))
+            check(len(p.slots) == 6 and not env.radio.writes, "W3: результат лишився в слотах (%d)" % len(p.slots))
             env.d.errors.clear()
             p.update_apply_choice(p.last_plan, "radio")                      # страховка: навіть примусова відповідь «запис» без рації нічого не пише
             check(not env.radio.writes and env.d.errors, "W3: примусовий запис без рації відхилено (записів %d)" % len(env.radio.writes))

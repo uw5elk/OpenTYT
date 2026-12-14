@@ -25,6 +25,7 @@
 робиться за НАЗВОЮ (8 символів), а не за номером; такий збіг показується користувачу для підтвердження, мовчки його не застосовують.
 
 Модуль без Tk і без рації; запис у рацію -- функції write_slots / read_slots (custom_data.*), ті самі, що в темах."""
+import csv
 import datetime
 import os
 import struct
@@ -94,8 +95,9 @@ def unpack_chars(raw):
 class Tle:
     """Один набір елементів із файла TLE."""
 
-    def __init__(self, name, line1, line2, problems=None, warnings=None):
+    def __init__(self, name, line1, line2, problems=None, warnings=None, norad=None):
         self.name = name
+        self.norad = norad          # R147: повний номер NORAD із CSV (OMM); None -- набір із TLE, номер лише в catalog
         self.line1 = line1
         self.line2 = line2
         self.problems = list(problems or [])         # з такими елементами запис у рацію неможливий
@@ -108,6 +110,11 @@ class Tle:
     @property
     def catalog(self):
         return self.line1[2:7].strip()
+
+    @property
+    def number_text(self):
+        """Номер NORAD для показу й пошуку: повний, коли відомий (CSV), інакше 5 символів із TLE."""
+        return self.catalog if self.norad is None else str(self.norad)
 
     @property
     def epoch(self):
@@ -199,6 +206,8 @@ def parse_tle_text(text):
     неповні/непізнані фрагменти). Кожен Tle з проблемами теж у списку (з tle.problems), щоб користувач бачив, що саме не так."""
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode("utf-8", errors="replace")
+    if is_omm_csv(text):
+        return parse_omm_csv(text)
     lines = [_clean(x) for x in text.replace("﻿", "").split("\n")]
     lines = [x for x in lines if x.strip()]
     out, notes = [], []
@@ -231,6 +240,109 @@ def parse_tle_text(text):
         notes.append("у тексті нема жодного рядка TLE")
     if not out and not notes:
         notes.append("у тексті нема жодного рядка TLE")
+    return out, notes
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+#  CSV (OMM) -- R147
+#  Celestrak не віддає TLE для шестизначних номерів NORAD (FORMAT=tle -> 404), лише OMM. З полів OMM збираються ті самі два рядки, що були б у TLE, тож усе далі
+#  (блок, епоха, вік, оновлення) працює без змін. Поля, яких блок не містить (позначення запуску, друга похідна, B*, номер набору), -- нулі.
+# ---------------------------------------------------------------------------------------------------------------------------------
+
+_OMM_REQUIRED = ("OBJECT_NAME", "EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY",
+                 "NORAD_CAT_ID", "REV_AT_EPOCH", "MEAN_MOTION_DOT")
+_ALPHA5 = "ABCDEFGHJKLMNPQRSTUVWXYZ"        # Alpha-5: A=10 ... Z=33, без I та O
+_DAY_UNITS = 10 ** 8                        # епоха TLE -- доба з 8 знаками після крапки
+
+
+def is_omm_csv(text):
+    """Чи це CSV OMM: перший непорожній рядок -- заголовок із NORAD_CAT_ID та MEAN_MOTION."""
+    for line in text.lstrip("\ufeff \t\r\n").split("\n", 1)[:1]:
+        cols = [c.strip().strip('"') for c in line.split(",")]
+        return "NORAD_CAT_ID" in cols and "MEAN_MOTION" in cols
+    return False
+
+
+def catalog5(norad):
+    """Номер NORAD у 5 символах поля TLE: до 99999 -- цифри, до 339999 -- Alpha-5, далі -- нулі (повний номер зберігає Tle.norad)."""
+    if norad <= 99999:
+        return "%05d" % norad
+    if norad <= 339999:
+        return "%s%04d" % (_ALPHA5[norad // 10000 - 10], norad % 10000)
+    return "00000"
+
+
+def _omm_epoch(text):
+    """'2026-12-14T03:25:14.703456' (UTC) -> (рік із 2 цифр, доба з дробом, 12 символів). Цілочисельно: округлення може перейти на наступну добу."""
+    t = text.strip().rstrip("Z")
+    fmt = "%Y-%m-%dT%H:%M:%S.%f" if "." in t else "%Y-%m-%dT%H:%M:%S"
+    e = datetime.datetime.strptime(t, fmt)
+    day_start = e.replace(hour=0, minute=0, second=0, microsecond=0)
+    us = (e - day_start) // datetime.timedelta(microseconds=1)
+    units = (us * _DAY_UNITS + 43_200_000_000) // 86_400_000_000
+    if units >= _DAY_UNITS:
+        day_start += datetime.timedelta(days=1)
+        units -= _DAY_UNITS
+    if not 2000 <= day_start.year <= 2099:
+        raise ValueError("рік епохи %d поза 2000-2099" % day_start.year)
+    return "%02d" % (day_start.year % 100), "%03d.%08d" % (day_start.timetuple().tm_yday, units)
+
+
+def _omm_fixed(value, width, decimals, what, limit):
+    v = float(value)
+    s = "%*.*f" % (width, decimals, v)
+    if not (0 <= v < limit) or len(s) != width:
+        raise ValueError("поле %s поза межами: %s" % (what, value))
+    return s
+
+
+def _omm_ndot(value):
+    """MEAN_MOTION_DOT -> 10 символів поля TLE (знак, крапка, 8 цифр). Це вже значення поля TLE: без ділення."""
+    v = float(value)
+    digits = "%.8f" % abs(v)
+    if not digits.startswith("0."):
+        raise ValueError("поле MEAN_MOTION_DOT поза межами: %s" % value)
+    return ("-" if v < 0 and digits.strip("0.") else " ") + digits[1:]
+
+
+def _omm_tle(row):
+    """Один рядок CSV -> Tle. ValueError -- поле нема або не читається."""
+    for k in _OMM_REQUIRED:
+        if not (row.get(k) or "").strip():
+            raise ValueError("нема поля %s" % k)
+    norad = int(row["NORAD_CAT_ID"])
+    if not 0 < norad <= 999_999_999:
+        raise ValueError("номер NORAD %d поза межами" % norad)
+    cat = catalog5(norad)
+    yy, day = _omm_epoch(row["EPOCH"])
+    ecc = float(row["ECCENTRICITY"])
+    ecc7 = int(round(ecc * 1e7))
+    if not (0 <= ecc and ecc7 < 10 ** 7):
+        raise ValueError("поле ECCENTRICITY поза межами: %s" % row["ECCENTRICITY"])
+    line1 = "1 %sU 00000A   %s%s %s  00000-0  00000-0 0  000" % (cat, yy, day, _omm_ndot(row["MEAN_MOTION_DOT"]))
+    line2 = "2 %s %s %s %07d %s %s %s%5d" % (
+        cat, _omm_fixed(row["INCLINATION"], 8, 4, "INCLINATION", 360.0), _omm_fixed(row["RA_OF_ASC_NODE"], 8, 4, "RA_OF_ASC_NODE", 360.00001), ecc7,
+        _omm_fixed(row["ARG_OF_PERICENTER"], 8, 4, "ARG_OF_PERICENTER", 360.00001), _omm_fixed(row["MEAN_ANOMALY"], 8, 4, "MEAN_ANOMALY", 360.00001),
+        _omm_fixed(row["MEAN_MOTION"], 11, 8, "MEAN_MOTION", 100.0), int(row["REV_AT_EPOCH"]) % 100000)
+    line1 += str(tle_checksum(line1))
+    line2 += str(tle_checksum(line2))
+    name = row["OBJECT_NAME"].strip()
+    probs, warns = _check_lines(line1, line2)
+    return Tle(name, line1, line2, probs, warns, norad=norad)
+
+
+def parse_omm_csv(text):
+    """CSV OMM -> (список Tle, зауваження). Непридатний рядок пропускається з зауваженням."""
+    out, notes = [], []
+    rows = csv.DictReader(text.lstrip("\ufeff \t\r\n").splitlines())
+    for n, row in enumerate(rows, 2):
+        row = {(k or "").strip(): v for k, v in row.items() if isinstance(v, str)}
+        try:
+            out.append(_omm_tle(row))
+        except ValueError as e:
+            notes.append("рядок CSV %d (%s): %s -- пропущено" % (n, (row.get("OBJECT_NAME") or "?")[:24], e))
+    if not out and not notes:
+        notes.append("у CSV нема жодного набору елементів")
     return out, notes
 
 
@@ -509,7 +621,7 @@ def filter_tles(tles, query):
     q = (query or "").strip().lower()
     if not q:
         return list(tles)
-    return [t for t in tles if q in t.name.lower() or q in t.catalog or q in t.short_name().lower()]
+    return [t for t in tles if q in t.name.lower() or q in t.catalog.lower() or q in t.number_text or q in t.short_name().lower()]
 
 
 def counts_line(found, chosen, existing=0):
