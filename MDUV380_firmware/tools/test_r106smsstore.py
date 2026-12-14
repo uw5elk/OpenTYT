@@ -315,7 +315,7 @@ def main():
         mk = rd(os.path.join(FW, "Makefile"))
         check("ifeq ($(ENABLE_SMS_STORE_FLASH),1)\nDEFS += -DENABLE_SMS_STORE_FLASH\nendif" in mk, "Ж1: прапорець у Makefile")
         yml = rd(os.path.join(os.path.dirname(FW), ".github", "workflows", "build.yml"))
-        runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_SMS_STORE_FLASH=1" in l]
+        runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_SMS_STORE_FLASH=1" in l and " RADIO=5w " not in l]   # R144-5W: рядок 5 Вт -- копія build-ukrainian (прапорці звіряє test_r109release)
         check(len(runs) == 1 and "ENABLE_TONE_REPLY=1" in runs[0], "Ж2: ENABLE_SMS_STORE_FLASH=1 лише в build-ukrainian: %d" % len(runs))
         sc = rd(os.path.join(HERE, "syntax_check.sh"))
         check(re.search(r" SMSF SMSFEN SMSFBARE[ )]", sc) is not None and 'DEFS_SMSF=("${DEFS_TONE[@]}" -DENABLE_SMS_STORE_FLASH)' in sc, "Ж3: конфігурації SMSF/SMSFEN/SMSFBARE у syntax_check")

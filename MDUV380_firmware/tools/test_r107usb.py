@@ -10,7 +10,7 @@
   Б4  Невідомий код (зокрема прибраний): обробник закінчується default -> загальна відповідь '-' (1 байт), як для будь-якої
       невідомої команди сьогодні; нової гілки для прибраних кодів нема.
   Б5  dmr_rctl_cap.c у USBOFF: кільця s_ring нема, заглушки (dmrRctlCapArmed -> 0).
-  Б6  Makefile: ENABLE_USB_DIAG=0 -> -DUSB_DIAG_OFF; типово (і =1) -- нема. build.yml: ENABLE_USB_DIAG=0 лише в build-ukrainian.
+  Б6  Makefile: ENABLE_USB_DIAG=0 -> -DUSB_DIAG_OFF; типово (і =1) -- нема. build.yml: ENABLE_USB_DIAG=0 лише в build-ukrainian (і її копії для 5 Вт).
   Б7  CPS/прошивальник/відновлення (cps_ui, cps_restore, custom_region, gui_flasher, cps_link ...) прибраних кодів не шлють.
   Б8  tools/rctl_capture.py розуміє коротку відповідь 0x9B (4 байти) робочої збірки.
   Б9  Мутант: «без -DUSB_DIAG_OFF» Б1 ловить.
@@ -117,7 +117,7 @@ def main():
     yml = open(os.path.join(ROOT, ".github", "workflows", "build.yml"), encoding="utf-8").read()
     jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", yml)
     users = [j.split(":", 1)[0] for j in jobs if re.search(r"^\s*run: make .*ENABLE_USB_DIAG=0", j, re.M)]
-    check(users == ["build-ukrainian"], "Б6: ENABLE_USB_DIAG=0 лише в build-ukrainian: %r" % users)
+    check(users == ["build-ukrainian", "build-ukrainian-5w"], "Б6: ENABLE_USB_DIAG=0 лише в build-ukrainian і build-ukrainian-5w: %r" % users)
     check(not re.search(r"ENABLE_USB_DIAG=1", yml), "Б6: build.yml ніде не вмикає явно (типово 1)")
 
     # Б7: інструменти CPS не шлють прибраних кодів

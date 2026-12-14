@@ -199,7 +199,7 @@ def main():
     mk = rd(os.path.join(FW, "Makefile"))
     check("ifeq ($(ENABLE_TONE_DEV_FIX),1)\nDEFS += -DENABLE_TONE_DEV_FIX\nendif" in mk, "проводка: прапорець у Makefile")
     yml = rd(os.path.join(os.path.dirname(FW), ".github", "workflows", "build.yml"))
-    runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_TONE_DEV_FIX=1" in l]
+    runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_TONE_DEV_FIX=1" in l and " RADIO=5w " not in l]   # R144-5W: рядок 5 Вт -- копія build-ukrainian (прапорці звіряє test_r109release)
     check(len(runs) == 1 and "ENABLE_TONE_REPLY=1" in runs[0] and "LANGUAGE_UKRAINIAN=1" in runs[0], "проводка: ENABLE_TONE_DEV_FIX=1 лише в build-ukrainian: %d" % len(runs))
     sc = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r" TONEDEV TONEDEVEN TONEDEVBARE[ )]", sc) is not None, "проводка: конфігурації TONEDEV* у syntax_check")

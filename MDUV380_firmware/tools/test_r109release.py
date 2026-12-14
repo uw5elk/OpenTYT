@@ -7,8 +7,8 @@ Actions локально не запустити, тож перевіряєть�
   Р1  release_version: теги v1.0.0, v1.0.0-rc1, v2.10.3-rc12 -> версія прошивки, prerelease, рядки version_info.txt; неправильні теги відхиляються.
   Р2  препроцесор gcc: -DGITVERSION=1.0.0r1 / 1.0.0 / abc1234 стають рядком через XSTRINGIFY (як у menuFirmwareInfoScreen.c); обрізання до 7 символів.
   Р3  build.yml: YAML коректний; діагностичні job-и мають `if` лише для workflow_dispatch з inputs.diag; всі діагностичні набори є серед options.
-  Р4  build.yml: на пуш лишаються checks, build (ENABLE_AES 0 і 1), build-ukrainian, build-gui-flasher; реліз-job -- лише за тегом, needs усіх чотирьох.
-  Р5  build.yml: активи релізу -- рівно .bin, .exe, RELEASE_NOTES.md, THIRD_PARTY_NOTICES.md; .map/.elf/діагностичних у релізі нема; prerelease лише для -rc.
+  Р4  build.yml: на пуш лишаються checks, build (ENABLE_AES 0 і 1), build-ukrainian, build-gui-flasher; реліз-job -- лише за тегом, needs усіх п'яти (R144-5W: +build-ukrainian-5w, обидві прошивки в .exe).
+  Р5  build.yml: активи релізу -- рівно .bin 10 Вт і 5 Вт, .exe, RELEASE_NOTES.md, THIRD_PARTY_NOTICES.md; .map/.elf/діагностичних у релізі нема; prerelease лише для -rc.
   Р6  build.yml: версія з тегу у прошивці (GITVERSION_ARG лише за тегом) і в CPS (apply-cps); без тегу -- коміт і дата; pip з requirements-cps.txt.
   Р7  build.yml: прибирання старих ci-* релізів і звіт пам'яті (mem_report, codec_margin) збережено; ci-<тег> для тегових запусків.
   Р8  ram_symbols: розбір nm sysv, порівняння, вставка кроку в старі build.yml (3a78279/06b8ee2-подібні); крок є в main-версії.
@@ -44,7 +44,7 @@ N = [0]
 DIAG_JOBS = {"build-aes-mi": "aes-mi", "build-aes-diag": "aes-diag", "build-ukrainian-diag": "ukrainian-diag",
              "build-ukrainian-volprobe": "volprobe", "build-ukrainian-tadiag": "tadiag",
              "build-ukrainian-roam-diag": "roam-diag", "build-ukrainian-roam": "roam"}
-RELEASE_FILES = ["openuv380-10w-ukrainian-${GITHUB_REF_NAME}.bin", "TYT.MD-UV390UKR.exe", "RELEASE_NOTES.md", "THIRD_PARTY_NOTICES.md"]
+RELEASE_FILES = ["openuv380-10w-ukrainian-${GITHUB_REF_NAME}.bin", "openuv380-5w-ukrainian-${GITHUB_REF_NAME}.bin", "TYT.MD-UV390UKR.exe", "RELEASE_NOTES.md", "THIRD_PARTY_NOTICES.md"]
 
 
 def check(cond, msg):
@@ -86,8 +86,8 @@ def yml_problems(text):
             bad.append("inputs.diag.options без %s" % k)
     # на пуш лишаються лише основні
     always = sorted(n for n, j in jobs.items() if "if" not in j and n not in DIAG_JOBS)
-    if always != ["build", "build-ukrainian", "checks"]:
-        bad.append("job-и без умови: %r (мають бути checks, build, build-ukrainian)" % always)
+    if always != ["build", "build-ukrainian", "build-ukrainian-5w", "checks"]:
+        bad.append("job-и без умови: %r (мають бути checks, build, build-ukrainian, build-ukrainian-5w)" % always)
     if sorted(str(x) for x in jobs["build"]["strategy"]["matrix"]["aes"]) != ["0", "1"]:
         bad.append("build: матриця aes має бути 0 і 1 (контрольна без прапорців + мовна перевірка)")
     # реліз
@@ -97,7 +97,7 @@ def yml_problems(text):
     else:
         if "startsWith(github.ref, 'refs/tags/v')" not in str(rel.get("if", "")):
             bad.append("release: нема умови тегу v*")
-        if sorted(rel.get("needs", [])) != ["build", "build-gui-flasher", "build-ukrainian", "checks"]:
+        if sorted(rel.get("needs", [])) != ["build", "build-gui-flasher", "build-ukrainian", "build-ukrainian-5w", "checks"]:
             bad.append("release: needs %r" % rel.get("needs"))
         rt = job_text(text, "release") or ""
         for f in RELEASE_FILES:
@@ -106,8 +106,8 @@ def yml_problems(text):
         if re.search(r"\.(map|elf|hex)\b", rt.split("gh release create")[-1]) or re.search(r"diag|volprobe|tadiag|roam", rt.split("gh release create")[-1]):
             bad.append("release: у списку активів є .map/.elf/.hex або діагностичне")
         n_inline = len(re.findall(r'"out/[^"]+"|\bout/[A-Z_]+\.md\b', rt.split("gh release create")[-1]))
-        if n_inline != 4:
-            bad.append("release: активів out/... має бути рівно 4, є %d" % n_inline)
+        if n_inline != 5:
+            bad.append("release: активів out/... має бути рівно 5, є %d" % n_inline)
         if "--prerelease" not in rt or 'PRERELEASE}" = "true"' not in rt:
             bad.append("release: prerelease лише за -rc (умова відсутня)")
         if "--verify-tag" not in rt:
@@ -132,6 +132,23 @@ def yml_problems(text):
         bad.append("build-gui-flasher: нема версії з тегу в CPS або звичайного підпису")
     if "startsWith(github.ref, 'refs/tags/v')" not in str(jobs["build-gui-flasher"].get("if", "")):
         bad.append("build-gui-flasher: нема збірки .exe за тегом")
+    # R144-5W: 5 Вт -- ті самі прапорці плюс RADIO=5w; .exe несе обидві прошивки й перевіряє модель кожної
+    b5 = job_text(text, "build-ukrainian-5w") or ""
+    mk10 = re.search(r"run: make -j\$\(nproc\) (LANGUAGE_UKRAINIAN=1 [^\n]*)", bu)
+    mk5 = re.search(r"run: make -j\$\(nproc\) RADIO=5w (LANGUAGE_UKRAINIAN=1 [^\n]*)", b5)
+    if not mk10 or not mk5 or mk10.group(1) != mk5.group(1):
+        bad.append("build-ukrainian-5w: прапорці мають бути ті самі, що в build-ukrainian, плюс RADIO=5w")
+    if "release_version.py fw" not in b5 or "mem_report.py" not in b5 or "fw_model.py 5w build-5w/openuv380-5w.bin" not in b5:
+        bad.append("build-ukrainian-5w: нема версії з тегу, звіту пам'яті або перевірки моделі")
+    if "openuv380-5w-ukrainian-${SHORT}.bin" not in b5:
+        bad.append("build-ukrainian-5w: нема openuv380-5w-ukrainian-<sha>.bin у релізі ci-<sha>")
+    if "fw_model.py 10w build/openuv380-10w.bin" not in bu:
+        bad.append("build-ukrainian: нема перевірки моделі")
+    if "build-ukrainian-5w" not in jobs["build-gui-flasher"].get("needs", []):
+        bad.append("build-gui-flasher: не чекає на build-ukrainian-5w")
+    if ('--add-data "openuv380-10w.bin;."' not in gf or '--add-data "openuv380-5w.bin;."' not in gf
+            or "python fw_model.py 10w openuv380-10w.bin 5w openuv380-5w.bin" not in gf):
+        bad.append("build-gui-flasher: .exe без обох прошивок або без перевірки їх моделі")
     # збереження старого
     if "startswith(\"ci-\")" not in bu or "лишити 5" not in bu:
         bad.append("build-ukrainian: прибирання старих ci-* релізів зникло")
@@ -281,12 +298,17 @@ def main():
         check(text2 != text, "Р9: мутант «%s» застосовано" % name)
         check(bool(yml_problems(text2)), "Р9: мутант «%s» не спіймано" % name)
     mutant("без if у volprobe", re.sub(r"(  build-ukrainian-volprobe:\n)(?:    #[^\n]*\n)?    if: [^\n]*\n", r"\1", text))
-    mutant("реліз без умови тегу", text.replace("    if: startsWith(github.ref, 'refs/tags/v')\n    needs: [checks, build, build-ukrainian, build-gui-flasher]",
-                                                "    needs: [checks, build, build-ukrainian, build-gui-flasher]"))
+    mutant("реліз без умови тегу", text.replace("    if: startsWith(github.ref, 'refs/tags/v')\n    needs: [checks, build, build-ukrainian, build-ukrainian-5w, build-gui-flasher]",
+                                                "    needs: [checks, build, build-ukrainian, build-ukrainian-5w, build-gui-flasher]"))
     mutant("діагностичний .bin у релізі", text.replace('out/RELEASE_NOTES.md out/THIRD_PARTY_NOTICES.md', 'out/RELEASE_NOTES.md out/THIRD_PARTY_NOTICES.md out/openuv380-10w-ukrainian-tadiag.bin'))
     mutant("pip без requirements-cps", text.replace("pip install -r MDUV380_firmware/tools/requirements-cps.txt", "pip install pyinstaller pyusb pyserial libusb cryptography"))
     mutant("GITVERSION завжди", text.replace("if: startsWith(github.ref, 'refs/tags/v')\n        run: |\n          set -euo pipefail\n          FWV=", "run: |\n          set -euo pipefail\n          FWV="))
     mutant("без --verify-tag", text.replace("--verify-tag ", ""))
+    mutant("5 Вт без RADIO", text.replace("RADIO=5w LANGUAGE_UKRAINIAN=1", "LANGUAGE_UKRAINIAN=1"))
+    mutant("5 Вт без одного прапорця", text.replace("RADIO=5w LANGUAGE_UKRAINIAN=1 ENABLE_AES=1", "RADIO=5w LANGUAGE_UKRAINIAN=1"))
+    mutant(".exe без 5 Вт", text.replace('--add-data "openuv380-5w.bin;." \\\n', ""))
+    mutant(".exe без перевірки моделі", text.replace("python fw_model.py 10w openuv380-10w.bin 5w openuv380-5w.bin", "true"))
+    mutant("реліз без 5 Вт", text.replace('"out/openuv380-5w-ukrainian-${GITHUB_REF_NAME}.bin" "out/TYT', '"out/TYT'))
     print("test_r109release: перевірок %d, провалів %d" % (N[0], len(FAILS)))
     return 1 if FAILS else 0
 

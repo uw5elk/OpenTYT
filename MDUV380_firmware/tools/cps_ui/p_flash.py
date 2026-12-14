@@ -1,13 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Розділ «Рація → Прошивка»: донор кодека, файл .bin, ПРОШИТИ, драйвер DFU (Zadig). Логіку перенесено з gui_flasher.py БЕЗ змін."""
+"""Розділ «Рація → Прошивка»: модель рації, донор кодека, файл .bin, ПРОШИТИ, драйвер DFU (Zadig). Логіку перенесено з gui_flasher.py.
+
+R144-5W: модель (5 Вт / 10 Вт Plus) вибирається щоразу вручну, типового вибору нема і між запусками він не зберігається. .bin будь-якого
+походження перед прошиванням звіряється з вибором (fw_model.py)."""
 import configparser
 import os
 import time
+import tkinter as tk
 import webbrowser
 from tkinter import ttk, filedialog, messagebox
 
 import opengd77_stm32_firmware_loader as loader
 import dmr_reboot_dfu as reboot
+import fw_model as fwm
 import gui_theme as gt
 
 from .common import CONFIG_FILENAME, ZADIG_URL, find_bundled_firmware, load_usb_backend, read_config
@@ -18,6 +23,11 @@ try:
 except ImportError:
     serial = None
 
+NO_MODEL = "-"        # значення перемикача, доки нічого не вибрано (порожній рядок ttk малював би як «проміжний» стан)
+CALIBRATION_REMINDER = ("Якщо раніше в цій рації стояла прошивка іншої моделі (5 Вт або 10 Вт Plus), перед передачею зробіть "
+                        "заводське скидання калібрування: Меню → Налаштування → Калібрування, сторінка заводського скидання "
+                        "(SK2 + ▲/▼), тоді SK2 + зелена. SK1 при цьому не тримати.")
+
 
 class FlashPanel(Panel):
     key = "flash"
@@ -27,9 +37,25 @@ class FlashPanel(Panel):
         super().__init__(parent, shell)
         self.backend = load_usb_backend()
         self.donor_path = self._load_saved_donor()
-        self.firmware_path = find_bundled_firmware()
+        self.manual_path = None                                  # .bin, обраний вручну; None -- вбудований за моделлю
+        self.model_var = tk.StringVar(self, value=NO_MODEL)      # не зберігається: щоразу вибирати заново
 
         self.header("Прошивка", "Рація може бути і в звичайному режимі (тоді її буде переведено в DFU автоматично), і вже в DFU.")
+
+        model_frame = ttk.LabelFrame(self, text="Модель рації (обов'язково)")
+        model_frame.pack(fill="x", padx=12, pady=6)
+        row = ttk.Frame(model_frame)
+        row.pack(anchor="w", padx=8, pady=(6, 2))
+        self.model_buttons = {}
+        for model in fwm.MODELS:
+            btn = ttk.Radiobutton(row, text=fwm.CHOICE_LABELS[model], value=model, variable=self.model_var,
+                                  command=self._refresh_firmware_label)
+            btn.pack(side="left", padx=(0, 16))
+            self.reg(btn, radio=False)
+            self.model_buttons[model] = btn
+        ttk.Label(model_frame, wraplength=560, justify="left", foreground=gt.P["muted"],
+                  text=("Прошивка іншої моделі небезпечна: переставлені піни підсвітки й перемикача підсилювача. "
+                        "Модель не визначається з рації -- перевірте її самі.")).pack(anchor="w", padx=8, pady=(0, 8))
 
         donor_frame = ttk.LabelFrame(self, text="Донор кодека AMBE (файл MD9600 V5)")
         donor_frame.pack(fill="x", padx=12, pady=6)
@@ -46,8 +72,11 @@ class FlashPanel(Panel):
         self.firmware_label = ttk.Label(fw_frame, text="", wraplength=560, justify="left")
         self.firmware_label.pack(anchor="w", padx=8, pady=(6, 2))
         self.fw_btn = ttk.Button(fw_frame, text="Обрати файл прошивки...", command=self._pick_firmware)
-        self.fw_btn.pack(anchor="w", padx=8, pady=(0, 8))
+        self.fw_btn.pack(side="left", padx=8, pady=(0, 8))
         self.reg(self.fw_btn, radio=False)
+        self.bundled_btn = ttk.Button(fw_frame, text="Взяти вбудовану", command=self._use_bundled)
+        self.bundled_btn.pack(side="left", pady=(0, 8))
+        self.reg(self.bundled_btn, radio=False)
 
         action = ttk.Frame(self)
         action.pack(fill="x", padx=12, pady=6)
@@ -118,20 +147,54 @@ class FlashPanel(Panel):
 
     # --- прошивка (файл) ----------------------------------------------------
 
+    def selected_model(self):
+        """«5w», «10w» або None, якщо ще нічого не вибрано."""
+        model = self.model_var.get()
+        return model if model in fwm.MODELS else None
+
+    def current_firmware(self):
+        """Файл, який буде прошито: обраний вручну, інакше вбудований для вибраної моделі."""
+        return self.manual_path or find_bundled_firmware(self.selected_model())
+
     def _pick_firmware(self):
         path = filedialog.askopenfilename(title="Обери файл прошивки (.bin)", filetypes=[("Файл прошивки", "*.bin"), ("Усі файли", "*.*")])
         if not path:
             return
-        self.firmware_path = path
+        self.manual_path = path
+        self._refresh_firmware_label()
+
+    def _use_bundled(self):
+        self.manual_path = None
         self._refresh_firmware_label()
 
     def _refresh_firmware_label(self):
-        if self.firmware_path:
-            name = os.path.basename(self.firmware_path)
-            bundled = " (вбудована)" if self.firmware_path == find_bundled_firmware() else ""
-            self.firmware_label.config(text="Прошивка: " + name + bundled, foreground=gt.P["ok"])
-        else:
-            self.firmware_label.config(text="Файл прошивки не знайдено -- обери вручну.", foreground=gt.P["err"])
+        model = self.selected_model()
+        path = self.current_firmware()
+        if not path:
+            if model is None:
+                self.firmware_label.config(text="Прошивка: спершу оберіть модель рації.", foreground=gt.P["warn"])
+            else:
+                self.firmware_label.config(text="Вбудованої прошивки для «%s» нема -- обери файл вручну." % fwm.CHOICE_LABELS[model],
+                                           foreground=gt.P["err"])
+            return
+        if not self.manual_path:
+            self.firmware_label.config(text="Прошивка: %s (вбудована, %s)" % (os.path.basename(path), fwm.NAMES[model]),
+                                       foreground=gt.P["ok"])
+            return
+        try:
+            data = self._read_firmware(path)
+        except OSError:
+            self.firmware_label.config(text="Прошивка: %s -- файл не читається." % os.path.basename(path), foreground=gt.P["err"])
+            return
+        text = "Прошивка: %s (обрано вручну; за вмістом: %s)" % (os.path.basename(path), fwm.describe(data))
+        status = fwm.check(model, data)
+        color = gt.P["ok"] if status == fwm.OK else (gt.P["err"] if status == fwm.WRONG else gt.P["warn"])
+        self.firmware_label.config(text=text, foreground=color)
+
+    @staticmethod
+    def _read_firmware(path):
+        with open(path, "rb") as f:
+            return f.read()
 
     # --- сама прошивка (у фоновому потоці) ------------------------------------
 
@@ -139,8 +202,38 @@ class FlashPanel(Panel):
         if self.shell.busy:
             return
 
-        if not self.firmware_path or not os.path.isfile(self.firmware_path):
+        model = self.selected_model()
+        if model is None:
+            messagebox.showerror("Не обрано модель", "Спершу оберіть модель рації: «5 Вт» або «10 Вт (Plus)».\n\nНічого не прошито.")
+            return
+
+        path = self.current_firmware()
+        if not path or not os.path.isfile(path):
             messagebox.showerror("Немає прошивки", "Спершу оберіть файл прошивки.")
+            return
+
+        try:
+            data = self._read_firmware(path)
+        except OSError as e:
+            messagebox.showerror("Немає прошивки", "Файл прошивки не читається: {}".format(e))
+            return
+
+        status = fwm.check(model, data)
+        if status == fwm.WRONG:
+            self.shell.log("!!! Відмова: %s зібрано не для %s (%s). Нічого не прошито." % (os.path.basename(path), fwm.NAMES[model], fwm.describe(data)))
+            messagebox.showerror(
+                "Не та модель",
+                "Вибрано: {}.\nФайл {} зібрано для: {}.\n\nЦей файл у таку рацію не прошивається. Нічого не прошито.".format(
+                    fwm.NAMES[model], os.path.basename(path), fwm.describe(data)),
+            )
+            return
+        if status == fwm.UNKNOWN and not messagebox.askyesno(
+            "Модель прошивки невідома",
+            "У файлі {} немає ознаки моделі рації, тому перевірити його неможливо.\n\n"
+            "Прошивка не тієї моделі небезпечна для рації.\n\n"
+            "Ви впевнені, що цей файл саме для {}, і хочете його прошити?".format(os.path.basename(path), fwm.NAMES[model]),
+            icon="warning", default="no",
+        ):
             return
 
         if not self.donor_path:
@@ -153,13 +246,15 @@ class FlashPanel(Panel):
 
         if not messagebox.askokcancel(
             "Прошити рацію?",
+            "Модель: {}\nФайл: {}\n\n"
             "Переконайся, що USB-кабель підключено, а рація увімкнена.\n\n"
             "Прошивка займе приблизно хвилину. Не від'єднуй кабель, поки не "
-            "з'явиться повідомлення \"Готово\".",
+            "з'явиться повідомлення \"Готово\".".format(fwm.NAMES[model], os.path.basename(path)),
         ):
             return
 
-        self.shell.log("Починаю прошивку: " + os.path.basename(self.firmware_path))
+        self._job_path = path      # прошивається саме той файл, який щойно перевірено й названо в підтвердженні
+        self.shell.log("Починаю прошивку (%s): %s" % (fwm.NAMES[model], os.path.basename(path)))
         self.shell.run_task(self._flash_worker, "Прошиваю...", on_done=self._on_flash_finished, ok_status=None, reconnect_ms=4000)
 
     def _connect_kwargs(self):
@@ -216,7 +311,7 @@ class FlashPanel(Panel):
                     pct = int(offset * 100 / size) if size else 0
                     self.shell.post_progress(pct)
 
-                loader.patch_and_download_firmware(self.firmware_path, None, loader.FWPlatformOutput.MD_UV380, progress_cb)
+                loader.patch_and_download_firmware(self._job_path, None, loader.FWPlatformOutput.MD_UV380, progress_cb)
                 ok = True
         except SystemExit as e:
             reason = "exit_{}".format(e.code)
@@ -230,7 +325,7 @@ class FlashPanel(Panel):
             self.shell.set_progress(100)
             self.shell.set_status("Готово! Можна від'єднати USB.", "ok")
             self.shell.log("*** Готово.")
-            messagebox.showinfo("Готово", "Прошивку завершено. Можна від'єднати USB і увімкнути рацію звичайним способом.")
+            messagebox.showinfo("Готово", "Прошивку завершено. Можна від'єднати USB і увімкнути рацію звичайним способом.\n\n" + CALIBRATION_REMINDER)
             return
 
         self.shell.set_status("Не вдалося прошити.", "err")

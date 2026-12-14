@@ -193,7 +193,7 @@ def main():
     mk = rd(os.path.join(FW, "Makefile"))
     check("ifeq ($(ENABLE_TONE_REPLY),1)\nDEFS += -DENABLE_TONE_REPLY" in mk, "Г12: прапорець у Makefile")
     yml = rd(os.path.join(os.path.dirname(FW), ".github", "workflows", "build.yml"))
-    runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_TONE_REPLY=1" in l]
+    runs = [l for l in yml.splitlines() if "run: make" in l and "ENABLE_TONE_REPLY=1" in l and " RADIO=5w " not in l]   # R144-5W: рядок 5 Вт -- копія build-ukrainian (прапорці звіряє test_r109release)
     check(len(runs) == 1 and "ENABLE_DUAL_CHANNEL=1" in runs[0], "Г13: ENABLE_TONE_REPLY=1 лише в build-ukrainian (її вбудовує прошивальник): %d" % len(runs))
     sc = rd(os.path.join(FW, "tools", "syntax_check.sh"))
     # R106: після TONE* у списку йдуть SMSF SMSFEN SMSFBARE

@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+import fw_model as fwm
+
 CONFIG_FILENAME = str(Path.home() / ".gd77firmwareloader.ini")
 ZADIG_URL = "https://zadig.akeo.ie/"
 
@@ -48,9 +50,11 @@ def load_usb_backend():
     return None
 
 
-def find_bundled_firmware():
-    """Прошивка, вбудована поруч зі скомпільованим .exe."""
-    matches = sorted(glob.glob(resource_path("openuv380-10w*.bin")))
+def find_bundled_firmware(model):
+    """Прошивка вибраної моделі («5w»/«10w»), вбудована поруч зі скомпільованим .exe. Без вибору моделі -- None (R144-5W)."""
+    if model not in fwm.MODELS:
+        return None
+    matches = sorted(glob.glob(resource_path(fwm.BUNDLED_PATTERNS[model])))
     return matches[0] if matches else None
 
 

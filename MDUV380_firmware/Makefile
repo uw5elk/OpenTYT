@@ -1,7 +1,20 @@
 # Auto-generated Makefile to build OpenGD77 MD-UV390 PLUS 10W firmware
 # (mirrors STM32CubeIDE config MDUV380_10W_PLUS_FW). arm-none-eabi-gcc.
+# R144-5W: модель рації. RADIO=10w (типово) -- MD-UV390 Plus 10W; RADIO=5w -- MD-UV380/390 5 Вт (без
+# PLATFORM_VARIANT_UV380_PLUS_10W: інші піни підсвітки й перемикача PA, інші коефіцієнти калібрування). Кожна модель
+# збирається у СВІЙ каталог, тому об'єкти різних моделей не змішуються.
+RADIO ?= 10w
+ifeq ($(RADIO),10w)
 TARGET   = openuv380-10w
 BUILD    = build
+RADIO_DEFS = -DPLATFORM_VARIANT_UV380_PLUS_10W
+else ifeq ($(RADIO),5w)
+TARGET   = openuv380-5w
+BUILD    = build-5w
+RADIO_DEFS =
+else
+$(error RADIO=$(RADIO): невідома модель рації, дозволено лише RADIO=10w (типово) або RADIO=5w)
+endif
 CROSS    = arm-none-eabi-
 CC       = $(CROSS)gcc
 OBJCOPY  = $(CROSS)objcopy
@@ -10,7 +23,7 @@ SIZE     = $(CROSS)size
 CPU   = -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 ENABLE_AES ?= 0
 GITVERSION := $(shell git rev-parse --short HEAD 2>/dev/null || echo UNKNOWN)
-DEFS  = -DGITVERSION=$(GITVERSION) -DUSE_HAL_DRIVER -DSTM32F405xx -DPLATFORM_MDUV380 -DPLATFORM_VARIANT_UV380_PLUS_10W -DNDEBUG
+DEFS  = -DGITVERSION=$(GITVERSION) -DUSE_HAL_DRIVER -DSTM32F405xx -DPLATFORM_MDUV380 $(RADIO_DEFS) -DNDEBUG
 INCS  = -I. -ICore/Inc \
         -IDrivers/CMSIS/Device/ST/STM32F4xx/Include -IDrivers/CMSIS/Include \
         -IDrivers/STM32F4xx_HAL_Driver/Inc -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \

@@ -24,8 +24,8 @@ GCCV=$($CC --version 2>/dev/null | head -1 | sed 's/^[^)]*) *//')
 
 if [ "$MODE" != "--no-build" ]; then
     export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1700000000}
-    make clean >/dev/null 2>&1
-    make -j"$(nproc 2>/dev/null || echo 2)" GITVERSION=x >"$HERE/check_default_build.log" 2>&1 || {
+    make RADIO=10w clean >/dev/null 2>&1
+    make -j"$(nproc 2>/dev/null || echo 2)" RADIO=10w GITVERSION=x >"$HERE/check_default_build.log" 2>&1 || {
         echo "check_default_build: збірка не вдалась (див. $HERE/check_default_build.log)"; exit 3; }
     rm -f check_default_build.log
 fi

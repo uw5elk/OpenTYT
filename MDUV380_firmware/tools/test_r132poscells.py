@@ -491,7 +491,8 @@ def main():
     mk = rd(os.path.join(FW, "Makefile"))
     check(re.search(r"ifeq \(\$\(ENABLE_POS_CELLS\),1\)\s*\n\s*DEFS \+= -DENABLE_POS_CELLS", mk) is not None, "П10: Makefile -- ENABLE_POS_CELLS")
     yml = rd(os.path.join(REPO, ".github", "workflows", "build.yml"))
-    check(len(re.findall(r"ENABLE_POS_CELLS=1", yml)) == 1, "П10: build.yml -- ENABLE_POS_CELLS=1 рівно в одному job (build-ukrainian)")
+    check(len([l for l in yml.splitlines() if "ENABLE_POS_CELLS=1" in l and " RADIO=5w " not in l]) == 1,   # R144-5W: рядок 5 Вт -- копія build-ukrainian (прапорці звіряє test_r109release)
+          "П10: build.yml -- ENABLE_POS_CELLS=1 рівно в одному job (build-ukrainian)")
     sy = rd(os.path.join(HERE, "syntax_check.sh"))
     check(re.search(r"CONFIGS=\(.* POSCELLS POSCELLSEN POSCELLSBARE[ )]", sy) is not None, "П10: syntax_check -- POSCELLS/POSCELLSEN/POSCELLSBARE")
     la, lo, w1, w2, blk = sc["migr"]

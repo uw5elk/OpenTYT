@@ -398,7 +398,7 @@ UA = open(os.path.join(INC, "user_interface", "languages", "ukrainian.h"), "rb")
 m = re.search(r'^\.scan_reject\s*=\s*"([^"]*)"', UA, re.M)
 check(m is not None and m.group(1) == "Відсів шуму" and len(m.group(1)) + 1 + 3 <= 16, "С9: ukrainian.h (cp1251) .scan_reject = «Відсів шуму», з «:Off» <= 16")
 YML = rd(os.path.join(ROOT, ".github", "workflows", "build.yml"))
-lines = [l for l in YML.splitlines() if "ENABLE_FAST_SCAN" in l]
+lines = [l for l in YML.splitlines() if "ENABLE_FAST_SCAN" in l and " RADIO=5w " not in l]   # R144-5W: рядок 5 Вт -- копія build-ukrainian (прапорці звіряє test_r109release)
 check(len(lines) == 1 and "LANGUAGE_UKRAINIAN=1" in lines[0] and "ENABLE_TONE_DEV_FIX=1" in lines[0], "С10: ENABLE_FAST_SCAN=1 лише в рядку build-ukrainian: %d рядків" % len(lines))
 SC = rd(os.path.join(HERE, "syntax_check.sh"))
 check('DEFS_FASTSCAN=("${DEFS_TONEDEV[@]}" -DENABLE_FAST_SCAN)' in SC and 'DEFS_FASTSCANEN=("${DEFS_ENDATA[@]}" -DENABLE_FAST_SCAN)' in SC and

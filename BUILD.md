@@ -6,7 +6,10 @@
 
 Цей реліз включає апаратні виправлення для 10W Plus: сигнали керування екраном/підсвіткою та PA
 переставлені місцями порівняно з 5W-раціями, а новіші виробничі партії мають LCD з низькою
-яскравістю — усе це враховує ціль 10W_PLUS. **НЕ прошивай 5W-збірку в 10W-рацію.**
+яскравістю — усе це враховує ціль 10W_PLUS. **НЕ прошивай 5W-збірку в 10W-рацію і 10W-збірку в 5W-рацію.**
+
+Для **MD-UV390 5 Вт** є окрема збірка: `make RADIO=5w` (без `PLATFORM_VARIANT_UV380_PLUS_10W`, результат —
+`build-5w/openuv380-5w.bin`; CI — job `build-ukrainian-5w`). На залізі вона не перевірена.
 
 ## Найпростіший спосіб для тестерів (Windows, один .exe)
 
@@ -79,6 +82,7 @@ python3 MDUV380_firmware/tools/verify_codec_donor.py <donor.bin>     # виво�
 cd MDUV380_firmware
 make -j$(nproc)                 # типова (базовий образ форку); або: make ENABLE_AES=1
 # -> build/openuv380-10w.bin  (~806 КБ: код + зарезервована область кодека)
+make -j$(nproc) RADIO=5w        # MD-UV390 5 Вт -> build-5w/openuv380-5w.bin
 ```
 `Makefile` дублює конфігурацію релізу CubeIDE `MDUV380_10W_PLUS_FW` (-Os, `-mcpu=cortex-m4
 -mfpu=fpv4-sp-d16 -mfloat-abi=hard`, визначення `USE_HAL_DRIVER STM32F405xx PLATFORM_MDUV380
@@ -106,7 +110,7 @@ CI (`.github/workflows/build.yml`) робить те саме для `ENABLE_AES
 **На кожен пуш** CI збирає лише три набори прошивки: основну `build-ukrainian`, контрольну без прапорців (`build`, `ENABLE_AES=0`) і мовну перевірку
 (`build`, `ENABLE_AES=1`: англійська з AES — ловить поломку полів, що мусять стояти під `LANGUAGE_BUILD_UKRAINIAN`), плюс перевірки й тести (`checks`)
 і `.exe` CPS (`build-gui-flasher`, лише для `main` і тегів). **Діагностичні набори** (`aes-mi`, `aes-diag`, `ukrainian-diag`, `volprobe`, `tadiag`,
-`roam-diag`, `roam`) збираються лише вручну: GitHub → Actions → «Build MD-UV390 10W firmware» → Run workflow (запускати з гілки `main`) → поле `diag`
+`roam-diag`, `roam`) збираються лише вручну: GitHub → Actions → «Build MD-UV390 firmware (10W і 5W)» → Run workflow (запускати з гілки `main`) → поле `diag`
 (`all` — усі). У реліз вони не потрапляють.
 
 **Реліз за тегом.** Тег `v<M>.<m>.<p>` (наприклад `v1.0.0`) — стабільний реліз; `v<M>.<m>.<p>-rc<N>` (наприклад `v1.0.0-rc1`) — кандидат, позначається
@@ -116,7 +120,7 @@ prerelease. Інші форми `v*` job `release` відхиляє. Тег ст
 cd ~/OpenGD77-AES256 && git checkout main && git pull --ff-only && git tag v1.0.0-rc1 && git push origin v1.0.0-rc1
 ```
 
-У релізі лише: `openuv380-10w-ukrainian-<тег>.bin`, `TYT.MD-UV390UKR.exe`, `RELEASE_NOTES.md`, `THIRD_PARTY_NOTICES.md`. Версія з тегу потрапляє в «Про прошивку»
+У релізі лише: `openuv380-10w-ukrainian-<тег>.bin`, `openuv380-5w-ukrainian-<тег>.bin`, `TYT.MD-UV390UKR.exe`, `RELEASE_NOTES.md`, `THIRD_PARTY_NOTICES.md`. Версія з тегу потрапляє в «Про прошивку»
 (`GITVERSION`: `v1.0.0` → `1.0.0`, `v1.0.0-rc1` → `1.0.0r1`; екран показує 7 символів) і у вікно та властивості `.exe` (повний тег). Без тегу версія — коротка sha,
 як і раніше. Проміжний реліз `ci-<тег>` (prerelease) створюється самим CI й чиститься автоматично (лишається 5 найновіших `ci-*`).
 
