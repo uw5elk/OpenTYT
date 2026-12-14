@@ -225,6 +225,10 @@ endif
 ifeq ($(ENABLE_SAT_TONE_SYNC),1)
 DEFS += -DENABLE_SAT_TONE_SYNC
 endif
+# R147: прольоти супутників з максимальним кутом нижче 10° не показуються. Без прапорця збірка не змінюється.
+ifeq ($(ENABLE_SAT_MIN_ELEVATION),1)
+DEFS += -DENABLE_SAT_MIN_ELEVATION
+endif
 
 # R2/R3 (2026-10-09/10), ТИМЧАСОВО: діагностичний екран «APRS проба» (Опції рації, останній
 # пункт): прийом APRS з I2S від HR-C6000 -- демодулятор AFSK 1200 + AX.25, лічильники кадрів для

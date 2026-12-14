@@ -91,6 +91,13 @@ static uint32_t menuSatelliteScreenNextUpdateTime;
 static char azelBuffer[SCREEN_LINE_BUFFER_SIZE];
 static uint32_t numSatellitesLoaded;
 static predictionStateMachineData_t currentPrediction;
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+#define SATELLITE_MIN_PASS_ELEVATION   10              // R147: прольоти з меншим максимальним кутом не показуються (градуси)
+#define SATELLITE_EMPTY_RETRY_SECS     (60 * 60)       // R147: супутник без жодного прольоту перераховується раз на годину
+// R147: LOS останнього відкинутого прольоту супутника, що рахується зараз (0 -- відкинутих не було). Наступний пошук -- після нього, інакше зациклився б.
+// Одна змінна, а не масив: супутник рахується до PREDICTION_RESULT_LIMIT, і лише тоді береться наступний; там і при вході на екран вона скидається.
+static time_t_custom lowPassLOS = 0;
+#endif
 static int currentlyDisplayedListPosition = 0;
 static int predictionsListNumSatellitePassesDisplayed = 0;
 static int rxIntPart;
@@ -118,6 +125,9 @@ menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 
 		currentPrediction.state = PREDICTION_STATE_NONE;
 		currentlyDisplayedListPosition = 0;
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+		lowPassLOS = 0;
+#endif
 
 		if (!hasSelectedSatellite)
 		{
@@ -1255,6 +1265,20 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 		satellite->predictions.isVisible = false;
 	}
 
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+	// R147: у супутника не було жодного прольоту від 10° -- перебудова нижче (лише при numPasses > 0) його не візьме, тож пробуємо знову за годину.
+	// Лише у фоновому обході (усі вже пораховані) і лише для завантажених. Час повтору лежить у satellitePassDuration (AOS і LOS нульові: «не видно»).
+	if ((numTotalSatellitesPredicted == numSatellitesLoaded) && (satelliteIndex < numSatellitesLoaded) && (satellite->predictions.numPasses == 0) &&
+			(satellite->predictions.passes[0].valid == PREDICTION_RESULT_LIMIT) && (uiDataGlobal.dateTimeSecs > satellite->predictions.passes[0].satellitePassDuration))
+	{
+		memset(&satellite->predictions.passes[0], 0x00, sizeof(satellitePass_t));
+		satellite->predictions.isPredicting = true;
+		numTotalSatellitesPredicted--;
+		currentlyDisplayedListPosition = 0;
+		lowPassLOS = 0;
+	}
+#endif
+
 	// Force rebuilding of the prediction if the the time is after the LOS of the first predicted pass
 	if ((satellite->predictions.numPasses > 0) && (uiDataGlobal.dateTimeSecs > satellite->predictions.passes[0].satelliteLOS) && !satellite->predictions.isPredicting)
 	{
@@ -1296,6 +1320,9 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 		satellite->predictions.isPredicting = true;
 		numTotalSatellitesPredicted--;
 		currentlyDisplayedListPosition = 0;// Reset the list position, as there may be less satellites after the passes for this satellite are re-calculated
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+		lowPassLOS = 0;// R147: перебудова цього супутника починається з чистого стану
+#endif
 	}
 
 	if (satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].valid == PREDICTION_RESULT_NONE)
@@ -1321,6 +1348,13 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 				satellite->predictions.passes[satellite->predictions.numPassBeingPredicted - 1].satellitePassDuration + 30 * 60;// 30 minutes after the last pass
 		}
 
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+		if ((lowPassLOS != 0) && (predictionStartTime < (lowPassLOS + 30 * 60)))
+		{
+			predictionStartTime = lowPassLOS + 30 * 60;// R147: відкинутий проліт не збережено -- шукати після нього
+		}
+#endif
+
 		if ((currentPrediction.state == PREDICTION_STATE_NONE))
 		{
 			currentPrediction.state = PREDICTION_STATE_INIT_AOS;// Start the prediction
@@ -1336,6 +1370,16 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 			case PREDICTION_STATE_COMPLETE:
 				if (satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].satelliteAOS != 0)
 				{
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+					// R147: низький проліт не зберігається (numPasses і numPassBeingPredicted не міняються, valid = NONE)
+					if ((int16_t)satelliteGetMaximumElevation(satellite, satellite->predictions.numPassBeingPredicted) < SATELLITE_MIN_PASS_ELEVATION)
+					{
+						lowPassLOS = satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].satelliteLOS;
+						memset(&satellite->predictions.passes[satellite->predictions.numPassBeingPredicted], 0x00, sizeof(satellitePass_t));
+						currentPrediction.state = PREDICTION_STATE_NONE;
+						break;
+					}
+#endif
 
 					satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].valid = PREDICTION_RESULT_OK;
 					satellite->predictions.numPasses++;
@@ -1354,6 +1398,9 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 						satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].valid = PREDICTION_RESULT_LIMIT;
 						currentPrediction.state = PREDICTION_STATE_NONE;// Start the prediction
 						satellite->predictions.isPredicting = false;
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+						lowPassLOS = 0;
+#endif
 					}
 				}
 				currentPrediction.state = PREDICTION_STATE_NONE;// Start the prediction
@@ -1365,6 +1412,15 @@ static bool calculatePredictionsForSatelliteIndex(int satelliteIndex)
 				satellite->predictions.passes[satellite->predictions.numPassBeingPredicted].valid = PREDICTION_RESULT_LIMIT;
 				currentPrediction.state = PREDICTION_STATE_NONE;// Start the prediction
 				satellite->predictions.isPredicting = false;
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+				lowPassLOS = 0;// R147: супутник пораховано
+				if (satellite->predictions.numPasses == 0)
+				{
+					satellite->predictions.passes[0].satelliteAOS = 0;
+					satellite->predictions.passes[0].satelliteLOS = 0;
+					satellite->predictions.passes[0].satellitePassDuration = uiDataGlobal.dateTimeSecs + SATELLITE_EMPTY_RETRY_SECS;
+				}
+#endif
 				//clockManagerSetRunMode(kAPP_PowerModeRun, CLOCK_MANAGER_SPEED_RUN);
 				findSelectedPass = false;
 				return true;
@@ -1433,6 +1489,9 @@ void menuSatelliteScreenClearPredictions(bool reloadKeps)
 {
 	numTotalSatellitesPredicted = 0;
 	currentlyDisplayedListPosition = 0; //reset the list display position if the predictions have been cleared.
+#if defined(ENABLE_SAT_MIN_ELEVATION)
+	lowPassLOS = 0;
+#endif
 
 	for(int s = 0; s < NUM_SATELLITES; s++)
 	{
