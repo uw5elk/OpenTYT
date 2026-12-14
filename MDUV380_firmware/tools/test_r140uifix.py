@@ -5,7 +5,7 @@
   Б1  блок 21: байт [3] 1..180 -- хвилини, 255 -- «Вимк», 0 і 181..254 -- старий індекс [2] (5/10/15/30/60) -- СПРАВЖНІЙ dmr_ta_pos.c;
   Б2  «Вимк» не озброює TA-позицію: «APRS» -- без TA, «Обидва» -- лише текст, задана «Локація» це не обходить;
   Р1  редактор координат -- СПРАВЖНІ uiPosCells.c і menuAprsSettings.c (tests/test_pos_cells_ui.c) та мутанти;
-  П1  плитки: ▲/▼ між рядами на 13 пунктах -- СПРАВЖНЯ menuGridRowStep();
+  П1  плитки: ▲/▼ колонками на 13 пунктах (R146-GRIDNAV замінив ряди) -- СПРАВЖНЯ menuGridColumnStep();
   П2  валкодер: макроси KNOB_LIST_* з прапорцем і без; перелік екранів і станів, де він гортає;
   П3  без ENABLE_MENU_GRID змінені екрани препроцесуються так само, як у базі R139 (потрібна історія git);
   Ц1  кольори плиток.
@@ -172,28 +172,28 @@ def test_editor():
 
 
 # ---------------------------------------------------------------- П1..П3: навігація
-def row_step(header):
+def col_step(header):
     prog = ("#include <stdio.h>\n#include <stdint.h>\n" + header.replace("void uiUtilityRenderMenuStatus(void);", "") +
-            "\nint main(void){ for (int i = 0; i < 13; i++) printf(\"%d:%d,%d \", i, menuGridRowStep(i, 13, -1), menuGridRowStep(i, 13, 1)); return 0; }\n")
+            "\nint main(void){ for (int i = 0; i < 13; i++) printf(\"%d:%d,%d \", i, menuGridColumnStep(i, 13, -1), menuGridColumnStep(i, 13, 1)); return 0; }\n")
     out = r139.run_c(prog, r139.GRID_FLAGS)
     return None if out is None else {int(p.split(":")[0]): tuple(int(v) for v in p.split(":")[1].split(",")) for p in out.split()}
 
 
-# індекс: (▲, ▼); ряди 0-3, 4-7, 8-11, 12
-ROWS13 = {0: (12, 4), 1: (12, 5), 2: (12, 6), 3: (12, 7), 4: (0, 8), 5: (1, 9), 6: (2, 10), 7: (3, 11),
-          8: (4, 12), 9: (5, 12), 10: (6, 12), 11: (7, 12), 12: (8, 0)}
+# індекс: (▲, ▼); порядок ▼ -- 0,4,1,5,2,6,3,7 | 8,12,9,10,11 (R146-GRIDNAV)
+COLS13 = {0: (11, 4), 1: (4, 5), 2: (5, 6), 3: (6, 7), 4: (0, 1), 5: (1, 2), 6: (2, 3), 7: (3, 8),
+          8: (7, 12), 9: (12, 10), 10: (9, 11), 11: (10, 0), 12: (8, 9)}
 
 
 def test_grid_nav():
     h = rd(os.path.join(INC, "user_interface", "menu_grid.h"))
-    check(row_step(h) == ROWS13, "П1: ▲/▼ на 13 пунктах (▼: 5-й -> 9-й, 10-й -> 13-й, 13-й -> 1-й): %s" % row_step(h))
-    for name, a, z in (("без кола", "((index / MENU_GRID_COLUMNS) + dir + rows) % rows", "((index / MENU_GRID_COLUMNS) + dir)"),
-                       ("неповний ряд -- на перший", "(numItems - 1);\n}", "0;\n}")):
-        check(row_step(mutate(h, a, z)) != ROWS13, "П1: мутант «%s» ловиться" % name)
+    check(col_step(h) == COLS13, "П1: ▲/▼ на 13 пунктах (колонками, R146): %s" % col_step(h))
+    for name, a, z in (("по рядах", "((cell % MENU_GRID_COLUMNS) * MENU_GRID_ROWS) + (cell / MENU_GRID_COLUMNS)", "cell"),
+                       ("без кола", "(pos + dir + slots) % slots", "(pos + dir + slots) % MENU_GRID_PER_PAGE")):
+        check(col_step(mutate(h, a, z)) != COLS13, "П1: мутант «%s» ловиться" % name)
     dl = rd(os.path.join(UI, "menuDisplayMenuList.c"))
     fn = r139.function_text(dl, "static void handleEvent(uiEvent_t *ev)\n{")
-    check("menuGridRowStep(" in fn and "MENU_MAIN_MENU" in fn and "KNOB_LIST_DOWN(ev->keys)" in fn and "KNOB_LIST_UP(ev->keys)" in fn,
-          "П1: у плитках ▲/▼ -- між рядами, валкодер -- по пунктах")
+    check("menuGridColumnStep(" in fn and "MENU_MAIN_MENU" in fn and "KNOB_LIST_DOWN(ev->keys)" in fn and "KNOB_LIST_UP(ev->keys)" in fn,
+          "П1: у плитках ▲/▼ -- колонками, валкодер -- по пунктах")
 
 
 # файл -> кількість пар KNOB_LIST_DOWN*/UP* (по одній на стан списку)

@@ -64,15 +64,23 @@ static inline int menuGridCellOf(int index)
 	return index % MENU_GRID_PER_PAGE;
 }
 
-/* R140: ▲ (dir = -1) / ▼ (dir = 1) -- між рядами по 4, наскрізно по сторінках, у тій самій колонці, по колу; якщо в цільовому (неповному
- * останньому) ряду колонки нема -- останній пункт. */
-static inline int menuGridRowStep(int index, int numItems, int dir)
+/* R146-GRIDNAV: ▲ (dir = -1) / ▼ (dir = 1) -- змійкою по колонках: на сторінці комірки 0, 4, 1, 5, 2, 6, 3, 7 (колонка згори вниз, тоді
+ * наступна), після останньої -- наступна сторінка, по колу. Комірки, яких на неповній сторінці нема, пропускаються. numItems > 0.
+ * pos -- номер комірки в цьому порядку, наскрізно по сторінках; target -- індекс пункту в тій комірці. */
+static inline int menuGridColumnStep(int index, int numItems, int dir)
 {
-	int rows = (numItems + MENU_GRID_COLUMNS - 1) / MENU_GRID_COLUMNS;
-	int row = ((index / MENU_GRID_COLUMNS) + dir + rows) % rows;
-	int target = (row * MENU_GRID_COLUMNS) + (index % MENU_GRID_COLUMNS);
+	int slots = menuGridPageCount(numItems) * MENU_GRID_PER_PAGE;
+	int cell = menuGridCellOf(index);
+	int pos = (menuGridPageOf(index) * MENU_GRID_PER_PAGE) + ((cell % MENU_GRID_COLUMNS) * MENU_GRID_ROWS) + (cell / MENU_GRID_COLUMNS);
+	int target;
 
-	return (target < numItems) ? target : (numItems - 1);
+	do
+	{
+		pos = (pos + dir + slots) % slots;
+		target = (menuGridPageOf(pos) * MENU_GRID_PER_PAGE) + ((menuGridCellOf(pos) % MENU_GRID_ROWS) * MENU_GRID_COLUMNS) + (menuGridCellOf(pos) / MENU_GRID_ROWS);
+	} while (target >= numItems);
+
+	return target;
 }
 
 static inline int menuGridCellX(int cell)

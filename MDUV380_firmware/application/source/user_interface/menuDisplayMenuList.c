@@ -467,11 +467,11 @@ static void handleEvent(uiEvent_t *ev)
 	}
 
 #if defined(MENU_GRID_ENABLED)
-	// R140: у плитках ▲/▼ -- між рядами (та сама колонка), а валкодер (нижче) -- по пунктах
+	// R146: у плитках ▲/▼ -- змійкою по колонках (menu_grid.h), а валкодер (нижче) -- по рядах, по одному пункту
 	if ((menuSystemGetCurrentMenuNumber() == MENU_MAIN_MENU) && (menuDataGlobal.numItems > 0) &&
 			(KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_UP)))
 	{
-		menuDataGlobal.currentItemIndex = menuGridRowStep(menuDataGlobal.currentItemIndex, menuDataGlobal.numItems, (KEYCHECK_PRESS(ev->keys, KEY_DOWN) ? 1 : -1));
+		menuDataGlobal.currentItemIndex = menuGridColumnStep(menuDataGlobal.currentItemIndex, menuDataGlobal.numItems, (KEYCHECK_PRESS(ev->keys, KEY_DOWN) ? 1 : -1));
 		updateScreen(false);
 		menuDisplayListExitCode |= MENU_STATUS_LIST_TYPE;
 	}

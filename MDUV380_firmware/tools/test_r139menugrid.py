@@ -97,8 +97,8 @@ def test_m2_wrap():
     dl = rd(os.path.join(UI, "menuDisplayMenuList.c"))
     h = function_text(dl, "static void handleEvent(uiEvent_t *ev)\n{")
     check("menuSystemMenuIncrement(" in h and "menuSystemMenuDecrement(" in h and "KNOB_LIST_DOWN(ev->keys)" in h and "KNOB_LIST_UP(ev->keys)" in h and
-          re.search(r"#if defined\(MENU_GRID_ENABLED\).*?MENU_MAIN_MENU.*?menuGridRowStep\(.*?#endif", h, re.S) is not None,
-          "М2: R140: валкодер -- по пунктах (Increment/Decrement), ▲/▼ у плитках -- між рядами (під MENU_GRID_ENABLED)")
+          re.search(r"#if defined\(MENU_GRID_ENABLED\).*?MENU_MAIN_MENU.*?menuGridColumnStep\(.*?#endif", h, re.S) is not None,
+          "М2: R140: валкодер -- по пунктах (Increment/Decrement), ▲/▼ у плитках -- колонками (R146, під MENU_GRID_ENABLED)")
 
 
 def test_m3_names():
