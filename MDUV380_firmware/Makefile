@@ -229,6 +229,11 @@ endif
 ifeq ($(ENABLE_SAT_MIN_ELEVATION),1)
 DEFS += -DENABLE_SAT_MIN_ELEVATION
 endif
+# R148-SATUI: новий вигляд чотирьох екранів супутників (список, радар, проліт, головний), відлік і короткий сигнал на LOS
+# (menuSatelliteScreen.c, functions/satellite_ui.h). Лише кольоровий 160x128 (MD-UV390); без прапорця збірка не змінюється.
+ifeq ($(ENABLE_SAT_UI),1)
+DEFS += -DENABLE_SAT_UI
+endif
 
 # R2/R3 (2026-10-09/10), ТИМЧАСОВО: діагностичний екран «APRS проба» (Опції рації, останній
 # пункт): прийом APRS з I2S від HR-C6000 -- демодулятор AFSK 1200 + AX.25, лічильники кадрів для

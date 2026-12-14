@@ -37,6 +37,12 @@
 #include "interfaces/clockManager.h"
 #include "interfaces/pit.h"
 #include "functions/satellite.h"
+#include "functions/satellite_ui.h"   // R148-SATUI: лише визначення й static inline; SATELLITE_UI_ENABLED -- під ENABLE_SAT_UI
+#if defined(SATELLITE_UI_ENABLED)
+#include "functions/sound.h"
+#include "functions/voicePrompts.h"
+#include <math.h>
+#endif
 #if defined(ENABLE_SAT_TONE_SYNC)
 #include "functions/satellite_tone.h"   // R66D: тон передачі за набором 1/2/3
 #endif
@@ -88,7 +94,9 @@ static struct tm timeAndDate;
 static int displayMode = SATELLITE_SCREEN_ALL_PREDICTIONS_LIST;
 static uint32_t nextCalculationTime = 0;
 static uint32_t menuSatelliteScreenNextUpdateTime;
+#if !defined(SATELLITE_UI_ENABLED)
 static char azelBuffer[SCREEN_LINE_BUFFER_SIZE];
+#endif
 static uint32_t numSatellitesLoaded;
 static predictionStateMachineData_t currentPrediction;
 #if defined(ENABLE_SAT_MIN_ELEVATION)
@@ -100,10 +108,12 @@ static time_t_custom lowPassLOS = 0;
 #endif
 static int currentlyDisplayedListPosition = 0;
 static int predictionsListNumSatellitePassesDisplayed = 0;
+#if !defined(SATELLITE_UI_ENABLED)
 static int rxIntPart;
 static int rxDecPart;
 static int txIntPart;
 static int txDecPart;
+#endif
 static int predictionsListSelectedSatellite;
 static satelliteResults_t currentSatelliteResults;
 static int currentlyPredictingSatellite = 0;
@@ -113,6 +123,1024 @@ static uint32_t nextAlarmBeepTime = 0;
 static bool hasRecalculated;
 static bool hasSelectedSatellite = false;
 satelliteFreq_t currentSatelliteFreqIndex = SATELLITE_VOICE_FREQ;
+
+#if defined(SATELLITE_UI_ENABLED)
+// R148-SATUI: новий вигляд чотирьох екранів супутників (160x128). Клавіші, порядок екранів, будильник і голосові підказки -- як без прапорця.
+// Нових буферів немає: намальований кадр лежить у буфері екрана, періодичне оновлення шле на LCD лише змінені рядки.
+#define SAT_UI_PANEL_RGB      0x18344CU   // залиті панелі й вибраний рядок: фіксовані темні, текст на них білий
+#define SAT_UI_WHITE_RGB      0xFFFFFFU
+#define SAT_UI_RADAR_X        100
+#define SAT_UI_RADAR_Y        64
+#define SAT_UI_RADAR_R        46
+#define SAT_UI_ARC_X          8
+#define SAT_UI_ARC_W          143
+#define SAT_UI_ARC_BASE_Y     100
+#define SAT_UI_ARC_H          50          // 90 градусів
+#define SAT_UI_TRACK_STEP     30          // секунд між точками траєкторії
+#define SAT_UI_TRACK_MAX      64          // відрізків на радарі (довший проліт -- крок більший)
+#define SAT_UI_ARROW_AT       0.7         // стрілка: частка довжини траєкторії на екрані
+
+typedef enum { SAT_UI_GREEN = 0, SAT_UI_YELLOW, SAT_UI_RED, SAT_UI_BLUE, SAT_UI_GREY } satUiAccent_t;
+
+static satUiLosSignal_t satUiLos = { 0, 0 };
+static uint32_t satUiDrawnKey = 0;        // що зараз намальовано (періодичне оновлення: часткове, доки не змінилось)
+static bool satUiTimerRedraw = false;     // перемальовування за часом: озвучку не чіпати
+
+static const uint8_t satUiBellIcon[11] = { 0x08, 0x1C, 0x3E, 0x3E, 0x3E, 0x3E, 0x7F, 0x7F, 0x00, 0x1C, 0x08 };   // 7x11, XBM
+
+static uint32_t satUiRgbOfNative(uint16_t native)
+{
+	uint16_t colour = __builtin_bswap16(native);
+
+	return PLATFORM_COLOUR_FORMAT_TO_RGB888(colour);
+}
+
+static int satUiLuma(uint32_t rgb)        // 0..255
+{
+	return (int)(((((rgb >> 16) & 0xFF) * 3) + (((rgb >> 8) & 0xFF) * 6) + (rgb & 0xFF)) / 10);
+}
+
+static void satUiPlain(void)              // тло й текст теми
+{
+	displayThemeResetToDefault();
+}
+
+static uint16_t satUiThemeBackground(void)
+{
+	uint16_t fg, bg;
+
+	displayThemeResetToDefault();
+	displayGetForegroundAndBackgroundColours(&fg, &bg);
+
+	return bg;
+}
+
+static void satUiOnPanel(uint32_t rgb)
+{
+	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(rgb), displayConvertRGB888ToNative(SAT_UI_PANEL_RGB));
+}
+
+// Акцент: на темній панелі й темному тлі -- яскравий, на світлому тлі -- затемнений (інакше жовтий і зелений не читаються)
+static void satUiAccent(satUiAccent_t accent, bool onPanel)
+{
+	static const uint32_t bright[] = { 0x30D060U, 0xFFC830U, 0xF04838U, 0x30C8F0U, 0x98A0A8U };
+	static const uint32_t dimmed[] = { 0x108038U, 0x986000U, 0xD02818U, 0x0878A8U, 0x606870U };
+
+	if (onPanel)
+	{
+		satUiOnPanel(bright[accent]);
+	}
+	else
+	{
+		uint16_t bg = satUiThemeBackground();
+		uint32_t rgb = ((satUiLuma(satUiRgbOfNative(bg)) > 128) ? dimmed[accent] : bright[accent]);
+
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(rgb), bg);
+	}
+}
+
+static satUiAccent_t satUiElevationAccent(int maxElevation)
+{
+	satUiElevationClass_t c = satUiElevationClass(maxElevation);
+
+	return ((c == SAT_UI_ELEVATION_HIGH) ? SAT_UI_GREEN : ((c == SAT_UI_ELEVATION_MEDIUM) ? SAT_UI_YELLOW : SAT_UI_GREY));
+}
+
+static void satUiPanel(int16_t x, int16_t y, int16_t w, int16_t h)
+{
+	satUiOnPanel(SAT_UI_PANEL_RGB);
+	displayFillRect(x, y, w, h, false);
+	satUiOnPanel(SAT_UI_WHITE_RGB);
+}
+
+static void satUiPush(int16_t startRow, int16_t endRow)
+{
+	if (uiNotificationIsVisible())
+	{
+		displayRender();   // картку сповіщення не затирати
+	}
+	else
+	{
+		displayRenderRows(startRow, endRow);
+	}
+}
+
+static int satUiTextWidth(const char *text, ucFont_t font)
+{
+	return (int)strlen(text) * ((font == FONT_SIZE_3) ? 8 : 6);
+}
+
+static void satUiLocalTime(time_t_custom utc, struct tm *out)
+{
+	time_t_custom t = utc + ((nonVolatileSettings.timezone & 0x80) ? ((nonVolatileSettings.timezone & 0x7F) - 64) * (15 * 60) : 0);
+
+	gmtime_r_Custom(&t, out);
+}
+
+static void satUiHHMM(char *buf, size_t len, time_t_custom utc)
+{
+	struct tm t;
+
+	satUiLocalTime(utc, &t);
+	snprintf(buf, len, "%02u:%02u", t.tm_hour, t.tm_min);
+}
+
+static void satUiTrackPoint(time_t_custom t, int *azimuth, int *elevation)
+{
+	satelliteResults_t results;
+
+	satelliteCalculateForDateTimeSecs(currentActiveSatellite, t, &results, SATELLITE_PREDICTION_LEVEL_TIME_EL_AND_AZ);
+	*azimuth = results.azimuthAsInteger;
+	*elevation = ((results.elevationAsInteger > 0) ? results.elevationAsInteger : 0);
+}
+
+static void satUiThickLine(int x0, int y0, int x1, int y1)
+{
+	bool steep = (abs(y1 - y0) > abs(x1 - x0));
+
+	displayDrawLine(x0, y0, x1, y1, true);
+	displayDrawLine(x0 + (steep ? 1 : 0), y0 + (steep ? 0 : 1), x1 + (steep ? 1 : 0), y1 + (steep ? 0 : 1), true);
+}
+
+// Сигнал на LOS (екрани 2-4). Викликається на кожному тіку, незалежно від перемальовування.
+static void satUiLosTick(void)
+{
+	const satellitePass_t *pass = &currentActiveSatellite->predictions.passes[0];
+
+	if (satUiLosStep(&satUiLos, (displayMode != SATELLITE_SCREEN_ALL_PREDICTIONS_LIST), (int)uiDataGlobal.SatelliteAndAlarmData.currentSatellite,
+			(pass->valid == PREDICTION_RESULT_OK), pass->satelliteAOS, pass->satelliteLOS, uiDataGlobal.dateTimeSecs,
+			(voicePromptsIsPlaying() == false), satelliteVisible))
+	{
+		soundSetMelody(MELODY_ACK_BEEP);
+	}
+}
+
+// ---- 1. Список прольотів ------------------------------------------------------------------------------------------------------
+static void satUiListHeader(const char *title, const char *clock)
+{
+	satUiPanel(0, 0, DISPLAY_SIZE_X, 16);
+
+	if ((satUiTextWidth(title, FONT_SIZE_3) + satUiTextWidth(clock, FONT_SIZE_3) + 4) <= (DISPLAY_SIZE_X - 4))
+	{
+		displayPrintAt(2, 0, title, FONT_SIZE_3);
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(clock, FONT_SIZE_3), 0, clock, FONT_SIZE_3);
+	}
+	else
+	{
+		bool oneLine = ((satUiTextWidth(title, FONT_SIZE_1) + satUiTextWidth(clock, FONT_SIZE_1) + 6) <= (DISPLAY_SIZE_X - 4));
+
+		displayPrintAt(2, (oneLine ? 4 : 0), title, FONT_SIZE_1);
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(clock, FONT_SIZE_1), (oneLine ? 4 : 8), clock, FONT_SIZE_1);
+	}
+}
+
+static void satUiDrawList(bool announceVP)
+{
+	const time_t_custom now = uiDataGlobal.dateTimeSecs;
+	time_t_custom passTime;
+	satelliteData_t *foundSat = NULL;
+	int foundPassNumber;
+	uint32_t pass;
+	int numSatellitesFound = 0;
+	int totalPredictions = 0;
+	int foundSatelliteIndex = -1;
+	uint32_t key = (uint32_t)themeDaytime + 1U;
+	char title[32] = { 0 };
+	char clock[16];
+
+	predictionsListNumSatellitePassesDisplayed = 0;
+	predictionsListSelectedSatellite = 0;
+
+	satUiPlain();
+	displayClearBuf();
+
+	for(int i = 0; i < numSatellitesLoaded; i++)
+	{
+		satelliteDataNative[i].predictions.listDisplayPassSearchStartIndex = 0;
+		totalPredictions += satelliteDataNative[i].predictions.numPasses;
+	}
+
+	while((predictionsListNumSatellitePassesDisplayed < NUM_PASSES_TO_DISPLAY_ON_LIST_SCREEN) && (numSatellitesFound < totalPredictions))
+	{
+		foundPassNumber = -1;
+		passTime = 0xFFFFFFFF;
+		for(int sat = 0; sat < numSatellitesLoaded; sat++)
+		{
+			satelliteData_t *searchingSat = &satelliteDataNative[sat];
+
+			pass = searchingSat->predictions.listDisplayPassSearchStartIndex;
+
+			if ((searchingSat->predictions.passes[pass].valid == PREDICTION_RESULT_OK) && (searchingSat->predictions.passes[pass].satelliteAOS < passTime))
+			{
+				passTime = searchingSat->predictions.passes[pass].satelliteAOS;
+				foundSat = searchingSat;
+				foundSatelliteIndex = sat;
+				foundPassNumber = pass;
+			}
+		}
+
+		if ((foundPassNumber < 0) || (foundSat == NULL))
+		{
+			break;
+		}
+
+		foundSat->predictions.listDisplayPassSearchStartIndex = (foundPassNumber + 1);
+
+		if (numSatellitesFound >= currentlyDisplayedListPosition)
+		{
+			const satellitePass_t *p = &foundSat->predictions.passes[foundPassNumber];
+			const int row = predictionsListNumSatellitePassesDisplayed;
+			const int y = 17 + (18 * row);
+			const bool selected = (row == 0);
+			const bool ongoing = ((now >= p->satelliteAOS) && (now <= p->satelliteLOS));
+			const bool bell = satUiAlarmMatches((uiDataGlobal.SatelliteAndAlarmData.alarmType == ALARM_TYPE_SATELLITE),
+					uiDataGlobal.SatelliteAndAlarmData.alarmTime, p->satelliteAOS, ALARM_OFFSET_SECS);
+			const int maxElevation = (int16_t)satelliteGetMaximumElevation(foundSat, foundPassNumber);
+			const satUiAccent_t accent = satUiElevationAccent(maxElevation);
+			char name[10];
+			char text[16];
+
+			key = (key * 31U) + p->satelliteAOS + ((uint32_t)foundSatelliteIndex << 24) + ((uint32_t)maxElevation << 16) + (ongoing ? 2U : 0U) + (bell ? 1U : 0U);
+
+			if (selected)
+			{
+				satUiPanel(0, y, DISPLAY_SIZE_X, 16);
+			}
+
+			satUiAccent(accent, selected);
+			displayFillRect(2, y + 1, 3, 14, false);
+
+			snprintf(name, (bell ? 9 : 10), "%s", foundSat->name);   // 8 символів поруч із дзвіночком, інакше 9
+			if (selected)
+			{
+				satUiOnPanel(SAT_UI_WHITE_RGB);
+			}
+			else
+			{
+				satUiPlain();
+			}
+			displayPrintAt(9, y, name, FONT_SIZE_3);
+
+			if (bell)
+			{
+				satUiAccent(SAT_UI_YELLOW, selected);
+				displayDrawXBitmap(78, y + 2, satUiBellIcon, 7, 11, true);
+			}
+
+			if (selected)
+			{
+				satUiOnPanel(SAT_UI_WHITE_RGB);
+			}
+			else
+			{
+				satUiPlain();
+			}
+
+			if (ongoing)
+			{
+				displayThemeApply(THEME_ITEM_FG_SATELLITE_COLOUR, THEME_ITEM_BG);
+
+				if (selected)
+				{
+					uint16_t fg, bg;
+
+					displayGetForegroundAndBackgroundColours(&fg, &bg);
+					// темний колір теми на темній панелі не читається -- тоді яскравий зелений
+					if (satUiLuma(satUiRgbOfNative(fg)) < (satUiLuma(SAT_UI_PANEL_RGB) + 80))
+					{
+						satUiAccent(SAT_UI_GREEN, true);
+					}
+					else
+					{
+						displaySetForegroundAndBackgroundColours(fg, displayConvertRGB888ToNative(SAT_UI_PANEL_RGB));
+					}
+				}
+			}
+
+			satUiHHMM(text, sizeof(text), p->satelliteAOS);
+			displayPrintAt(90, y, text, FONT_SIZE_3);
+
+			satUiAccent(accent, selected);
+			snprintf(text, sizeof(text), "%d%c", maxElevation, 176);
+			displayPrintAt(159 - satUiTextWidth(text, FONT_SIZE_3), y, text, FONT_SIZE_3);
+			satUiPlain();
+
+			if (selected)
+			{
+				char countdown[24];
+
+				if (ongoing)
+				{
+					snprintf(countdown, sizeof(countdown), "%s", SATUI_ONGOING);
+				}
+				else
+				{
+					satUiCountdownText(countdown, sizeof(countdown), ((p->satelliteAOS > now) ? (p->satelliteAOS - now) : 0U));
+				}
+				snprintf(title, sizeof(title), "%.9s %s", foundSat->name, countdown);
+
+				if (!satUiTimerRedraw && (nonVolatileSettings.audioPromptMode >= AUDIO_PROMPT_MODE_VOICE_THRESHOLD))
+				{
+					struct tm passDateTime;
+					char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+					satUiLocalTime(p->satelliteAOS, &passDateTime);
+					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%02u:%02u:%02u%s", passDateTime.tm_hour, passDateTime.tm_min, passDateTime.tm_sec,
+							((nonVolatileSettings.timezone & 0x80) ? "" : "UTC"));
+
+					voicePromptsInit();
+					voicePromptsAppendString(foundSat->name);
+					voicePromptsAppendLanguageString(currentLanguage->time);
+					voicePromptsAppendString(buffer);
+					voicePromptsAppendLanguageString(currentLanguage->maximum);
+					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%2d%c", maxElevation, 176);
+					voicePromptsAppendString(buffer);
+					if (announceVP)
+					{
+						voicePromptsPlay();
+					}
+				}
+
+				foundSat->predictions.selectedPassNumber = foundPassNumber;
+				predictionsListSelectedSatellite = foundSatelliteIndex;
+			}
+
+			predictionsListNumSatellitePassesDisplayed++;
+		}
+		numSatellitesFound++;
+	}
+
+	{
+		struct tm t;
+
+		satUiLocalTime(now, &t);
+		snprintf(clock, sizeof(clock), "%02u:%02u%s", t.tm_hour, t.tm_min, ((nonVolatileSettings.timezone & 0x80) ? "" : " UTC"));
+	}
+
+	if (predictionsListNumSatellitePassesDisplayed == 0)
+	{
+		snprintf(title, sizeof(title), "%s", currentLanguage->satellite);
+		satUiPlain();
+		displayPrintCentered(56, currentLanguage->list_empty, FONT_SIZE_3);
+	}
+
+	satUiListHeader(title, clock);
+	satUiPlain();
+
+	if (satUiTimerRedraw && (key == satUiDrawnKey))
+	{
+		satUiPush(0, 2);    // змінився лише заголовок (відлік, час)
+	}
+	else
+	{
+		displayRender();
+	}
+	satUiDrawnKey = key;
+}
+
+// ---- 2. Радар ------------------------------------------------------------------------------------------------------------------
+static void satUiRadarXY(int azimuth, int elevation, int *x, int *y)
+{
+	// double: sin/cos/round/sqrt у прошивці вже є (satellite.c), float-версії додали б ~3 КБ коду
+	double az = deg2rad(azimuth);
+	double r = (1.0 - (elevation / 90.0)) * SAT_UI_RADAR_R;
+
+	*x = SAT_UI_RADAR_X + (int)round(sin(az) * r);
+	*y = SAT_UI_RADAR_Y - (int)round(cos(az) * r);   // північ угорі
+}
+
+static void satUiRadarTrack(const satellitePass_t *pass, bool ongoing)
+{
+	const uint32_t duration = pass->satelliteLOS - pass->satelliteAOS;
+	int segments = (int)((duration + SAT_UI_TRACK_STEP - 1) / SAT_UI_TRACK_STEP);
+	uint32_t step = SAT_UI_TRACK_STEP;
+	uint8_t px[SAT_UI_TRACK_MAX + 1], py[SAT_UI_TRACK_MAX + 1];   // коло радара вміщується в 0..255
+	int x = 0, y = 0;
+	int maxX = 0, maxY = 0, maxElevation = -1;
+	double length = 0.0;
+
+	if (segments > SAT_UI_TRACK_MAX)
+	{
+		segments = SAT_UI_TRACK_MAX;
+		step = (duration + SAT_UI_TRACK_MAX - 1) / SAT_UI_TRACK_MAX;
+	}
+
+	satUiAccent(SAT_UI_BLUE, false);
+	for (int i = 0; i <= segments; i++)
+	{
+		int az, el;
+		uint32_t offset = (uint32_t)i * step;
+
+		satUiTrackPoint(pass->satelliteAOS + ((offset < duration) ? offset : duration), &az, &el);
+		satUiRadarXY(az, el, &x, &y);
+		px[i] = (uint8_t)x;
+		py[i] = (uint8_t)y;
+
+		if (i > 0)
+		{
+			double dx = x - px[i - 1];
+			double dy = y - py[i - 1];
+
+			satUiThickLine(px[i - 1], py[i - 1], x, y);
+			length += sqrt((dx * dx) + (dy * dy));
+		}
+
+		if (el > maxElevation)
+		{
+			maxElevation = el;
+			maxX = x;
+			maxY = y;
+		}
+	}
+
+	// стрілка -- за довжиною, а не за часом: біля горизонту супутник "повзе", біля максимуму летить швидко
+	{
+		double rest = length * SAT_UI_ARROW_AT;
+
+		for (int i = 1; i <= segments; i++)
+		{
+			double dx = px[i] - px[i - 1];
+			double dy = py[i] - py[i - 1];
+			double len = sqrt((dx * dx) + (dy * dy));
+
+			if ((len > 0.0) && (len >= rest))
+			{
+				int arrowX = px[i - 1] + (int)round(dx * (rest / len));
+				int arrowY = py[i - 1] + (int)round(dy * (rest / len));
+
+				dx /= len;
+				dy /= len;
+				displayFillTriangle(arrowX + (int)round(dx * 5), arrowY + (int)round(dy * 5),
+						arrowX + (int)round((-dx * 3) - (dy * 4)), arrowY + (int)round((-dy * 3) + (dx * 4)),
+						arrowX + (int)round((-dx * 3) + (dy * 4)), arrowY + (int)round((-dy * 3) - (dx * 4)), true);
+				break;
+			}
+			rest -= len;
+		}
+	}
+
+	satUiPlain();   // мала точка в максимумі -- колір тексту теми (на темній темі біла)
+	displayFillCircle(maxX, maxY, 1, true);
+
+	satUiAccent(SAT_UI_GREEN, false);
+	displayFillCircle(px[0], py[0], 3, true);
+	satUiAccent(SAT_UI_RED, false);
+	displayFillCircle(x, y, 3, true);
+
+	if (ongoing)
+	{
+		satUiRadarXY(currentSatelliteResults.azimuthAsInteger,
+				((currentSatelliteResults.elevationAsInteger > 0) ? currentSatelliteResults.elevationAsInteger : 0), &x, &y);
+		displayThemeApply(THEME_ITEM_FG_SATELLITE_COLOUR, THEME_ITEM_BG);
+		displayFillCircle(x, y, 4, true);
+	}
+
+	satUiPlain();
+}
+
+static void satUiDrawRadar(uiEvent_t *ev, bool announceVP)
+{
+	satellitePass_t *pass = &currentActiveSatellite->predictions.passes[currentActiveSatellite->predictions.selectedPassNumber];
+	const time_t_custom now = uiDataGlobal.dateTimeSecs;
+
+	if (pass->valid != PREDICTION_RESULT_OK)
+	{
+		char buf[SCREEN_LINE_BUFFER_SIZE];
+
+		satUiPlain();
+		displayClearBuf();
+		displayPrintCentered(4, currentActiveSatellite->name, FONT_SIZE_3);
+		snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->pass, currentLanguage->none);
+		displayPrintCentered((DISPLAY_SIZE_Y / 2) + 4, buf, FONT_SIZE_3);
+
+		if (announceVP)
+		{
+			voicePromptsAppendString(currentActiveSatellite->name);
+			voicePromptsAppendPrompt(PROMPT_SILENCE);
+			voicePromptsAppendLanguageString(currentLanguage->pass);
+			voicePromptsAppendLanguageString(currentLanguage->none);
+			voicePromptsPlay();
+		}
+
+		menuSatelliteScreenNextUpdateTime = 0;// don't update again
+		displayRender();
+		return;
+	}
+
+	if (hasRecalculated || announceVP || !satUiTimerRedraw)
+	{
+		const bool ongoing = ((now >= pass->satelliteAOS) && (now <= pass->satelliteLOS));
+		const uint32_t toAOS = ((pass->satelliteAOS > now) ? (pass->satelliteAOS - now) : 0U);
+		const int maxElevation = (int16_t)satelliteGetMaximumElevation(currentActiveSatellite, currentActiveSatellite->predictions.selectedPassNumber);
+		char buffer[SCREEN_LINE_BUFFER_SIZE];
+		char clock[16];
+
+		satUiPlain();
+		displayClearBuf();
+
+		displayThemeApply(THEME_ITEM_FG_POLAR_DRAWING, THEME_ITEM_BG);
+		displayDrawCircle(SAT_UI_RADAR_X, SAT_UI_RADAR_Y, SAT_UI_RADAR_R, true);
+		displayDrawCircle(SAT_UI_RADAR_X, SAT_UI_RADAR_Y, (SAT_UI_RADAR_R * 2) / 3, true);
+		displayDrawCircle(SAT_UI_RADAR_X, SAT_UI_RADAR_Y, SAT_UI_RADAR_R / 3, true);
+		displayDrawFastVLine(SAT_UI_RADAR_X, SAT_UI_RADAR_Y - SAT_UI_RADAR_R, (SAT_UI_RADAR_R * 2) + 1, true);
+		displayDrawFastHLine(SAT_UI_RADAR_X - SAT_UI_RADAR_R, SAT_UI_RADAR_Y, (SAT_UI_RADAR_R * 2) + 1, true);
+		satUiPlain();
+
+		// сторони світу -- поза колами; праворуч нічого не заходить за x = 151 (там S-метр)
+		displayPrintAt(SAT_UI_RADAR_X - 2, SAT_UI_RADAR_Y - SAT_UI_RADAR_R - 11, "N", FONT_SIZE_1);
+		displayPrintAt(SAT_UI_RADAR_X - 2, SAT_UI_RADAR_Y + SAT_UI_RADAR_R + 5, "S", FONT_SIZE_1);
+		displayPrintAt(SAT_UI_RADAR_X - SAT_UI_RADAR_R - 8, SAT_UI_RADAR_Y - 4, "W", FONT_SIZE_1);
+		displayPrintAt(SAT_UI_RADAR_X + SAT_UI_RADAR_R + 1, SAT_UI_RADAR_Y - 9, "E", FONT_SIZE_1);
+
+		satUiRadarTrack(pass, ongoing);
+
+		snprintf(buffer, 9, "%s", currentActiveSatellite->name);
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		displayPrintAt(1, 3, buffer, FONT_SIZE_3);
+		satUiPlain();
+
+		if (announceVP)
+		{
+			voicePromptsAppendString(currentActiveSatellite->name);
+		}
+
+		if (!ongoing)
+		{
+			displayPrintAt(1, 27, SATUI_TO_AOS, FONT_SIZE_1);
+			satUiClockText(clock, sizeof(clock), toAOS);
+			displayPrintAt(1, 37, clock, ((strlen(clock) > 7) ? FONT_SIZE_1 : FONT_SIZE_3));   // 10+ годин великим шрифтом налізло б на радар
+			displayPrintAt(1, 64, SATUI_MAX, FONT_SIZE_1);
+			satUiAccent(satUiElevationAccent(maxElevation), false);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%c", maxElevation, 176);
+			displayPrintAt(1, 74, buffer, FONT_SIZE_3);
+			satUiPlain();
+
+			if (announceVP)
+			{
+				voicePromptsAppendLanguageString(currentLanguage->inHHMMSS);
+
+				if (toAOS >= 3600)
+				{
+					voicePromptsAppendInteger(toAOS / 3600);
+					voicePromptsAppendLanguageString(currentLanguage->hours);
+
+					voicePromptsAppendInteger((toAOS / 60) % 60);
+					voicePromptsAppendPrompt(PROMPT_MINUTES);
+				}
+				else if (toAOS >= 60)
+				{
+					voicePromptsAppendInteger(toAOS / 60);
+					voicePromptsAppendPrompt(PROMPT_MINUTES);
+
+					voicePromptsAppendInteger(toAOS % 60);
+					voicePromptsAppendPrompt(PROMPT_SECONDS);
+				}
+				else
+				{
+					voicePromptsAppendInteger(toAOS);
+					voicePromptsAppendPrompt(PROMPT_SECONDS);
+				}
+
+				voicePromptsAppendLanguageString(currentLanguage->maximum);
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE,"%d%c", maxElevation, 176);
+				voicePromptsAppendString(buffer);
+			}
+		}
+		else
+		{
+			displayPrintAt(1, 21, "Az", FONT_SIZE_1);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%c", currentSatelliteResults.azimuthAsInteger, 176);
+			displayPrintAt(1, 29, buffer, FONT_SIZE_3);
+			displayPrintAt(1, 47, "El", FONT_SIZE_1);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%c", currentSatelliteResults.elevationAsInteger, 176);
+			displayPrintAt(1, 55, buffer, FONT_SIZE_3);
+			displayPrintAt(1, 72, SATUI_LOS_IN, FONT_SIZE_1);
+			satUiClockText(clock, sizeof(clock), pass->satelliteLOS - now);
+			displayPrintAt(1, 80, clock, FONT_SIZE_3);
+
+			if (announceVP)
+			{
+				voicePromptsAppendLanguageString(currentLanguage->azimuth);
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%3d%c", currentSatelliteResults.azimuthAsInteger, 176);
+				voicePromptsAppendString(buffer);
+				voicePromptsAppendLanguageString(currentLanguage->elevation);
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%2d%c", currentSatelliteResults.elevationAsInteger, 176);
+				voicePromptsAppendString(buffer);
+			}
+		}
+
+		satUiAccent(SAT_UI_GREEN, false);
+		displayFillCircle(3, 105, 3, true);
+		satUiAccent(SAT_UI_RED, false);
+		displayFillCircle(3, 119, 3, true);
+		satUiPlain();
+		satUiHHMM(clock, sizeof(clock), pass->satelliteAOS);
+		displayPrintAt(10, 98, clock, FONT_SIZE_3);
+		satUiHHMM(clock, sizeof(clock), pass->satelliteLOS);
+		displayPrintAt(10, 112, clock, FONT_SIZE_3);
+	}
+
+	// S-метр праворуч, як був
+	{
+		const uint32_t S_METER_BAR_WIDTH = 8;
+		int rssi = MIN(MAX(0, trxGetRSSIdBm(RADIO_DEVICE_PRIMARY) - SMETER_S0), (SMETER_S9 - SMETER_S0));
+
+		rssi = (rssi * DISPLAY_SIZE_Y) / (SMETER_S9 - SMETER_S0);
+
+		displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
+		displayFillRect(DISPLAY_SIZE_X - S_METER_BAR_WIDTH, 0                     , S_METER_BAR_WIDTH, DISPLAY_SIZE_Y - rssi  , true);
+		displayFillRect(DISPLAY_SIZE_X - S_METER_BAR_WIDTH, DISPLAY_SIZE_Y - rssi , S_METER_BAR_WIDTH, rssi                   , false);
+		displayThemeResetToDefault();
+	}
+
+	menuSatelliteScreenNextUpdateTime = (ev->time + 250U);
+
+	if (announceVP)
+	{
+		voicePromptsPlay();
+	}
+
+	displayRender();
+}
+
+// ---- 3. Проліт -----------------------------------------------------------------------------------------------------------------
+static void satUiPassBottom(const satellitePass_t *pass)
+{
+	const time_t_custom now = uiDataGlobal.dateTimeSecs;
+	char duration[16];
+	char countdown[24] = { 0 };
+	ucFont_t durationFont = FONT_SIZE_3;
+
+	satUiPlain();
+	displayFillRect(0, 104, DISPLAY_SIZE_X, DISPLAY_SIZE_Y - 104, true);
+	snprintf(duration, sizeof(duration), SATUI_DURATION, (unsigned)(pass->satellitePassDuration / 60), (unsigned)(pass->satellitePassDuration % 60));
+
+	if (now < pass->satelliteAOS)
+	{
+		satUiCountdownText(countdown, sizeof(countdown), pass->satelliteAOS - now);
+	}
+	else if (now <= pass->satelliteLOS)
+	{
+		snprintf(countdown, sizeof(countdown), "%s", SATUI_ONGOING);
+	}
+
+	if ((satUiTextWidth(duration, FONT_SIZE_3) + satUiTextWidth(countdown, FONT_SIZE_1) + 6) > (DISPLAY_SIZE_X - 4))
+	{
+		durationFont = FONT_SIZE_1;   // довгий відлік («за 23 год 59 хв») поруч із великою тривалістю не вміщується
+	}
+	displayPrintAt(2, ((durationFont == FONT_SIZE_3) ? 108 : 112), duration, durationFont);
+
+	if ((now >= pass->satelliteAOS) && (now <= pass->satelliteLOS))
+	{
+		satUiAccent(SAT_UI_GREEN, false);
+	}
+
+	if ((satUiTextWidth(duration, durationFont) + satUiTextWidth(countdown, FONT_SIZE_3) + 8) <= (DISPLAY_SIZE_X - 4))
+	{
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(countdown, FONT_SIZE_3), 108, countdown, FONT_SIZE_3);
+	}
+	else
+	{
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(countdown, FONT_SIZE_1), 112, countdown, FONT_SIZE_1);
+	}
+	satUiPlain();
+}
+
+static void satUiPassArc(const satellitePass_t *pass)
+{
+	const uint32_t duration = pass->satelliteLOS - pass->satelliteAOS;
+	const int segments = (int)((duration + SAT_UI_TRACK_STEP - 1) / SAT_UI_TRACK_STEP);
+	const int dashY = SAT_UI_ARC_BASE_Y - ((10 * SAT_UI_ARC_H) / 90);
+	int prevX = 0, prevY = 0;
+
+	displayThemeApply(THEME_ITEM_FG_POLAR_DRAWING, THEME_ITEM_BG);
+	displayDrawFastHLine(SAT_UI_ARC_X, SAT_UI_ARC_BASE_Y, SAT_UI_ARC_W + 1, true);
+	for (int x = SAT_UI_ARC_X; x < (SAT_UI_ARC_X + SAT_UI_ARC_W); x += 6)
+	{
+		displayDrawFastHLine(x, dashY, 3, true);
+	}
+
+	satUiAccent(SAT_UI_BLUE, false);
+	for (int i = 0; (duration != 0) && (i <= segments); i++)
+	{
+		int az, el;
+		uint32_t offset = (uint32_t)i * SAT_UI_TRACK_STEP;
+
+		if (offset > duration)
+		{
+			offset = duration;
+		}
+
+		satUiTrackPoint(pass->satelliteAOS + offset, &az, &el);
+
+		int x = SAT_UI_ARC_X + (int)((offset * SAT_UI_ARC_W) / duration);
+		int y = SAT_UI_ARC_BASE_Y - ((el * SAT_UI_ARC_H) / 90);
+
+		if (i != 0)
+		{
+			satUiThickLine(prevX, prevY, x, y);
+		}
+		prevX = x;
+		prevY = y;
+	}
+	satUiPlain();
+}
+
+static void satUiDrawPass(bool announceVP)
+{
+	const uint32_t selected = currentActiveSatellite->predictions.selectedPassNumber;
+	satellitePass_t *pass = &currentActiveSatellite->predictions.passes[selected];
+	const uint32_t numPasses = currentActiveSatellite->predictions.numPasses;
+	const uint32_t key = ((uint32_t)themeDaytime + 1U) + (pass->satelliteAOS * 31U) + (selected << 8) + (numPasses << 16) +
+			((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) + ((uint32_t)pass->valid << 4);
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	menuSatelliteScreenNextUpdateTime = (ticksGetMillis() + 1000U);
+
+	if (satUiTimerRedraw && (key == satUiDrawnKey))
+	{
+		if (pass->valid == PREDICTION_RESULT_OK)
+		{
+			satUiPassBottom(pass);   // траєкторію не перераховуємо: лише відлік
+			satUiPush(13, 16);
+		}
+		return;
+	}
+	satUiDrawnKey = key;
+
+	satUiPlain();
+	displayClearBuf();
+
+	satUiPanel(0, 0, DISPLAY_SIZE_X, 16);
+	snprintf(buffer, 9, "%s", currentActiveSatellite->name);
+	displayPrintAt(2, 0, buffer, FONT_SIZE_3);
+
+	if (!satUiTimerRedraw)
+	{
+		voicePromptsInit();
+	}
+
+	if (numPasses > 0)
+	{
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, SATUI_PASS_OF, (unsigned)(selected + 1), (unsigned)numPasses);
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(buffer, FONT_SIZE_3), 0, buffer, FONT_SIZE_3);
+
+		if (!satUiTimerRedraw && (nonVolatileSettings.audioPromptMode >= AUDIO_PROMPT_MODE_VOICE_THRESHOLD))
+		{
+			voicePromptsAppendString(currentActiveSatellite->name);
+			voicePromptsAppendLanguageString(currentLanguage->pass);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u", (unsigned)(selected + 1));
+			voicePromptsAppendString(buffer);
+		}
+	}
+	satUiPlain();
+
+	if (pass->valid == PREDICTION_RESULT_OK)
+	{
+		const int maxElevation = (int16_t)satelliteGetMaximumElevation(currentActiveSatellite, selected);
+		struct tm passDateTime;
+		char text[24];
+		int az, el, x;
+
+		satUiAccent(SAT_UI_GREEN, false);
+		satUiHHMM(text, sizeof(text), pass->satelliteAOS);
+		displayPrintAt(2, 20, text, FONT_SIZE_3);
+		satUiAccent(SAT_UI_RED, false);
+		satUiHHMM(text, sizeof(text), pass->satelliteLOS);
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(text, FONT_SIZE_3), 20, text, FONT_SIZE_3);
+		satUiPlain();
+
+		displayDrawFastHLine(60, 27, 34, true);
+		displayFillTriangle(100, 27, 92, 23, 92, 31, true);
+		if ((nonVolatileSettings.timezone & 0x80) == 0)
+		{
+			displayPrintCentered(30, "UTC", FONT_SIZE_1);
+		}
+
+		satUiTrackPoint(pass->satelliteAOS, &az, &el);
+		snprintf(text, sizeof(text), "%s %d%c", satUiDirection(az), az, 176);
+		displayPrintAt(2, 38, text, FONT_SIZE_1);
+		satUiTrackPoint(pass->satelliteLOS, &az, &el);
+		snprintf(text, sizeof(text), "%s %d%c", satUiDirection(az), az, 176);
+		displayPrintAt(DISPLAY_SIZE_X - 2 - satUiTextWidth(text, FONT_SIZE_1), 38, text, FONT_SIZE_1);
+
+		snprintf(text, sizeof(text), "%d%c", maxElevation, 176);
+		x = (DISPLAY_SIZE_X - (satUiTextWidth(SATUI_MAX, FONT_SIZE_1) + 6 + satUiTextWidth(text, FONT_SIZE_1))) / 2;
+		displayPrintAt(x, 42, SATUI_MAX, FONT_SIZE_1);
+		satUiAccent(satUiElevationAccent(maxElevation), false);
+		displayPrintAt(x + satUiTextWidth(SATUI_MAX, FONT_SIZE_1) + 6, 42, text, FONT_SIZE_1);
+		satUiPlain();
+
+		satUiPassArc(pass);
+		satUiPassBottom(pass);
+
+		if (!satUiTimerRedraw && (nonVolatileSettings.audioPromptMode >= AUDIO_PROMPT_MODE_VOICE_THRESHOLD))
+		{
+			satUiLocalTime(pass->satelliteAOS, &passDateTime);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%02u:%02u:%02u %s", passDateTime.tm_hour, passDateTime.tm_min, passDateTime.tm_sec,
+					((nonVolatileSettings.timezone & 0x80) ? "" : "UTC"));
+			voicePromptsAppendLanguageString(currentLanguage->time);
+			voicePromptsAppendString(buffer);
+
+			voicePromptsAppendLanguageString(currentLanguage->maximum);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%2d%c", maxElevation, 176);
+			voicePromptsAppendString(buffer);
+
+			voicePromptsAppendPrompt(PROMPT_DURATION);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u", (unsigned)(pass->satellitePassDuration / 60));
+			voicePromptsAppendString(buffer);
+			voicePromptsAppendLanguageString(currentLanguage->minutes);
+
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u", (unsigned)(pass->satellitePassDuration % 60));
+			voicePromptsAppendString(buffer);
+			voicePromptsAppendLanguageString(currentLanguage->seconds);
+		}
+	}
+
+	if ((pass->valid == PREDICTION_RESULT_LIMIT) && (numPasses == 0))
+	{
+		displayPrintCentered((DISPLAY_SIZE_Y / 2) - 8, currentLanguage->list_empty, FONT_SIZE_3);
+
+		if (!satUiTimerRedraw)
+		{
+			voicePromptsAppendString(currentActiveSatellite->name);
+			voicePromptsAppendPrompt(PROMPT_SILENCE);
+			voicePromptsAppendLanguageString(currentLanguage->list_empty);
+		}
+	}
+
+	if (announceVP)
+	{
+		voicePromptsPlay();
+	}
+
+	displayRender();
+}
+
+// ---- 4. Головний екран (проліт passes[0]) ----------------------------------------------------------------------------------------
+static void satUiFrequency(int y, const char *label, uint32_t hz)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	displayPrintAt(2, y, label, FONT_SIZE_3);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%3u.%05u", (unsigned)(hz / 1000000U), (unsigned)((hz % 1000000U) / 10U));
+	displayPrintAt(36, y, buffer, FONT_SIZE_3);
+	displayPrintAt(DISPLAY_SIZE_X - 26, y, "MHz", FONT_SIZE_3);
+}
+
+static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
+{
+	const char *freqNames[] = { currentLanguage->voice_prompt_level_1, currentLanguage->APRS, "CW Rx" };// Temporary hard coded names, will eventually need new language strings
+	const satellitePass_t *pass = &currentActiveSatellite->predictions.passes[0];
+	const time_t_custom now = uiDataGlobal.dateTimeSecs;
+	const bool valid = (pass->valid == PREDICTION_RESULT_OK);
+	const bool ongoing = (valid && (now >= pass->satelliteAOS) && (now <= pass->satelliteLOS));
+	const bool full = (hasRecalculated || announceVP || !satUiTimerRedraw);
+
+	if (full)
+	{
+		satUiPlain();
+		displayClearBuf();
+	}
+
+	uiUtilityRenderHeader(false, false, ((ev->buttons & BUTTON_SK1) == BUTTON_SK1));
+
+	if (full)
+	{
+		const uint32_t key = ((uint32_t)themeDaytime + 1U) + ((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) +
+				((uint32_t)currentSatelliteFreqIndex << 16) + (valid ? 2U : 0U) + (ongoing ? 4U : 0U);
+		char buffer[32];
+		char clock[16];
+
+		satUiPlain();
+		snprintf(buffer, 9, "%s", currentActiveSatellite->name);
+		displayPrintAt(1, 19, buffer, FONT_SIZE_3);
+		displayPrintAt(DISPLAY_SIZE_X - 1 - satUiTextWidth(freqNames[currentSatelliteFreqIndex], FONT_SIZE_3), 19, freqNames[currentSatelliteFreqIndex], FONT_SIZE_3);
+
+		satUiPanel(0, 38, DISPLAY_SIZE_X, 33);
+
+		if (!valid)
+		{
+			snprintf(buffer, sizeof(buffer), "%s: %s", currentLanguage->pass, currentLanguage->none);
+			displayPrintCentered(47, buffer, FONT_SIZE_3);
+		}
+		else if (!ongoing)
+		{
+			const int maxElevation = (int16_t)satelliteGetMaximumElevation(currentActiveSatellite, 0);
+			int az, el, x;
+			char max[8];
+			char from[16];
+
+			satUiClockText(clock, sizeof(clock), ((pass->satelliteAOS > now) ? (pass->satelliteAOS - now) : 0U));
+			snprintf(buffer, sizeof(buffer), "%s %s", SATUI_TO_AOS, clock);
+			satUiOnPanel(SAT_UI_WHITE_RGB);
+			displayPrintCentered(39, buffer, FONT_SIZE_3);
+
+			satUiTrackPoint(pass->satelliteAOS, &az, &el);
+			snprintf(max, sizeof(max), "%d%c", maxElevation, 176);
+			snprintf(from, sizeof(from), "%s %s", SATUI_FROM, satUiDirection(az));
+			x = (DISPLAY_SIZE_X - (satUiTextWidth(SATUI_MAX, FONT_SIZE_3) + 8 + satUiTextWidth(max, FONT_SIZE_3) + 16 + satUiTextWidth(from, FONT_SIZE_3))) / 2;
+			displayPrintAt(x, 55, SATUI_MAX, FONT_SIZE_3);
+			x += satUiTextWidth(SATUI_MAX, FONT_SIZE_3) + 8;
+			satUiAccent(satUiElevationAccent(maxElevation), true);
+			displayPrintAt(x, 55, max, FONT_SIZE_3);
+			x += satUiTextWidth(max, FONT_SIZE_3) + 16;
+			satUiOnPanel(SAT_UI_WHITE_RGB);
+			displayPrintAt(x, 55, from, FONT_SIZE_3);
+		}
+		else
+		{
+			const bool rising = (now < (pass->satelliteAOS + ((pass->satelliteLOS - pass->satelliteAOS) / 2)));
+			const uint32_t duration = pass->satelliteLOS - pass->satelliteAOS;
+			const int filled = ((duration != 0) ? (int)(((now - pass->satelliteAOS) * 150U) / duration) : 0);
+
+			snprintf(buffer, sizeof(buffer), "Az %d%c", currentSatelliteResults.azimuthAsInteger, 176);
+			displayPrintAt(4, 40, buffer, FONT_SIZE_3);
+			snprintf(buffer, sizeof(buffer), "El %d%c", currentSatelliteResults.elevationAsInteger, 176);
+			displayPrintAt(76, 40, buffer, FONT_SIZE_3);
+
+			satUiAccent((rising ? SAT_UI_GREEN : SAT_UI_RED), true);
+			if (rising)
+			{
+				displayFillTriangle(148, 40, 142, 48, 154, 48, true);
+				displayFillRect(146, 48, 5, 8, false);
+			}
+			else
+			{
+				displayFillRect(146, 40, 5, 8, false);
+				displayFillTriangle(148, 56, 142, 48, 154, 48, true);
+			}
+
+			satUiOnPanel(SAT_UI_WHITE_RGB);
+			displayDrawRect(4, 60, 152, 8, true);
+			satUiAccent(SAT_UI_GREEN, true);
+			displayFillRect(5, 61, filled, 6, false);
+		}
+		satUiPlain();
+
+		if (currentSatelliteResults.freqs[currentSatelliteFreqIndex].rxFreq != 0)
+		{
+			satUiFrequency(73, "RX", currentSatelliteResults.freqs[currentSatelliteFreqIndex].rxFreq);
+
+			if (currentSatelliteResults.freqs[currentSatelliteFreqIndex].txFreq != 0)
+			{
+				satUiFrequency(93, "TX", currentSatelliteResults.freqs[currentSatelliteFreqIndex].txFreq);
+			}
+		}
+
+		if (ongoing)
+		{
+			satUiClockText(clock, sizeof(clock), pass->satelliteLOS - now);
+			snprintf(buffer, sizeof(buffer), "%s %s", SATUI_LOS_IN, clock);
+			displayPrintCentered(116, buffer, FONT_SIZE_2);
+		}
+
+		if (satUiTimerRedraw && (key == satUiDrawnKey))
+		{
+			satUiPush(0, 2);    // шапка
+			satUiPush(4, 16);   // панель, частоти, відлік; назва й режим (рядки 2..3) не мінялись
+		}
+		else
+		{
+			displayRender();
+		}
+		satUiDrawnKey = key;
+	}
+	else
+	{
+		satUiPush(0, 2);
+	}
+
+	if (announceVP && (menuSystemGetPreviouslyPushedMenuNumber(false) != UI_TX_SCREEN))
+	{
+		char vpBuffer[SCREEN_LINE_BUFFER_SIZE];
+
+		voicePromptsInit();
+		voicePromptsAppendString(currentActiveSatellite->name);
+
+		if (currentSatelliteFreqIndex == SATELLITE_OTHER_FREQ)
+		{
+			voicePromptsAppendString(freqNames[currentSatelliteFreqIndex]);
+		}
+		else
+		{
+			voicePromptsAppendLanguageString(freqNames[currentSatelliteFreqIndex]);
+		}
+
+		voicePromptsAppendLanguageString(currentLanguage->azimuth);
+		snprintf(vpBuffer, SCREEN_LINE_BUFFER_SIZE, "%3d%c", currentSatelliteResults.azimuthAsInteger, 176);
+		voicePromptsAppendString(vpBuffer);
+		voicePromptsAppendLanguageString(currentLanguage->elevation);
+		snprintf(vpBuffer, SCREEN_LINE_BUFFER_SIZE, "%3d%c", currentSatelliteResults.elevationAsInteger, 176);
+		voicePromptsAppendString(vpBuffer);
+
+		voicePromptsPlay();
+	}
+
+	menuSatelliteScreenNextUpdateTime = (ev->time + 250U);
+}
+#endif // SATELLITE_UI_ENABLED
+
 
 menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 {
@@ -127,6 +1155,13 @@ menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 		currentlyDisplayedListPosition = 0;
 #if defined(ENABLE_SAT_MIN_ELEVATION)
 		lowPassLOS = 0;
+#endif
+#if defined(SATELLITE_UI_ENABLED)
+		// «увійшли після LOS -- тиша»; повернення з передачі входом не вважається
+		if (menuSystemGetPreviouslyPushedMenuNumber(true) != UI_TX_SCREEN)
+		{
+			satUiLos.los = 0;
+		}
 #endif
 
 		if (!hasSelectedSatellite)
@@ -252,9 +1287,19 @@ menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 				nextCalculationTime = ev->time + 1000; // 1000 milliseconds
 			}
 
+#if defined(SATELLITE_UI_ENABLED)
+			satUiLosTick();
+#endif
+
 			if ((menuSatelliteScreenNextUpdateTime != 0) && (ev->time > menuSatelliteScreenNextUpdateTime))
 			{
+#if defined(SATELLITE_UI_ENABLED)
+				satUiTimerRedraw = true;
 				updateScreen(ev, false, false);
+				satUiTimerRedraw = false;
+#else
+				updateScreen(ev, false, false);
+#endif
 			}
 
 			if ((uiDataGlobal.SatelliteAndAlarmData.alarmType == ALARM_TYPE_SATELLITE) &&
@@ -312,11 +1357,13 @@ static void updateScreen(uiEvent_t *ev, bool firstRun, bool announceVP)
 	}
 	else
 	{
+#if !defined(SATELLITE_UI_ENABLED)
 		char buffer[SCREEN_LINE_BUFFER_SIZE];
 #if defined(HAS_COLOURS)
 		bool dblHeight = UI_USES_DOUBLE_HEIGHT();
 #else
 		const bool dblHeight = false;
+#endif
 #endif
 
 		// prevent all annoucements when returning from the Tx screen
@@ -325,7 +1372,11 @@ static void updateScreen(uiEvent_t *ev, bool firstRun, bool announceVP)
 			announceVP = false;
 		}
 
-		if (firstRun)
+		if (firstRun
+#if defined(SATELLITE_UI_ENABLED)
+				&& (numTotalSatellitesPredicted != numSatellitesLoaded)
+#endif
+				)
 		{
 			displayClearBuf();
 
@@ -342,6 +1393,15 @@ static void updateScreen(uiEvent_t *ev, bool firstRun, bool announceVP)
 
 		if (numTotalSatellitesPredicted != numSatellitesLoaded)
 		{
+#if defined(SATELLITE_UI_ENABLED)
+			// перерахунок після LOS: список і «Проліт» за часом прогресом не перекриваємо
+			if (satUiTimerRedraw && ((displayMode == SATELLITE_SCREEN_ALL_PREDICTIONS_LIST) || (displayMode == SATELLITE_SCREEN_SELECTED_SATELLITE_PREDICTION)))
+			{
+				menuSatelliteScreenNextUpdateTime = (ev->time + 1000U);
+				return;
+			}
+			satUiDrawnKey = 0;
+#endif
 			displayClearRows(2, 6, false);
 
 			displayPrintCentered(16, currentLanguage->predicting, FONT_SIZE_3);
@@ -383,6 +1443,30 @@ static void updateScreen(uiEvent_t *ev, bool firstRun, bool announceVP)
 			announceVP = false;
 		}
 
+#if defined(SATELLITE_UI_ENABLED)
+		switch(displayMode)
+		{
+			case SATELLITE_SCREEN_SELECTED_SATELLITE:
+				satUiDrawMain(ev, announceVP);
+				break;
+
+			case SATELLITE_SCREEN_SELECTED_SATELLITE_POLAR:
+				satUiDrawRadar(ev, announceVP);
+				break;
+
+			case SATELLITE_SCREEN_SELECTED_SATELLITE_PREDICTION:
+				satUiDrawPass(announceVP);
+				break;
+
+			case SATELLITE_SCREEN_ALL_PREDICTIONS_LIST:
+				menuSatelliteScreenNextUpdateTime = (ev->time + 1000U);
+				satUiDrawList(announceVP);
+				break;
+
+			default:
+				break;
+		}
+#else
 		switch(displayMode)
 		{
 			case SATELLITE_SCREEN_SELECTED_SATELLITE:
@@ -874,6 +1958,7 @@ static void updateScreen(uiEvent_t *ev, bool firstRun, bool announceVP)
 			default:
 				break;
 		}
+#endif
 
 		hasRecalculated = false;
 	}

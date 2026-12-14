@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import screen_sim as sim                       # noqa: E402
 import menu_grid_icons_data as mgi            # noqa: E402
+import satui_views_data as satui              # noqa: E402
 from screen_sim import (IT, NONE, FONT_1, FONT_1_BOLD, FONT_2, FONT_3, FONT_4,       # noqa: E402,F401
                         ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT)
 
@@ -64,6 +65,7 @@ UA = {
     "hotspot_mode": "Hotspot", "temperature_calibration": "Кор.темп.", "battery_calibration": "Кор. акум.", "eco_level": "Рівень Eco",
     "off": "Off", "celcius": "°C", "maximum": "Макс", "radio_options": "Опції рації", "display_options": "Дисплей",
     "radio_info": "Параметри", "aprs_options": "APRS", "cp_channels": "Канали", "rx_only": "Тільки RX", "symbols": "NSEW",
+    "list_empty": "Список пустий", "pass": "Проліт", "voice_prompt_level_1": "Голос",
 }
 # Рядки, що не є полями stringsTable_t: #define у languages/slogans_ua.h та languages/txerr_ua.h.
 SLOGAN_POWER_ON = "СЛАВА УКРАЇНІ!"
@@ -184,7 +186,7 @@ def draw_header_bar(d, bar_width, bar_height=4):
     d.theme_reset()
 
 
-def draw_header(d, st, mode="dmr", transmitting=False, rssi=None):
+def draw_header(d, st, mode="dmr", transmitting=False, rssi=None, bar_only=False):
     """uiUtilityRenderHeader() для звичайного екрана каналу: цифровий (dmr) чи аналоговий (fm) режим, без сканування, без хотспота.
     Заводські значення з settings.c: фільтр призначення = NONE, dmrCcTsFilter = CC_TS (обидва фільтри ввімкнені -- нічого не інвертується),
     заряд у відсотках, годинника немає, apo = 0, потужність 4 -> «1W» (POWER_LEVELS 10W-Plus)."""
@@ -192,7 +194,9 @@ def draw_header(d, st, mode="dmr", transmitting=False, rssi=None):
     item_offset = 1 if pct < 100 else 0                              # itemOffset (не MD9600)
     filter_text_x, power_x, cc_x = 37, 65, 92                        # FILTER_TEXT_X_CENTER, POWER_X_CENTER, COLOR_CODE_X_CENTER
     # 1) смуга сигналу або мікрофона (до заливки шапки)
-    if not transmitting:
+    if bar_only:                                                     # екрани без блока S-метра (супутник): тонка смуга сигналу
+        draw_header_bar(d, smeter_pixel_pos(st["rssi"] if rssi is None else rssi))
+    elif not transmitting:
         draw_smeter_block(d, st["rssi"] if rssi is None else rssi)
     else:
         draw_header_bar(d, st["mic_bar"])
@@ -588,61 +592,75 @@ def _f32(x):
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
-def sample_pass():
-    """Приклад траєкторії польоту: (азимут, висота) у градусах кожні 30 с від AOS до LOS -- ВИГАДАНІ, але з тим самим перетворенням, що у прошивці
-    (результати мають цілу частину -- azimuthAsInteger/elevationAsInteger)."""
-    pts = []
-    for k in range(0, 21):
-        t = k / 20.0
-        az = int(215 + 150 * t) % 360
-        el = int(52 * math.sin(math.pi * t))
-        pts.append((az, el))
-    return pts
+def _replay_satui(d, st, key):
+    """Вигляди екранів супутників (R148-SATUI): журнал викликів дисплея зі СПРАВЖНЬОГО коду прошивки (satui_views_data.py, генерує satui_host.py).
+    Темна чи світла гілка акцентів -- за тлом теми, яку показують (як satUiAccent у прошивці)."""
+    mode = st.get("satui_mode", "dark")
+    mark = satui.MARK[mode]
+
+    def colour(text):
+        value = int(text, 16)
+        if value == mark["bg"]:
+            return _it("BG")
+        if value == mark["fg"]:
+            return _it("FG_DEFAULT")
+        return d.fixed_colour(value)
+
+    d.theme_reset()
+    for line in satui.VIEWS[key][mode]:
+        p = line.split(" ")
+        op, a = p[0], p[1:]
+        if op == "reset":
+            d.theme_reset()
+        elif op == "theme":
+            d.theme_apply(_it(a[0]), _it(a[1]))
+        elif op == "colour":
+            d.theme_apply(colour(a[0]), colour(a[1]))
+        elif op == "clearbuf":
+            d.clear_buf()
+        elif op in ("text", "centred"):
+            raw = bytes.fromhex(a[3]) if len(a) > 3 else b""
+            if op == "text":
+                d.print_at(int(a[0]), int(a[1]), raw, int(a[2]))
+            else:
+                d.print_centered(int(a[1]), raw, int(a[2]))
+        elif op == "xbitmap":
+            d.draw_xbitmap(int(a[0]), int(a[1]), bytes.fromhex(a[5]), int(a[2]), int(a[3]), bool(int(a[4])))
+        elif op == "header":
+            draw_header(d, st, rssi=st["rssi_sat"], bar_only=True)
+        else:
+            v = [int(x) for x in a]
+            getattr(d, op)(*v[:-1], bool(v[-1]))
+    d.theme_reset()
+
+
+def scr_satellite_list(d, st):
+    _replay_satui(d, st, "satellite_list")
 
 
 def scr_satellite(d, st):
-    """Екран супутника, полярний вигляд до початку польоту: SATELLITE_SCREEN_SELECTED_SATELLITE_POLAR (menuSatelliteScreen.c). Траєкторія й час -- приклад."""
-    d.theme_reset()
-    d.clear_buf()
-    sx = L_SAT["POLAR_GRAPHICS_X_OFFSET"] + (sim.W // 2)
-    max_r = L_SAT["MAX_RADIUS"]
-    d.theme_apply(_it("FG_CHANNEL_NAME"), _it("BG"))
-    d.print_at(4, (sim.H // 2) - 4, "SO-50", FONT_2)
-    d.theme_apply(_it("FG_POLAR_DRAWING"), _it("BG"))
-    d.draw_circle(sx, sim.H // 2, max_r, True)
-    d.draw_circle(sx, sim.H // 2, (max_r // 3) * 2, True)
-    d.draw_circle(sx, sim.H // 2, (max_r // 3), True)
-    d.fast_vline(sx, (sim.H // 2) - (max_r + 4), (max_r + 4) * 2, True)
-    d.fast_hline(sx - (max_r + 4), sim.H // 2, (max_r + 4) * 2, True)
-    d.theme_reset()
-    # до початку польоту: «Макс:52°» знизу, зворотний відлік зверху (12:34 до AOS)
-    d.print_at(4, (sim.H - 16) - 4, "%s:%02d%c" % (UA["maximum"], 52, 176), FONT_3)
-    d.print_at(8, 4, "-%d:%02d" % (12, 34), FONT_2)
-    last_x = last_y = 0.0
-    sat_x = sat_y = None
-    for n, (az_i, el_i) in enumerate(sample_pass()):
-        az = _f32(math.radians(az_i))
-        el_factor = _f32((1 - (abs(el_i) / 90)) * max_r)
-        s_, c_ = _f32(math.sin(az)), _f32(math.cos(az))
-        x = _f32(sx + (s_ * el_factor))
-        y = _f32((sim.H // 2) - (c_ * el_factor))
-        if n == 0:
-            sat_x, sat_y = int(x), int(y)
-        else:
-            d.draw_line(int(last_x), int(last_y), int(x), int(y), True)
-        last_x, last_y = x, y
-    d.theme_apply(_it("FG_SATELLITE_COLOUR"), _it("BG"))
-    d.fill_circle(sat_x, sat_y, L_SAT["DOT_RADIUS"] + 1, True)
-    d.theme_reset()
-    # вертикальний S-метр праворуч (8 пікселів): рівень -105 дБм
-    bar_w = 8
-    rssi = min(max(0, st["rssi_sat"] - L["SMETER_S0"]), (L["SMETER_S9"] - L["SMETER_S0"]))
-    rssi = (rssi * sim.H) // (L["SMETER_S9"] - L["SMETER_S0"])
-    d.theme_apply(_it("FG_RSSI_BAR"), _it("BG"))
-    d.fill_rect(sim.W - bar_w, 0, bar_w, sim.H - rssi, True)
-    d.fill_rect(sim.W - bar_w, sim.H - rssi, bar_w, rssi, False)
-    d.theme_reset()
+    _replay_satui(d, st, "satellite")
 
+
+def scr_satellite_radar_pass(d, st):
+    _replay_satui(d, st, "satellite_radar_pass")
+
+
+def scr_satellite_pass(d, st):
+    _replay_satui(d, st, "satellite_pass")
+
+
+def scr_satellite_main(d, st):
+    _replay_satui(d, st, "satellite_main")
+
+
+def scr_satellite_main_pass(d, st):
+    _replay_satui(d, st, "satellite_main_pass")
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+#  GPS (menuGPS.c)
+# ---------------------------------------------------------------------------------------------------------------------------------
 
 def maidenhead(lat, lon):
     """coordsToMaidenhead() (uiUtilities.c): шестизнаковий локатор."""
@@ -749,7 +767,12 @@ SCREENS = [
     ("input", "Ввід номера", scr_input),
     ("notification", "Сповіщення", scr_notification),
     ("splash", "Заставка", scr_splash),
-    ("satellite", "Супутник", scr_satellite),
+    ("satellite_list", "Супутники: прольоти", scr_satellite_list),
+    ("satellite", "Супутник: радар", scr_satellite),
+    ("satellite_radar_pass", "Супутник: радар, проліт", scr_satellite_radar_pass),
+    ("satellite_pass", "Супутник: проліт", scr_satellite_pass),
+    ("satellite_main", "Супутник: частоти", scr_satellite_main),
+    ("satellite_main_pass", "Супутник: під час прольоту", scr_satellite_main_pass),
     ("gps", "GPS (у цій збірці екрана нема)", scr_gps),
 ]
 SCREEN_FUNCS = {k: f for k, _t, f in SCREENS}

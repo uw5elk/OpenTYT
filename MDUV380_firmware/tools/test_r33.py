@@ -444,7 +444,13 @@ EXPECTED_ITEMS = {          # які елементи теми мусить мі
     "input": {"BG", "BG_MENU_NAME", "FG_MENU_NAME", "FG_TEXT_INPUT", "FG_DECORATION"},
     "notification": {"BG", "BG_HEADER_TEXT", "FG_HEADER_TEXT", "BG_NOTIFICATION", "FG_NOTIFICATION", "FG_CHANNEL_CONTACT", "FG_ZONE_NAME", "FG_GPS_COLOUR", "FG_DECORATION"},
     "splash": {"BG_SPLASHSCREEN", "FG_SPLASHSCREEN"},
-    "satellite": {"BG", "FG_DEFAULT", "FG_CHANNEL_NAME", "FG_POLAR_DRAWING", "FG_SATELLITE_COLOUR", "FG_RSSI_BAR"},
+    # R148-SATUI: екрани супутників (панелі й акценти -- кольори поза темою)
+    "satellite_list": {"BG", "FG_DEFAULT"},
+    "satellite": {"BG", "FG_DEFAULT", "FG_CHANNEL_NAME", "FG_POLAR_DRAWING", "FG_RSSI_BAR"},
+    "satellite_radar_pass": {"BG", "FG_DEFAULT", "FG_CHANNEL_NAME", "FG_POLAR_DRAWING", "FG_SATELLITE_COLOUR", "FG_RSSI_BAR"},
+    "satellite_pass": {"BG", "FG_DEFAULT", "FG_POLAR_DRAWING"},
+    "satellite_main": {"BG", "BG_HEADER_TEXT", "FG_DEFAULT", "FG_HEADER_TEXT", "FG_RSSI_BAR"},
+    "satellite_main_pass": {"BG", "BG_HEADER_TEXT", "FG_DEFAULT", "FG_HEADER_TEXT", "FG_RSSI_BAR"},
     "gps": {"BG", "BG_MENU_NAME", "FG_MENU_NAME", "FG_DEFAULT", "FG_DECORATION", "FG_GPS_NUMBER", "FG_GPS_COLOUR", "FG_BD_COLOUR"},
 }
 
@@ -460,7 +466,7 @@ def box_items(d, x, y, w, h):
 
 def test_screens():
     keys = [k for k, _t, _f in sv.SCREENS]
-    check(len(keys) == len(set(keys)) == 13, "Z5: у передпоказі 13 різних екранів: %s" % keys)
+    check(len(keys) == len(set(keys)) == 18, "Z5: у передпоказі 18 різних екранів: %s" % keys)
     check(set(keys) == set(EXPECTED_ITEMS), "Z5: для кожного екрана є очікування")
     pal = unique_palette()
     check(len(set(pal)) == 32, "Z5: тестова палітра має 32 різні кольори")
@@ -532,7 +538,7 @@ def test_screens():
 
 def test_theme_api():
     names = [t for _k, t in th.preview_screens()]
-    check(len(names) == 13 and any("GPS" in n and "нема" in n for n in names), "Z5: у перемикачі екранів 13 пунктів; GPS позначено як відсутній у цій збірці: %s" % [n for n in names if "GPS" in n])
+    check(len(names) == 18 and any("GPS" in n and "нема" in n for n in names), "Z5: у перемикачі екранів 18 пунктів; GPS позначено як відсутній у цій збірці: %s" % [n for n in names if "GPS" in n])
     check(th.SCREEN_W == 160 and th.SCREEN_H == 128, "Z5: розмір екрана 160x128")
     d = th.render_preview("menu")
     check(len(d.px) == 160 * 128, "Z5: render_preview віддає буфер екрана")
