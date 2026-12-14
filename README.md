@@ -219,7 +219,7 @@ ENABLE_CALL_REPLAY=1 ENABLE_APRS_RX=1 ENABLE_CHANNEL_DELETE=1 ENABLE_SQL_OPEN_DE
 ENABLE_ZONE_EDIT=1 ENABLE_CODEPLUG_MENU=1 ENABLE_ROAM_RETRY=1 ENABLE_AES_KEY_NAMES=1 ENABLE_RXGROUP_EDIT=1
 ENABLE_SAT_TONE_SYNC=1 ENABLE_VOLUME_LOW=1 ENABLE_RODATA_AFTER_CODEC=1 ENABLE_LC_DISTANCE=1 ENABLE_DUAL_CHANNEL=1
 ENABLE_TONE_REPLY=1 ENABLE_SMS_STORE_FLASH=1 ENABLE_TONE_DEV_FIX=1 ENABLE_FAST_SCAN=1 ENABLE_DMR_POS=1
-ENABLE_POS_CELLS=1 ENABLE_MENU_GRID=1 ENABLE_USB_DIAG=0`.
+ENABLE_POS_CELLS=1 ENABLE_MENU_GRID=1 ENABLE_SECREG_FIX=1 ENABLE_USB_DIAG=0`.
 
 Прапорці `Makefile` (за коментарями в самому `Makefile`; «У CI» — входить у користувацьку збірку):
 
@@ -245,6 +245,7 @@ ENABLE_POS_CELLS=1 ENABLE_MENU_GRID=1 ENABLE_USB_DIAG=0`.
 | `ENABLE_TONE_REPLY` | «Тон-відгук» | лише українська збірка | так |
 | `ENABLE_SMS_STORE_FLASH` | власне сховище SMS DMR у флеші | разом з `ENABLE_AES` + `ENABLE_DMR_DATA` | так |
 | `ENABLE_TONE_DEV_FIX` | девіація голосу після тонів | — | так |
+| `ENABLE_SECREG_FIX` | читання заводського калібрування без зайвих 256 Б | — | так |
 | `ENABLE_FAST_SCAN` | швидкий спектр і швидкі кроки скану | — | так |
 | `ENABLE_DMR_POS` | позиція в голосовому DMR-виклику | разом з `ENABLE_DMR_DATA`, `ENABLE_AES`, `ENABLE_APRS_RX`, українська | так |
 | `ENABLE_POS_CELLS` | «Моя позиція», 8 комірок | українська з `ENABLE_APRS_RX` | так |

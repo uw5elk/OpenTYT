@@ -351,9 +351,27 @@ bool SPI_Flash_readSecurityRegisters(int startBlock, uint8_t *dataBuf, int size)
 	const uint32_t addrs[] = { 0x1000, 0x2000, 0x3000 };
 	const int securityBlockSize = 256;
 
+#if defined(ENABLE_SECREG_FIX)
+	// R145: рівно стільки блоків, скільки треба на size (угору), починаючи зі startBlock, і не далі третього регістра. Стоковий цикл (гілка
+	// #else) читає на блок більше: calibrationReadFactory() писав через це 768 Б у calibrationData (512 Б).
+	int lastBlock = startBlock + ((size + securityBlockSize - 1) / securityBlockSize);
+
+	if (startBlock < 0)
+	{
+		return false;
+	}
+
+	if (lastBlock > 3)
+	{
+		lastBlock = 3;
+	}
+
+	for (int i = startBlock; i < lastBlock; i++)
+#else
 	int numberofblocks = size / securityBlockSize;
 
 	for (uint8_t i = startBlock; i < numberofblocks + 1; i++)
+#endif
 	{
 		uint32_t addr = addrs[i];
 		uint8_t commandBuf[5] = { R_SEC_REGS, ((addr >> 16) & 0xFF), ((addr >> 8) & 0xFF), (addr & 0xFF), 0x00 };

@@ -261,6 +261,11 @@ ifeq ($(ENABLE_TONE_DEV_FIX),1)
 DEFS += -DENABLE_TONE_DEV_FIX
 endif
 
+# R145: читання регістрів безпеки SPI-флеш (заводське калібрування) без зайвого блока 256 Б.
+ifeq ($(ENABLE_SECREG_FIX),1)
+DEFS += -DENABLE_SECREG_FIX
+endif
+
 # R106-SMSSTORE: сховище SMS DMR у власному кільці секторів SPI-флешу (0x48000..0x4FFFF) замість custom-data блока 7. Діє лише разом з
 # ENABLE_AES і ENABLE_DMR_DATA (functions/sms_flash_store.h). У CI ввімкнено в основній українській збірці. Без прапорця -- байт-у-байт без змін.
 ifeq ($(ENABLE_SMS_STORE_FLASH),1)
