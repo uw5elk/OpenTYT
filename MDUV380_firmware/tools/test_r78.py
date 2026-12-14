@@ -10,22 +10,18 @@ tests/test_volume_low.c зі справжнім volume_low.c):
   6  sound.c: множник DMR ПІСЛЯ АРУ, пік для АРУ -- з вхідного відліку; підказки/мелодії/«Переслухати» не ослаблюються; рампа;
   7  volume_low.c: єдиний шлях запису в кодек -- radioWriteReg2byte(0x44, 0x06, ...); жодного DMR-значення, SPI/I2C напряму; блок пишеться лише через custom-data;
   8  R81: vollow_ua.h і рядків «Мін.гучн.» немає ніде (пункт меню прибрано, режим фіксований);
-  9  збірка без ENABLE_VOLUME_LOW: токени препроцесора (gcc -E -P) sound.c, trx.c, applicationMain.c, codeplug.c збігаються з комітом R77B у усіх конфігураціях.
+  9  прибрано в R143 (порівняння токенів з комітом R77B застаріло); захист #if перевіряє пункт 1, типову збірку -- check_default_build.sh.
   10 R81 / R98-FIX7: режим фіксований (VOLLOW_FIXED_MODE = 2, vlEffectiveMode, Load не читає блок 17), коліно -- ОДНА константа VOLLOW_KNEE = 32 + мутанти.
-Запуск: python3 tools/test_r78.py   (база для 9: коміт з темою «R77B:», або змінна R78_BASE)"""
+Запуск: python3 tools/test_r78.py"""
 import math
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 APP = os.path.join(FW, "application")
 sys.path.insert(0, HERE)
-from r96_tokfilter import strip_r96   # noqa: E402
 FAILS = []
 N = [0]
 
@@ -60,25 +56,6 @@ def guarded_lines(text, needle_re):
             if not re.match(r"\s*(//|/\*|\*)", line) and not s.startswith("#include"):
                 bad.append((i, s))
     return bad
-
-
-def find_base():
-    if os.environ.get("R78_BASE"):
-        return os.environ["R78_BASE"]
-    if not shutil.which("git"):
-        return None
-    r = subprocess.run(["git", "-C", FW, "log", "--format=%H", "--grep=^R77B:", "-1"], capture_output=True, text=True)
-    return r.stdout.strip() or None
-
-
-def tokens_of(root, rel, incs, defs):
-    defs = [d for d in defs if d != "-DENABLE_DUAL_CHANNEL"]   # R97: «Подвійний прийом» -- новий код лише під прапорцем; без нього токени мають збігтися з базою
-    r = subprocess.run(["gcc", "-E", "-P", "-std=gnu11", "-w"] + incs + defs + [rel], cwd=root, capture_output=True)
-    if r.returncode != 0:
-        return None
-    # R82: два нові UA-поля в кінці stringsTable_t (channels_protect, satellite_mode) законно змінюють токени файлів, що підключають uiLanguage.h; вирізаємо їх (їх перевіряє test_r82.py)
-    out = r.stdout.replace(b"const char channels_protect[17];", b"").replace(b"const char satellite_mode[17];", b"").replace(b"const char talkaround_menu[17];", b"").replace(b"const char talker_beep[17];", b"").replace(b"const char contact_lines[17];", b"").replace(b"const char contact_order_0[17];", b"").replace(b"const char contact_order_1[17];", b"").replace(b"const char contact_order_2[17];", b"").replace(b"const char contact_order_3[17];", b"")
-    return strip_r96(out).split()   # R96: законні вставки (див. r96_tokfilter.py)
 
 
 def main():
@@ -195,58 +172,6 @@ def main():
     check(not fixed_k_ok(lgc, vl.replace("s_mode = vlEffectiveMode(0U);", "s_mode = vlModeSanitize(raw);")), "мутант: Load читає значення блока ловиться")
     check(re.search(r"VOLLOW_DEPTH_DMR_DB\s+36U", lgc) and re.search(r"VOLLOW_DEPTH_FM_DB\s+23U", lgc) and re.search(r"VOLLOW_FM_FLOOR_LOW\s+0x0FU", lgc), "R81: D_DMR 36, D_FM 23, підлога 0x0F не змінились")
     check(not re.search(r"VOLLOW_DEPTH_DMR_DB\s+36U", lgc.replace("36U", "30U")), "мутант: D_DMR != 36 ловиться")
-
-    # 9: збірки без прапорця не змінились
-    base = find_base()
-    if not base or not shutil.which("gcc"):
-        print("test_r78: бази R77B нема (або нема gcc) -- пункт 9 пропущено (задай R78_BASE)")
-    else:
-        import check_menu_tables as cmt
-        incs, cfgs = cmt.load_configs(FW)
-        root = tempfile.mkdtemp(prefix="r78_base_")
-        try:
-            tar = subprocess.run(["git", "-C", FW, "archive", base, "application"], capture_output=True)
-            if tar.returncode != 0:
-                print("test_r78: git archive не вдався -- пункт 9 пропущено")
-            else:
-                subprocess.run(["tar", "-x", "-C", root], input=tar.stdout, check=True)
-                # R112-STOCKFIX: Д1 і Д3 СВІДОМО змінили codeplug.c (безумовно, рішення власника). Щоб пункт 9 і далі ловив ЧУЖІ зміни, ті самі дві правки
-                # накладаються на базу; якщо в базі нема стокових шаблонів -- провал (правки R112 мали б бути знайдені рівно один раз).
-                bcp = os.path.join(root, "application", "source", "functions", "codeplug.c")
-                btxt = open(bcp, encoding="utf-8").read()
-                import test_r112stockfix as t112
-                d1_anchor = "\t\t\tdataHeaderAddress += sizeof(codeplugCustomDataBlockHeader_t) + blockHeader->dataLength;"
-                d3_old = ("\t\tSPI_Flash_write(FLASH_ADDRESS_OFFSET + dataHeaderAddress, (uint8_t *)&blockHeader, sizeof(codeplugCustomDataBlockHeader_t));\n"
-                          "\t\tSPI_Flash_write(FLASH_ADDRESS_OFFSET + dataHeaderAddress + sizeof(codeplugCustomDataBlockHeader_t), dataBuf, len);\n\t\treturn true;")
-                cur = open(os.path.join(FW, "application", "source", "functions", "codeplug.c"), encoding="utf-8").read()
-                d3_new = cur[cur.index("\t\t// R112 Д3:"):cur.index("\t\treturn (okHeader && okData);") + len("\t\treturn (okHeader && okData);")]
-                check(btxt.count(d1_anchor) == 1 and btxt.count(d3_old) == 1, "R112: у базі знайдено стокові місця Д1/Д3 для накладання")
-                btxt = btxt.replace(d1_anchor, t112.D1_BLOCK + d1_anchor).replace(d3_old, d3_new)
-                # R122-AUDITFIX Р2-6: ініціалізація cacheOffset -- свідома безумовна правка (проти maybe-uninitialized на ARM -Os); накладається на базу так само
-                cur_line = [l for l in cur.split("\n") if l.startswith("\tint cacheOffset = 0;")]
-                check(len(cur_line) == 1 and btxt.count("\tint cacheOffset;\n") == 1, "R122: у базі й у поточному файлі знайдено місце cacheOffset для накладання")
-                btxt = btxt.replace("\tint cacheOffset;\n", cur_line[0] + "\n", 1)
-                open(bcp, "w", encoding="utf-8").write(btxt)
-                for entry in os.listdir(FW):
-                    if entry != "application" and not os.path.exists(os.path.join(root, entry)):
-                        os.symlink(os.path.join(FW, entry), os.path.join(root, entry))
-                n = 0
-                for name, defs in cfgs:
-                    nd = [x for x in defs if x not in ("-DENABLE_VOLUME_LOW", "-DENABLE_TONE_REPLY", "-DENABLE_SMS_STORE_FLASH", "-DENABLE_TONE_DEV_FIX", "-DENABLE_FAST_SCAN", "-DENABLE_DMR_POS")]   # R127: DMR_POS законно додає тип блока 21 у codeplug.h і виклик dmrPosTick() у applicationMain.c   # R119: FAST_SCAN законно додає оголошення в settings.h/AT1846S.h/menuSystem.h   # R114: прапорець законно додає оголошення в trx.h і функцію в trx.c; R99-TONE: прапорець законно додає тип блока 19 у codeplug.h; R106: тік сховища SMS у applicationMain.c
-                    for rel in ("source/functions/sound.c", "source/functions/trx.c", "source/applicationMain.c", "source/functions/codeplug.c"):   # R81: menuRadioOptions.c змінено свідомо (пункти прибрано) -- його перевіряє test_r81.py
-                        if rel.endswith("applicationMain.c") and "-DLANGUAGE_BUILD_UKRAINIAN" in defs:
-                            continue       # R91A: «Гучність» (картка гучності) в українській збірці завжди On -- макрос SETTINGS_VISUAL_VOLUME_EFFECTIVE() законно змінює токени; перевіряє test_r91a
-                        if rel.endswith("sound.c") and "-DENABLE_VOLUME_PROBE" in defs:
-                            continue       # діагностична збірка: блок R77A у sound.c законно спільний із R78 (перероблено в один; поведінку проби перевіряє test_volume_probe)
-                        p = os.path.join("application", rel)
-                        a, b = tokens_of(FW, p, incs, nd), tokens_of(root, p, incs, nd)
-                        if a is None and b is None:
-                            continue
-                        n += 1
-                        check(a is not None and a == b, "конфігурація %s, %s -- без ENABLE_VOLUME_LOW токени збігаються з %s" % (name, rel, base[:7]))
-                check(n > 100, "порівняно достатньо пар файл/конфігурація (%d)" % n)
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
 
     if FAILS:
         print("test_r78: ПРОВАЛІВ: %d (з %d перевірок)" % (len(FAILS), N[0]))
