@@ -221,7 +221,7 @@ bool SPI_Flash_write(uint32_t a, uint8_t *b, int n) { (void)a; s_spiWrites++; if
 bool codeplugSetOpenGD77CustomData(CodeplugCustomDataType_t t, uint8_t *buf, int len)
 {
 #if defined(ENABLE_POS_CELLS)
-	if (t == CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS) { if (len != 130) { return false; } memcpy(s_pflash, buf, 130); s_pflashValid = true; return true; }
+	if (t == CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS) { if ((len != 130) || (s_regionMagic == false)) { return false; } memcpy(s_pflash, buf, 130); s_pflashValid = true; return true; }
 #endif
 	if ((t == CODEPLUG_CUSTOM_DATA_TYPE_APRS_BEACON_CFG) && (len == APRSB_BLOCK_LEN) && s_regionMagic && (s_flashBroken == false))
 	{

@@ -60,6 +60,18 @@ void menuDisplayEntry(int loopOffset, int focusedItem, const char *t, int32_t op
 	if (s_nrows < 64) { snprintf(s_rows[s_nrows++], 80, "%s%s", (focusedItem == menuDataGlobal.currentItemIndex) ? ">" : " ", t); }
 }
 
+/* Як dmr_aes_hook.c: нема магії -- пише її через SPI_Flash_write. */
+int dmrAesEnsureCustomDataRegion(void)
+{
+	uint8_t hdr[12];
+
+	(void)SPI_Flash_read(0, hdr, 12);
+	if (memcmp(hdr, "OpenGD77", 8) == 0) { return 1; }
+	memcpy(hdr, "OpenGD77", 8);
+	hdr[8] = hdr[9] = hdr[10] = hdr[11] = 0xFF;
+	return SPI_Flash_write(0, hdr, 12) ? 1 : 0;
+}
+
 static posCellsBlock_t blk(void) { posCellsBlock_t b; (void)posCellsLoad(&b); return b; }
 static void sk2click(char k)
 {
@@ -308,8 +320,23 @@ static void testDmrRows(void)
 	aprsModeMsgSessionClose();
 }
 
+/* R143: регіон custom-data без магії «OpenGD77» -- комірка все одно записується. */
+static void testBlankRegion(void)
+{
+	posCellsBlock_t b;
+
+	start();
+	b = blk();
+	posCellsSetName(&b, 2, "Нова");
+	s_regionMagic = false;
+	s_pflashValid = false;
+	CHECK(posCellsStore(&b), "R143: запис у регіон без магії");
+	CHECK(s_regionMagic && s_pflashValid, "R143: магію створено, блок записано");
+}
+
 int main(void)
 {
+	testBlankRegion();
 	testList();
 	testActivate();
 	testDigits();

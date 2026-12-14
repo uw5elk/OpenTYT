@@ -2,6 +2,7 @@
  * pos_cells.c -- R132-POSCELLS: сховище й дзеркало «Моя позиція» з 8 комірок. Опис -- functions/pos_cells.h.
  */
 #include "functions/pos_cells.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 
 #if defined(POS_CELLS)
 #include <string.h>
@@ -188,6 +189,7 @@ bool posCellsStore(const posCellsBlock_t *b)
 	{
 		return true;   /* у флеші вже те саме -- не зношуємо */
 	}
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	return codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_POS_CELLS, (uint8_t *)b, (int)POSC_BLOCK_LEN);
 }
 

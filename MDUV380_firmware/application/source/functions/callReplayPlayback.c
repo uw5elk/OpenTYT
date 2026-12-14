@@ -20,6 +20,7 @@
 #ifdef ENABLE_CALL_REPLAY
 
 #include "functions/callReplay.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 #include "dmr_codec/codec.h"          /* codecDecode/codecInit, тягне HR-C6000.h (AMBE_AUDIO_LENGTH) */
 #include "functions/sound.h"          /* wavbuffer_count, audioAmp*, soundTick*, FreeRTOS task.h */
 #include "functions/trx.h"            /* trxTransmissionEnabled/trxIsTransmitting/trxCarrierDetected */
@@ -178,6 +179,7 @@ bool callReplayConfigSave(bool enabled)
 	cfg.version = CALL_REPLAY_CFG_VERSION;
 	cfg.enabled = (enabled ? 1U : 0U);
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	bool ok = codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_CALL_REPLAY_CONFIG, (uint8_t *)&cfg, (int)sizeof(cfg));
 
 	if (ok)

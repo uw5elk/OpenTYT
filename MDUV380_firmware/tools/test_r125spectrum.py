@@ -167,6 +167,7 @@ static void displayPrintCentered(int y, const char *t, int f) { (void)y; (void)t
 /* флеш: блок 20 */
 static uint8_t flashBlk[8]; static int flashLen = 0; static int flashWrites = 0;
 static bool codeplugGetOpenGD77CustomDataBounded(int t, uint8_t *buf, int maxLen) { (void)t; if (flashLen == 0) return false; memcpy(buf, flashBlk, (size_t)MIN(maxLen, flashLen)); return true; }
+static int dmrAesEnsureCustomDataRegion(void) { return 1; }   /* R143 */
 static bool codeplugSetOpenGD77CustomData(int t, uint8_t *buf, int len) { (void)t; if ((flashLen != 0) && (flashLen != len)) return false; memcpy(flashBlk, buf, (size_t)len); flashLen = len; flashWrites++; return true; }
 /* змінні огляду (R120 і раніше) */
 static bool vfoSweepWide = false; static uint8_t vfoSweepSubIndex = 0, vfoSweepColumnPeak = 0;

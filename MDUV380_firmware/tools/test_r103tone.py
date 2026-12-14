@@ -55,6 +55,7 @@ WRAP_PRE = r'''
 static uint8_t g_flash[8]; static int g_present = 0;
 static bool codeplugGetOpenGD77CustomDataBounded(int type, uint8_t *d, int len)
 { if ((type != 19) || !g_present || (len != 8)) return false; memcpy(d, g_flash, 8); return true; }
+static int dmrAesEnsureCustomDataRegion(void) { return 1; }   /* R143 */
 static bool codeplugSetOpenGD77CustomData(int type, uint8_t *d, int len)
 { if ((type != 19) || (len != 8)) return false; memcpy(g_flash, d, 8); g_present = 1; return true; }
 

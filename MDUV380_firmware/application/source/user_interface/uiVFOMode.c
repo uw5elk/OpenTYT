@@ -26,6 +26,7 @@
  *
  */
 #include "user_interface/uiGlobals.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 #include "hardware/HR-C6000.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
 #include "hardware/radioHardwareInterface.h"
@@ -3670,6 +3671,7 @@ static bool vfoSweepCfgSave(void)
 		return true;   // нічого не змінилось -- флеш не чіпаємо
 	}
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	return codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG, raw, VFO_SWEEP_CFG_LEN);
 }
 

@@ -692,6 +692,7 @@ void dmrSmsTxModeSet(uint8_t mode)
 #else
 	if (mode != 0) { mode = 2; }
 #endif
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_SMS_TX_MODE, &mode, 1);
 }
 

@@ -88,6 +88,7 @@ static uint8_t g_flash[8]; static int g_present = 0, g_writes = 0;
 static uint32_t ticksGetMillis(void) { return 0U; }   /* R141: toneReplyLoad() ставить s_trSm.t */
 static bool codeplugGetOpenGD77CustomDataBounded(int type, uint8_t *d, int len)
 { if ((type != 19) || !g_present || (len != 8)) return false; memcpy(d, g_flash, 8); return true; }
+static int dmrAesEnsureCustomDataRegion(void) { return 1; }   /* R143 */
 static bool codeplugSetOpenGD77CustomData(int type, uint8_t *d, int len)
 { if ((type != 19) || (len != 8)) return false; memcpy(g_flash, d, 8); g_present = 1; g_writes++; return true; }
 '''

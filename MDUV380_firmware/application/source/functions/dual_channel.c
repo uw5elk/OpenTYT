@@ -3,6 +3,7 @@
  * Лише з -DENABLE_DUAL_CHANNEL (українська збірка UV380); хостовий тест -- з -DDUAL_CHANNEL_HOST_TEST.
  */
 #include "functions/dual_channel.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 
 #if defined(DUAL_CHANNEL_ENABLED) || defined(DUAL_CHANNEL_HOST_TEST)
 
@@ -320,6 +321,7 @@ bool dcFlush(void)
 		return true;
 	}
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	return codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_DUAL_CHANNEL_CFG, (uint8_t *)&want, (int)sizeof(want));
 }
 
@@ -332,6 +334,7 @@ bool dcDisableWithReturnA(uint8_t typeRet, uint16_t idxRet)
 	dcCfgBuildEx(&want, false, (s_dc.pointerB != 0U), s_dc.chB, s_dc.typeB, s_dc.typeA);
 	dcCfgSetReturnA(&want, typeRet, idxRet);
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	return codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_DUAL_CHANNEL_CFG, (uint8_t *)&want, (int)sizeof(want));
 }
 

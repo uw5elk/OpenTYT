@@ -3,6 +3,7 @@
  * Лише з -DENABLE_ROAM_RETRY.
  */
 #include "functions/roam_cfg.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 
 #if defined(ENABLE_ROAM_RETRY)
 
@@ -168,6 +169,7 @@ bool roamNameSet(uint8_t list, const char *name)
 		return true;
 	}
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	if (codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_ROAM_NAMES, want, (int)sizeof(want)) == false)
 	{
 		return false;
@@ -238,6 +240,7 @@ bool roamCfgSave(bool enabled, uint8_t maxHops)
 		return true;
 	}
 
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	if (codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_ROAM_CFG, (uint8_t *)&want, (int)sizeof(want)))
 	{
 		s_enabled = enabled;

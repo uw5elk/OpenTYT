@@ -3,6 +3,7 @@
  * Чиста частина (стан-машина, блок, межі) -- з TONE_REPLY_ENABLED або TONE_REPLY_HOST_TEST; обгортка з залізом -- лише TONE_REPLY_ENABLED.
  */
 #include "functions/tone_reply.h"
+#include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 
 #if defined(TONE_REPLY_ENABLED) || defined(TONE_REPLY_HOST_TEST)
 
@@ -325,6 +326,7 @@ bool toneReplySave(void)
 		return true;   /* нічого не змінилось і у флеші вже v4 -- флеш не чіпаємо (v1/v2/v3 лишається, доки не збережено) */
 	}
 	toneReplyCfgBuild(&raw, &s_trCfg, (s_trEnabled != 0U));
+	(void)dmrAesEnsureCustomDataRegion();   /* R143: без магії «OpenGD77» запис не відбудеться */
 	if (codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_TONE_REPLY_CFG, (uint8_t *)&raw, (int)sizeof(raw)))
 	{
 		s_trSaved = s_trCfg;
