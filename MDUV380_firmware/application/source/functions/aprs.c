@@ -46,6 +46,9 @@
 #include "functions/aprs.h"
 #include "hardware/HR-C6000.h"
 #include "functions/satellite.h"
+#if defined(ENABLE_SAT_UI)
+#include "functions/satellite_ui.h"   /* R148-FIX4: SATELLITE_UI_ENABLED -- «Передача APRS» на панелі екрана супутника */
+#endif
 #include "functions/aprs_rx.h"   // R8-fix: aprsRxStopForTx() (лише ENABLE_APRS_RX + українська)
 #include "functions/aprs_mode.h" // R10-fix: aprsModeIsActive() для трасування (під APRS_RX)
 #if defined(HAS_GPS)
@@ -2100,6 +2103,14 @@ bool aprsBeaconingSendBeacon(bool fromSatScreen, bool forcedManualBeaconing)
 			{
 				uiUtilityDrawAprsTxLabel();
 				displayRender();
+			}
+			else
+#endif
+#if defined(SATELLITE_UI_ENABLED)
+			/* R148-FIX4: новий екран супутника -- напис на панелі відліку, а не поверх назви й «до AOS» (y = 32) */
+			if (fromSatScreen)
+			{
+				menuSatelliteAprsTxLabel();
 			}
 			else
 #endif

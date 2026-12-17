@@ -16,6 +16,14 @@
 #define SATELLITE_UI_ENABLED 1
 #endif
 
+#if defined(SATELLITE_UI_ENABLED)
+// R148-FIX4: «Передача APRS» на панелі головного екрана (menuSatelliteScreen.c). Стоковий «APRS Tx» малювався на y = 32 і різав
+// навпіл назву й відлік «до AOS»; екран під час пакета не перемальовується, тож напис мусить стати на своє місце.
+void menuSatelliteAprsTxLabel(void);
+// R148-FIX4: набір, з якого зараз беруться частоти й тон (satUiFreqSetFor() для поточного режиму клавіш 1/2)
+int menuSatelliteFreqSet(void);
+#endif
+
 #define SAT_UI_LOS_MAX_DEFER_SECS   10U   // сигнал на LOS чекає, доки «Супутник off» озвучить, але не довше
 
 typedef enum
@@ -46,6 +54,7 @@ static inline const char *satUiDirection(int azimuth)
 
 // R148-FIX1: набір 1 («голос») насправді APRS -- той самий прийом, що й у наборі 2, або частота 145,825 МГц (± доплер).
 // Так у стартовій таблиці NO-44: набір 1 = 145,825 МГц, і екран писав «Голос». rx у Гц (як currentSatelliteResults.freqs[].rxFreq).
+// R148-FIX4: екран цим більше не користується -- підпис угорі тепер режим PTT (клавіша 1 -- «Голос», 2 -- «APRS»), див. satUiFreqSetFor().
 #define SAT_UI_APRS_HZ           145825000U
 #define SAT_UI_APRS_TOLERANCE_HZ 5000U       // доплер на 2 м не більший за ~3,5 кГц
 
@@ -58,6 +67,29 @@ static inline bool satUiVoiceSetIsAprs(uint32_t voiceRx, uint32_t aprsRx)
 
 	return ((voiceRx == aprsRx) ||
 			(((voiceRx > SAT_UI_APRS_HZ) ? (voiceRx - SAT_UI_APRS_HZ) : (SAT_UI_APRS_HZ - voiceRx)) <= SAT_UI_APRS_TOLERANCE_HZ));
+}
+
+// R148-FIX4: клавіші 1/2 -- режим PTT (1 -- голос FM, 2 -- пакет APRS) на БУДЬ-ЯКОМУ супутнику. Частоти беремо з набору цього режиму,
+// а якщо в ньому нема передачі -- з другого набору: NO-44 (набір 1 без TX) голосом іде на 145,825, SO-50 (без набору APRS) пакетом --
+// на частоту ретранслятора. -> індекс набору (0/1), звідки брати RX/TX і тон. Набори 3+ (старі кодплаги) не чіпаємо.
+static inline int satUiFreqSetFor(int mode, uint32_t voiceRx, uint32_t voiceTx, uint32_t aprsRx, uint32_t aprsTx)
+{
+	const uint32_t rx[2] = { voiceRx, aprsRx };
+	const uint32_t tx[2] = { voiceTx, aprsTx };
+
+	if ((mode != 0) && (mode != 1))
+	{
+		return mode;
+	}
+	if (tx[mode] != 0U)
+	{
+		return mode;
+	}
+	if (tx[1 - mode] != 0U)
+	{
+		return (1 - mode);
+	}
+	return (((rx[mode] == 0U) && (rx[1 - mode] != 0U)) ? (1 - mode) : mode);
 }
 
 // Відлік словами: «за 45 с», «за 28 хв», «за 2 год 5 хв»

@@ -135,6 +135,11 @@ static uint32_t nextAlarmBeepTime = 0;
 static bool hasRecalculated;
 static bool hasSelectedSatellite = false;
 satelliteFreq_t currentSatelliteFreqIndex = SATELLITE_VOICE_FREQ;
+#if defined(SATELLITE_UI_ENABLED)
+#define SAT_FREQ_SET ((satelliteFreq_t)menuSatelliteFreqSet())   // R148-FIX4: клавіша = режим PTT, частоти -- з набору цього режиму або з другого
+#else
+#define SAT_FREQ_SET currentSatelliteFreqIndex
+#endif
 
 #if defined(SATELLITE_UI_ENABLED)
 // R148-SATUI: новий вигляд чотирьох екранів супутників (160x128). Клавіші, порядок екранів, будильник і голосові підказки -- як без прапорця.
@@ -165,6 +170,13 @@ typedef enum { SAT_UI_GREEN = 0, SAT_UI_YELLOW, SAT_UI_RED, SAT_UI_BLUE, SAT_UI_
 static satUiLosSignal_t satUiLos = { 0, 0 };
 static uint32_t satUiDrawnKey = 0;        // що зараз намальовано (періодичне оновлення: часткове, доки не змінилось)
 static bool satUiTimerRedraw = false;     // перемальовування за часом: озвучку не чіпати
+
+int menuSatelliteFreqSet(void)
+{
+	return satUiFreqSetFor((int)currentSatelliteFreqIndex,
+			currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].txFreq,
+			currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].txFreq);
+}
 
 static const uint8_t satUiBellIcon[11] = { 0x08, 0x1C, 0x3E, 0x3E, 0x3E, 0x3E, 0x7F, 0x7F, 0x00, 0x1C, 0x08 };   // 7x11, XBM
 
@@ -1052,9 +1064,9 @@ static void satUiFrequency(int y, const char *label, uint32_t hz)
 	displayPrintAt(DISPLAY_SIZE_X - 26, y, "MHz", FONT_SIZE_3);
 }
 
-// R148-FIX2: нижній рядок -- які цифрові клавіші перемикають набори («1 Голос  2 APRS»; R148-FIX3: набір 3 прибрано); поточний набір -- на панелі,
-// набір без частоти -- сірим. Підпис набору 1 той самий, що й угорі (APRS, якщо набір 1 на частоті APRS).
-static void satUiDrawSetKeys(const char *names[], satelliteFreq_t voiceNameIndex)
+// R148-FIX2: нижній рядок -- які цифрові клавіші перемикають набори («1 Голос  2 APRS»; R148-FIX3: набір 3 прибрано); поточний -- на панелі.
+// R148-FIX4: клавіша -- режим PTT (голос FM / пакет APRS) на будь-якому супутнику; сіра, лише коли в цьому режимі нема на чому передавати.
+static void satUiDrawSetKeys(const char *names[])
 {
 	char buffer[16];
 
@@ -1062,9 +1074,12 @@ static void satUiDrawSetKeys(const char *names[], satelliteFreq_t voiceNameIndex
 	{
 		const int16_t x = SAT_UI_KEYS_X + (i * (SAT_UI_KEYS_W + SAT_UI_KEYS_GAP));
 		const bool current = ((satelliteFreq_t)i == currentSatelliteFreqIndex);
-		const bool empty = (currentSatelliteResults.freqs[i].rxFreq == 0U);
+		// R148-FIX4: клавіша -- режим PTT; сіра, лише коли передавати в цьому режимі нема на чому (жоден набір без TX)
+		const bool empty = (currentSatelliteResults.freqs[satUiFreqSetFor(i,
+				currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].txFreq,
+				currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].txFreq)].txFreq == 0U);
 
-		snprintf(buffer, sizeof(buffer), "%d %s", (i + 1), names[(i == 0) ? voiceNameIndex : i]);
+		snprintf(buffer, sizeof(buffer), "%d %s", (i + 1), names[i]);
 
 		if (current)
 		{
@@ -1087,10 +1102,9 @@ static void satUiDrawSetKeys(const char *names[], satelliteFreq_t voiceNameIndex
 static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 {
 	const char *freqNames[] = { currentLanguage->voice_prompt_level_1, currentLanguage->APRS, "CW Rx" };// Temporary hard coded names, will eventually need new language strings
-	// R148-FIX1: набір 1 з частотою APRS (NO-44 у стартовій таблиці) підписуємо «APRS», а не «Голос»
-	const satelliteFreq_t nameIndex = (((currentSatelliteFreqIndex == SATELLITE_VOICE_FREQ) &&
-			satUiVoiceSetIsAprs(currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq)) ?
-			SATELLITE_APRS_FREQ : currentSatelliteFreqIndex);
+	// R148-FIX4: підпис -- режим PTT (клавіша 1 -- «Голос», 2 -- «APRS»); частоти -- з набору цього режиму або з другого (satUiFreqSetFor)
+	const satelliteFreq_t nameIndex = currentSatelliteFreqIndex;
+	const satelliteFreq_t freqSet = (satelliteFreq_t)menuSatelliteFreqSet();
 	const satellitePass_t *pass = &currentActiveSatellite->predictions.passes[0];
 	const time_t_custom now = uiDataGlobal.dateTimeSecs;
 	const bool valid = (pass->valid == PREDICTION_RESULT_OK);
@@ -1108,7 +1122,7 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 	if (full)
 	{
 		const uint32_t key = ((uint32_t)themeDaytime + 1U) + ((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) +
-				((uint32_t)currentSatelliteFreqIndex << 16) + ((uint32_t)nameIndex << 20) + (valid ? 2U : 0U) + (ongoing ? 4U : 0U);
+				((uint32_t)currentSatelliteFreqIndex << 16) + ((uint32_t)freqSet << 20) + (valid ? 2U : 0U) + (ongoing ? 4U : 0U);
 		char buffer[32];
 		char clock[16];
 
@@ -1178,13 +1192,13 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 		}
 		satUiPlain();
 
-		if (currentSatelliteResults.freqs[currentSatelliteFreqIndex].rxFreq != 0)
+		if (currentSatelliteResults.freqs[freqSet].rxFreq != 0)
 		{
-			satUiFrequency(73, "RX", currentSatelliteResults.freqs[currentSatelliteFreqIndex].rxFreq);
+			satUiFrequency(73, "RX", currentSatelliteResults.freqs[freqSet].rxFreq);
 
-			if (currentSatelliteResults.freqs[currentSatelliteFreqIndex].txFreq != 0)
+			if (currentSatelliteResults.freqs[freqSet].txFreq != 0)
 			{
-				satUiFrequency(93, "TX", currentSatelliteResults.freqs[currentSatelliteFreqIndex].txFreq);
+				satUiFrequency(93, "TX", currentSatelliteResults.freqs[freqSet].txFreq);
 			}
 		}
 
@@ -1195,8 +1209,7 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 			displayPrintCentered(SAT_UI_LOS_Y, buffer, FONT_SIZE_2);
 		}
 
-		satUiDrawSetKeys(freqNames, (satUiVoiceSetIsAprs(currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq) ?
-				SATELLITE_APRS_FREQ : SATELLITE_VOICE_FREQ));
+		satUiDrawSetKeys(freqNames);
 
 		if (satUiTimerRedraw && (key == satUiDrawnKey))
 		{
@@ -1241,6 +1254,16 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 	}
 
 	menuSatelliteScreenNextUpdateTime = (ev->time + 250U);
+}
+// R148-FIX4: «Передача APRS» -- на панелі відліку головного екрана (0..159 x 38..70), червоним. PTT діє лише на головному екрані
+// (menuSatelliteIsDisplayingHeader()), а під час пакета екран не перемальовується; після передачі головний екран малюється заново.
+void menuSatelliteAprsTxLabel(void)
+{
+	satUiPanel(0, 38, DISPLAY_SIZE_X, 33);
+	satUiAccent(SAT_UI_RED, true);
+	displayPrintCentered(47, SATUI_APRS_TX, FONT_SIZE_3);
+	satUiPlain();
+	satUiPush(4, 9);    // рядки 4..8 (y 32..71): панель цілком
 }
 #endif // SATELLITE_UI_ENABLED
 
@@ -2103,7 +2126,7 @@ static void handleEvent(uiEvent_t *ev)
 		{
 #if defined(ENABLE_SAT_TONE_SYNC)
 			// R66D: набір змінено -- тон передачі за новим набором (раніше лишався від набору на момент вибору супутника)
-			currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex);
+			currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, SAT_FREQ_SET);
 			satToneNoneIfZero();
 #endif
 			hasRecalculated = true; // Need to set this otherwise the SATELLITE_SCREEN_SELECTED_SATELLITE does not immediately redraw
@@ -2736,6 +2759,13 @@ static void selectSatellite(uint32_t selectedSatellite)
 #if defined(ENABLE_SAT_TONE_SYNC)
 		satToneNoneIfZero();
 #endif
+#if defined(SATELLITE_UI_ENABLED)
+		// R148-FIX4: тон -- з набору, на якому передача (у режимі клавіші це може бути другий набір)
+		currentChannelData->txTone = currentActiveSatellite->freqs[SAT_FREQ_SET].txCTCSS;
+#if defined(ENABLE_SAT_TONE_SYNC)
+		satToneNoneIfZero();
+#endif
+#endif
 
 		if (currentChannelData->chMode == RADIO_MODE_NONE)
 		{
@@ -2812,11 +2842,11 @@ static void calculateActiveSatelliteData(bool forceFrequencyUpdate)
 
 	satelliteCalculateForDateTimeSecs(currentActiveSatellite, uiDataGlobal.dateTimeSecs, &currentSatelliteResults, SATELLITE_PREDICTION_LEVEL_FULL);
 
-	uint32_t rxF = currentSatelliteResults.freqs[currentSatelliteFreqIndex].rxFreq / 10;
-	uint32_t txF = currentSatelliteResults.freqs[currentSatelliteFreqIndex].txFreq / 10;
+	uint32_t rxF = currentSatelliteResults.freqs[SAT_FREQ_SET].rxFreq / 10;
+	uint32_t txF = currentSatelliteResults.freqs[SAT_FREQ_SET].txFreq / 10;
 	currentChannelData->txFreq = txF;// Tx freq can be updated immediately
 #if defined(ENABLE_SAT_TONE_SYNC)
-	currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex);   // R66D: тон завжди за поточним набором (тік, вибір супутника, клавіші 1/2/3)
+	currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, SAT_FREQ_SET);   // R66D: тон завжди за поточним набором (тік, вибір супутника, клавіші 1/2/3)
 	satToneNoneIfZero();
 #endif
 	// Only update the Rx freq is its off by more than 500Hz,

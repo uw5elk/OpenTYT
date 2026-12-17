@@ -4,7 +4,7 @@
 Хост: СПРАВЖНІЙ functions/satellite_ui.h і СПРАВЖНІЙ блок малювання з menuSatelliteScreen.c (стенд tools/satui_host.py).
   А  радар: «E» на одній висоті з «W», радар на 4 px лівіше, сторони світу не під точками AOS/LOS,
      нічого не заходить на S-метр; відлік від години -- дрібним шрифтом, щоб не налазив на коло
-  Б  набір 1 з частотою APRS (NO-44 у стартовій таблиці: 145,825 МГц) підписаний «APRS», не «Голос»; справжній голос -- «Голос»
+  Б  satUiVoiceSetIsAprs (чиста функція); підпис угорі -- режим PTT (R148-FIX4: клавіша 1 -- «Голос» і на NO-44, клавіша 2 -- «APRS»)
   В  проліт: підпис «10°» біля пунктиру, зелена точка AOS і червона LOS на кривій, точка супутника лише під час прольоту,
      під час прольоту крива перемальовується щосекунди
   Г  субтон: «без тону» (0) зводиться до «немає» лише під ENABLE_SAT_TONE_SYNC, передача з тоном не змінюється
@@ -103,7 +103,8 @@ def test_radar(exe, quiet=False):
 def main_label(exe, f0, f1, idx=0):
     log = draws(["sat 0 NO-44 328 152", "pass 0 0 %d %d 36" % (AOS, LOS), "current 0", "now %d" % (AOS - 44),
                  "freq 0 %s" % f0, "freq 1 %s" % f1, "freqindex %d" % idx, "recalculated 1", "draw main 0 0"], exe)[0]
-    t = h.texts(log)
+    # R148-FIX4: «Голос»/«APRS» є й у рядку клавіш -- дивимось лише підпис режиму праворуч угорі (y = 19)
+    t = [h.text_of(x) for x in log if x.split(" ")[0] == "text" and x.split(" ")[2] == "19" and int(x.split(" ")[1]) > 80]
     return ("APRS" in t), ("Голос" in t)
 
 
@@ -131,10 +132,11 @@ def test_label(exe, header, quiet=False):
     got = pure(header)
     if got != "0011110000":
         errs.append("satUiVoiceSetIsAprs: %s, очікувано 0011110000" % got)
-    if main_label(exe, "145825000 0", "145825000 145825000") != (True, False):
-        errs.append("NO-44 (набір 1 = 145,825): має бути «APRS», не «Голос»")
-    if main_label(exe, "145826500 0", "145825000 145825000") != (True, False):
-        errs.append("NO-44 з доплером: має бути «APRS»")
+    # R148-FIX4: підпис -- режим PTT клавіш 1/2 (Богдан: «перемикання не перемикає режим»); на NO-44 клавіша 1 -- «Голос» (FM на 145,825)
+    if main_label(exe, "145825000 0", "145825000 145825000") != (False, True):
+        errs.append("NO-44, клавіша 1: має бути «Голос» (режим PTT)")
+    if main_label(exe, "145826500 0", "145825000 145825000") != (False, True):
+        errs.append("NO-44 з доплером, клавіша 1: має бути «Голос»")
     if main_label(exe, "437800000 145990000", "145825000 145825000") != (False, True):
         errs.append("ISS (голос 437,8): має бути «Голос»")
     if main_label(exe, "145800000 145990000", "145825000 145825000") != (False, True):
@@ -217,8 +219,8 @@ def test_tone(src, quiet=False):
         closed = src.rfind("#endif", 0, c)
         if opened < 0 or closed > opened:
             errs.append("satToneNoneIfZero() поза ENABLE_SAT_TONE_SYNC")
-    if len(calls) != 3:
-        errs.append("викликів satToneNoneIfZero %d, очікувано 3" % len(calls))
+    if len(calls) != 4:   # R148-FIX4: +1 у selectSatellite (тон з набору передачі під SATELLITE_UI_ENABLED)
+        errs.append("викликів satToneNoneIfZero %d, очікувано 4" % len(calls))
     tx = rd(os.path.join(APP, "source", "user_interface", "uiTxScreen.c"))
     if "trxSetTxCSS(currentChannelData->txTone);" not in tx or "satToneNoneIfZero" in tx:
         errs.append("uiTxScreen: передача має брати тон каналу, як і раніше")
@@ -233,7 +235,7 @@ MUTANTS_SCREEN = [
     ('displayPrintAt(SAT_UI_RADAR_X + SAT_UI_RADAR_R + 4, SAT_UI_RADAR_Y - 4, "E"', 'displayPrintAt(SAT_UI_RADAR_X + SAT_UI_RADAR_R + 1, SAT_UI_RADAR_Y - 4, "E"', "radar"),
     ("#define SAT_UI_RADAR_X        96", "#define SAT_UI_RADAR_X        100", "radar"),
     ("if (strlen(clock) > 5)", "if (strlen(clock) > 7)", "radar"),
-    ("freqNames[nameIndex], FONT_SIZE_3), 19, freqNames[nameIndex]", "freqNames[currentSatelliteFreqIndex], FONT_SIZE_3), 19, freqNames[currentSatelliteFreqIndex]", "label"),
+    ("freqNames[nameIndex], FONT_SIZE_3), 19, freqNames[nameIndex]", "freqNames[freqSet], FONT_SIZE_3), 19, freqNames[freqSet]", "label"),
     ('snprintf(label, sizeof(label), "10%c", 176);', 'label[0] = 0;', "pass"),
     ("if ((duration != 0) && (now >= pass->satelliteAOS) && (now <= pass->satelliteLOS))", "if (duration != 0)", "pass"),
     ("\t\t\t\tsatUiPassArc(pass, now);\n", "", "pass"),

@@ -174,8 +174,12 @@ def test_e5_firmware_readonly():
     tx_assign = re.findall(r"currentChannelData->txTone\s*=\s*([^;]+);", scr.replace(helper.group(0), "") if helper else scr)
     # R66D: поза прапорцем -- лише стокове присвоєння; під ENABLE_SAT_TONE_SYNC ще рівно два, і лише через satelliteTxToneFor(поточний супутник, поточний набір)
     stock = "currentActiveSatellite->freqs[currentSatelliteFreqIndex].txCTCSS"
-    synced = "satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex)"
-    check(sorted(tx_assign) == sorted([stock, synced, synced]), "E5: txTone ставиться лише з txCTCSS вибраного набору (стокове + 2 під ENABLE_SAT_TONE_SYNC): %r" % (tx_assign,))
+    # R148-FIX4: набір передачі -- SAT_FREQ_SET (без нового екрана == currentSatelliteFreqIndex; з ним -- набір режиму клавіш 1/2 або другий),
+    # і ще одне присвоєння під SATELLITE_UI_ENABLED у selectSatellite (стокове лишилось як було)
+    synced = "satelliteTxToneFor(currentActiveSatellite, SAT_FREQ_SET)"
+    satui = "currentActiveSatellite->freqs[SAT_FREQ_SET].txCTCSS"
+    check(sorted(tx_assign) == sorted([stock, satui, synced, synced]), "E5: txTone ставиться лише з txCTCSS вибраного набору (стокове + 2 під ENABLE_SAT_TONE_SYNC): %r" % (tx_assign,))
+    check(re.search(r"#if defined\(SATELLITE_UI_ENABLED\)\n#define SAT_FREQ_SET [^\n]*\n#else\n#define SAT_FREQ_SET currentSatelliteFreqIndex\n#endif", scr) is not None, "E5: без нового екрана SAT_FREQ_SET == currentSatelliteFreqIndex (R148-FIX4)")
     sat_c = read(APP, "source", "functions", "satellite.c")
     check("freqs[SATELLITE_APRS_FREQ].txCTCSS = currentSatelliteData->freqs[SATELLITE_APRS_FREQ].armCTCSS = 0;" in sat_c
           and "freqs[SATELLITE_OTHER_FREQ].txCTCSS = currentSatelliteData->freqs[SATELLITE_OTHER_FREQ].armCTCSS = 0;" in sat_c, "E5: у наборів APRS / маяк субтон передачі й взведення = 0 (satellite.c)")

@@ -240,6 +240,7 @@ int main(void)
 			if (!strcmp(arg, "list")) { satUiDrawList(a); }
 			else if (!strcmp(arg, "radar")) { satUiDrawRadar(&ev, a); }
 			else if (!strcmp(arg, "pass")) { satUiDrawPass(a); }
+			else if (!strcmp(arg, "aprstx")) { satUiDrawMain(&ev, a); menuSatelliteAprsTxLabel(); }   // R148-FIX4: головний екран, потім пакет
 			else { satUiDrawMain(&ev, a); }
 			printf("end %u %d\n", menuSatelliteScreenNextUpdateTime, predictionsListSelectedSatellite);
 			satUiTimerRedraw = false;

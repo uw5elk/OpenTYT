@@ -3,7 +3,7 @@
 
 Хост: СПРАВЖНІЙ блок малювання з menuSatelliteScreen.c (стенд tools/satui_host.py).
   А  головний екран: нижній рядок «1 Голос  2 APRS» (R148-FIX3: набір 3 «CW Rx» прибрано), поточний набір на панелі, набір без частоти -- сірим;
-     у NO-44 (набір 1 на частоті APRS) перша клавіша -- «1 APRS», як і підпис угорі
+     R148-FIX4: на кожному супутнику «1 Голос  2 APRS» (режим PTT); сіра -- лише коли в режимі нема на чому передавати
   Б  нічого не налазить: рядок клавіш нижче TX (y 93..108) і нижче «LOS за» (тепер y 109..116), у межах екрана
   В  uiTxScreen: клавіша 2 + PTT без шляху APRS -- сповіщення й сигнал помилки, лише під SATELLITE_UI_ENABLED; рядок у cp1251
   Г  мутанти
@@ -71,7 +71,8 @@ def key_texts(log):
 
 ISS = [(437800000, 145990000), (145825000, 145825000), (145800000, 0)]   # набір 3 у кодплазі може лишитись -- екран його не показує
 NO44 = [(145825000, 0), (145825000, 145825000), (0, 0)]
-SO50 = [(436795000, 145850000), (0, 0), (436795000, 0)]                 # без APRS: «2 APRS» сірим
+SO50 = [(436795000, 145850000), (0, 0), (436795000, 0)]                 # без набору APRS: пакет -- на частоту ретранслятора (R148-FIX4)
+RXONLY = [(145800000, 0), (0, 0), (0, 0)]                              # передавати нема на чому: обидві клавіші сірі
 
 
 def test_keys(exe, quiet=False):
@@ -87,18 +88,14 @@ def test_keys(exe, quiet=False):
             errs.append("ISS, набір %d: на панелі %r" % (idx + 1, on))
         if any(c is not None and c[0] in GREY for _t, _x, _y, c, _o in k):
             errs.append("ISS: сірим без причини (обидва набори з частотою)")
-    k = key_texts(main_log(exe, NO44, 0, AOS - 44))
-    names = [t for t, *_ in k]
-    if names != ["1 APRS", "2 APRS"]:
-        errs.append("NO-44: рядок клавіш %r (перша -- «1 APRS», як угорі)" % names)
-    elif any(c is not None and c[0] in GREY for _t, _x, _y, c, _o in k):
-        errs.append("NO-44: сірим без причини")
-    k = key_texts(main_log(exe, SO50, 0, AOS - 44))
-    names = [t for t, *_ in k]
-    if names != ["1 Голос", "2 APRS"]:
-        errs.append("SO-50: рядок клавіш %r" % names)
-    elif not (k[1][3] is not None and k[1][3][0] in GREY) or (k[0][3] is not None and k[0][3][0] in GREY):
-        errs.append("SO-50: сірим має бути лише «2 APRS» (набору APRS нема)")
+    # R148-FIX4: клавіші -- режими PTT, однакові на кожному супутнику; сіра лише та, для якої нема жодного набору з TX
+    for name, freqs, grey in (("NO-44", NO44, [False, False]), ("SO-50", SO50, [False, False]), ("лише прийом", RXONLY, [True, True])):
+        k = key_texts(main_log(exe, freqs, 0, AOS - 44))
+        names = [t for t, *_ in k]
+        if names != ["1 Голос", "2 APRS"]:
+            errs.append("%s: рядок клавіш %r" % (name, names))
+        elif [c is not None and c[0] in GREY for _t, _x, _y, c, _o in k] != grey:
+            errs.append("%s: сірим має бути %r" % (name, grey))
     if not quiet:
         for e in errs:
             check(False, "А: " + e)
@@ -165,8 +162,8 @@ def test_tx(src, quiet=False):
 
 MUTANTS = [
     ("const bool current = ((satelliteFreq_t)i == currentSatelliteFreqIndex);", "const bool current = (i == 0);", test_keys),
-    ("const bool empty = (currentSatelliteResults.freqs[i].rxFreq == 0U);", "const bool empty = false;", test_keys),
-    ("names[(i == 0) ? voiceNameIndex : i]", "names[i]", test_keys),
+    ("const bool empty = (currentSatelliteResults.freqs[satUiFreqSetFor(i,", "const bool empty = false && (currentSatelliteResults.freqs[satUiFreqSetFor(i,", test_keys),
+    ('snprintf(buffer, sizeof(buffer), "%d %s", (i + 1), names[i]);', 'snprintf(buffer, sizeof(buffer), "%d %s", (i + 1), names[(int)menuSatelliteFreqSet()]);', test_keys),
     ("#define SAT_UI_LOS_Y          109", "#define SAT_UI_LOS_Y          116", test_layout),
     ("#define SAT_UI_KEYS_Y         118", "#define SAT_UI_KEYS_Y         104", test_layout),
 ]

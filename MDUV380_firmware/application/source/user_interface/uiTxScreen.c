@@ -35,6 +35,11 @@
 #include "interfaces/clockManager.h"
 #include "functions/satellite.h"
 #include "functions/satellite_ui.h"   // R148-FIX2: SATELLITE_UI_ENABLED і SATUI_NO_APRS_PATH (лише визначення)
+#if defined(SATELLITE_UI_ENABLED)
+#define SAT_TX_FREQ_SET menuSatelliteFreqSet()   // R148-FIX4: тон активації (SK2) -- з набору, на якому зараз передача
+#else
+#define SAT_TX_FREQ_SET currentSatelliteFreqIndex
+#endif
 #if defined(ENABLE_ROAM_RETRY)
 #include "functions/wake_hop.h"   // R59: «Роумінг» -- автоперехід за списком під утримуваним PTT
 #endif
@@ -654,10 +659,10 @@ static void handleEvent(uiEvent_t *ev)
 		{
 			if (isSatelliteScreen)
 			{
-				if (satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[currentSatelliteFreqIndex].armCTCSS != 0)
+				if (satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[SAT_TX_FREQ_SET].armCTCSS != 0)
 				{
 					trxActivateRx(true);
-					trxSetTxCSS(satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[currentSatelliteFreqIndex].armCTCSS);
+					trxSetTxCSS(satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[SAT_TX_FREQ_SET].armCTCSS);
 					trxSetTX();
 				}
 			}
@@ -709,7 +714,7 @@ static void handleEvent(uiEvent_t *ev)
 	{
 		if (isSatelliteScreen)
 		{
-			if (satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[currentSatelliteFreqIndex].armCTCSS != 0)
+			if (satelliteDataNative[uiDataGlobal.SatelliteAndAlarmData.currentSatellite].freqs[SAT_TX_FREQ_SET].armCTCSS != 0)
 			{
 				trxActivateRx(true);
 				trxSetTxCSS(currentChannelData->txTone);
