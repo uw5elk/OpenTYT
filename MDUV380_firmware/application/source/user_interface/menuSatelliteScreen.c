@@ -54,6 +54,18 @@
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
 #endif
 
+#if defined(ENABLE_SAT_TONE_SYNC)
+// R148-FIX1: у таблиці супутників «без тону» -- це 0. Передача тоді й так без тону (0 = немає), але шапка
+// показувала «CT», бо порівнює з CODEPLUG_CSS_TONE_NONE. Зводимо 0 до «немає», щоб «CT» був лише з тоном.
+static inline void satToneNoneIfZero(void)
+{
+	if (currentChannelData->txTone == 0U)
+	{
+		currentChannelData->txTone = CODEPLUG_CSS_TONE_NONE;
+	}
+}
+#endif
+
 #if defined(PLATFORM_RD5R)
 #define NUM_PASSES_TO_DISPLAY_ON_LIST_SCREEN 2
 #elif defined(PLATFORM_MDUV380) || defined(PLATFORM_MD380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -129,11 +141,12 @@ satelliteFreq_t currentSatelliteFreqIndex = SATELLITE_VOICE_FREQ;
 // Нових буферів немає: намальований кадр лежить у буфері екрана, періодичне оновлення шле на LCD лише змінені рядки.
 #define SAT_UI_PANEL_RGB      0x18344CU   // залиті панелі й вибраний рядок: фіксовані темні, текст на них білий
 #define SAT_UI_WHITE_RGB      0xFFFFFFU
-#define SAT_UI_RADAR_X        100
+#define SAT_UI_RADAR_X        96          // R148-FIX1: було 100 -- «E» впритул до S-метра
 #define SAT_UI_RADAR_Y        64
 #define SAT_UI_RADAR_R        46
-#define SAT_UI_ARC_X          8
-#define SAT_UI_ARC_W          143
+#define SAT_UI_ARC_X          22          // R148-FIX1: було 8 -- ліворуч підпис «10°» пунктирної лінії
+#define SAT_UI_ARC_W          129         // крива до x = 151, як і раніше
+#define SAT_UI_ARC_TOP_Y      50          // верх області кривої (перемальовується щосекунди під час прольоту)
 #define SAT_UI_ARC_BASE_Y     100
 #define SAT_UI_ARC_H          50          // 90 градусів
 #define SAT_UI_TRACK_STEP     30          // секунд між точками траєкторії
@@ -646,11 +659,12 @@ static void satUiDrawRadar(uiEvent_t *ev, bool announceVP)
 		displayDrawFastHLine(SAT_UI_RADAR_X - SAT_UI_RADAR_R, SAT_UI_RADAR_Y, (SAT_UI_RADAR_R * 2) + 1, true);
 		satUiPlain();
 
-		// сторони світу -- поза колами; праворуч нічого не заходить за x = 151 (там S-метр)
+		// сторони світу -- поза колами; праворуч нічого не заходить за x = 151 (там S-метр, x >= 152)
+		// R148-FIX1: «E» на одній висоті з «W» (було на 5 px вище); радар на 4 px лівіше, «E» закінчується до x = 151
 		displayPrintAt(SAT_UI_RADAR_X - 2, SAT_UI_RADAR_Y - SAT_UI_RADAR_R - 11, "N", FONT_SIZE_1);
 		displayPrintAt(SAT_UI_RADAR_X - 2, SAT_UI_RADAR_Y + SAT_UI_RADAR_R + 5, "S", FONT_SIZE_1);
-		displayPrintAt(SAT_UI_RADAR_X - SAT_UI_RADAR_R - 8, SAT_UI_RADAR_Y - 4, "W", FONT_SIZE_1);
-		displayPrintAt(SAT_UI_RADAR_X + SAT_UI_RADAR_R + 1, SAT_UI_RADAR_Y - 9, "E", FONT_SIZE_1);
+		displayPrintAt(SAT_UI_RADAR_X - SAT_UI_RADAR_R - 10, SAT_UI_RADAR_Y - 4, "W", FONT_SIZE_1);   // R148-FIX1: -10/+4 -- за краєм точки AOS/LOS (радіус 3), не під нею
+		displayPrintAt(SAT_UI_RADAR_X + SAT_UI_RADAR_R + 4, SAT_UI_RADAR_Y - 4, "E", FONT_SIZE_1);
 
 		satUiRadarTrack(pass, ongoing);
 
@@ -668,7 +682,15 @@ static void satUiDrawRadar(uiEvent_t *ev, bool announceVP)
 		{
 			displayPrintAt(1, 27, SATUI_TO_AOS, FONT_SIZE_1);
 			satUiClockText(clock, sizeof(clock), toAOS);
-			displayPrintAt(1, 37, clock, ((strlen(clock) > 7) ? FONT_SIZE_1 : FONT_SIZE_3));   // 10+ годин великим шрифтом налізло б на радар
+			// R148-FIX1: годину й більше («9:59:59») великим шрифтом налізло б на коло радара (він тепер на 4 px лівіше)
+			if (strlen(clock) > 5)
+			{
+				displayPrintAt(1, 41, clock, FONT_SIZE_1);
+			}
+			else
+			{
+				displayPrintAt(1, 37, clock, FONT_SIZE_3);
+			}
 			displayPrintAt(1, 64, SATUI_MAX, FONT_SIZE_1);
 			satUiAccent(satUiElevationAccent(maxElevation), false);
 			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%d%c", maxElevation, 176);
@@ -806,12 +828,16 @@ static void satUiPassBottom(const satellitePass_t *pass)
 	satUiPlain();
 }
 
-static void satUiPassArc(const satellitePass_t *pass)
+// Крива прольоту: висота над горизонтом від AOS (ліворуч, зелена точка, як час AOS угорі) до LOS (праворуч, червона).
+// Суцільна лінія -- горизонт (0°), пунктир -- 10° (нижче зв'язок рідко можливий), підписаний ліворуч.
+// R148-FIX1: під час прольоту -- точка кольору супутника там, де він зараз (як на радарі).
+static void satUiPassArc(const satellitePass_t *pass, time_t_custom now)
 {
 	const uint32_t duration = pass->satelliteLOS - pass->satelliteAOS;
 	const int segments = (int)((duration + SAT_UI_TRACK_STEP - 1) / SAT_UI_TRACK_STEP);
 	const int dashY = SAT_UI_ARC_BASE_Y - ((10 * SAT_UI_ARC_H) / 90);
 	int prevX = 0, prevY = 0;
+	char label[8];
 
 	displayThemeApply(THEME_ITEM_FG_POLAR_DRAWING, THEME_ITEM_BG);
 	displayDrawFastHLine(SAT_UI_ARC_X, SAT_UI_ARC_BASE_Y, SAT_UI_ARC_W + 1, true);
@@ -819,6 +845,8 @@ static void satUiPassArc(const satellitePass_t *pass)
 	{
 		displayDrawFastHLine(x, dashY, 3, true);
 	}
+	snprintf(label, sizeof(label), "10%c", 176);
+	displayPrintAt(1, dashY - 4, label, FONT_SIZE_1);
 
 	satUiAccent(SAT_UI_BLUE, false);
 	for (int i = 0; (duration != 0) && (i <= segments); i++)
@@ -843,6 +871,20 @@ static void satUiPassArc(const satellitePass_t *pass)
 		prevX = x;
 		prevY = y;
 	}
+
+	satUiAccent(SAT_UI_GREEN, false);
+	displayFillCircle(SAT_UI_ARC_X, SAT_UI_ARC_BASE_Y, 2, true);
+	satUiAccent(SAT_UI_RED, false);
+	displayFillCircle(SAT_UI_ARC_X + SAT_UI_ARC_W, SAT_UI_ARC_BASE_Y, 2, true);
+
+	if ((duration != 0) && (now >= pass->satelliteAOS) && (now <= pass->satelliteLOS))
+	{
+		int az, el;
+
+		satUiTrackPoint(now, &az, &el);
+		displayThemeApply(THEME_ITEM_FG_SATELLITE_COLOUR, THEME_ITEM_BG);
+		displayFillCircle(SAT_UI_ARC_X + (int)(((now - pass->satelliteAOS) * SAT_UI_ARC_W) / duration), SAT_UI_ARC_BASE_Y - ((el * SAT_UI_ARC_H) / 90), 3, true);
+	}
 	satUiPlain();
 }
 
@@ -852,7 +894,8 @@ static void satUiDrawPass(bool announceVP)
 	satellitePass_t *pass = &currentActiveSatellite->predictions.passes[selected];
 	const uint32_t numPasses = currentActiveSatellite->predictions.numPasses;
 	const uint32_t key = ((uint32_t)themeDaytime + 1U) + (pass->satelliteAOS * 31U) + (selected << 8) + (numPasses << 16) +
-			((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) + ((uint32_t)pass->valid << 4);
+			((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) + ((uint32_t)pass->valid << 4) +
+			(((uiDataGlobal.dateTimeSecs >= pass->satelliteAOS) && (uiDataGlobal.dateTimeSecs <= pass->satelliteLOS)) ? 0x80000000U : 0U);
 	char buffer[SCREEN_LINE_BUFFER_SIZE];
 
 	menuSatelliteScreenNextUpdateTime = (ticksGetMillis() + 1000U);
@@ -861,8 +904,22 @@ static void satUiDrawPass(bool announceVP)
 	{
 		if (pass->valid == PREDICTION_RESULT_OK)
 		{
-			satUiPassBottom(pass);   // траєкторію не перераховуємо: лише відлік
-			satUiPush(13, 16);
+			const time_t_custom now = uiDataGlobal.dateTimeSecs;
+
+			if ((now >= pass->satelliteAOS) && (now <= pass->satelliteLOS))
+			{
+				// R148-FIX1: проліт триває -- крива з точкою супутника наново (рядки 6..12; «макс» над нею лишається в буфері)
+				satUiPlain();
+				displayFillRect(0, SAT_UI_ARC_TOP_Y, DISPLAY_SIZE_X, 104 - SAT_UI_ARC_TOP_Y, true);
+				satUiPassArc(pass, now);
+				satUiPassBottom(pass);
+				satUiPush(6, 16);
+			}
+			else
+			{
+				satUiPassBottom(pass);   // траєкторію не перераховуємо: лише відлік
+				satUiPush(13, 16);
+			}
 		}
 		return;
 	}
@@ -931,7 +988,7 @@ static void satUiDrawPass(bool announceVP)
 		displayPrintAt(x + satUiTextWidth(SATUI_MAX, FONT_SIZE_1) + 6, 42, text, FONT_SIZE_1);
 		satUiPlain();
 
-		satUiPassArc(pass);
+		satUiPassArc(pass, uiDataGlobal.dateTimeSecs);
 		satUiPassBottom(pass);
 
 		if (!satUiTimerRedraw && (nonVolatileSettings.audioPromptMode >= AUDIO_PROMPT_MODE_VOICE_THRESHOLD))
@@ -991,6 +1048,10 @@ static void satUiFrequency(int y, const char *label, uint32_t hz)
 static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 {
 	const char *freqNames[] = { currentLanguage->voice_prompt_level_1, currentLanguage->APRS, "CW Rx" };// Temporary hard coded names, will eventually need new language strings
+	// R148-FIX1: набір 1 з частотою APRS (NO-44 у стартовій таблиці) підписуємо «APRS», а не «Голос»
+	const satelliteFreq_t nameIndex = (((currentSatelliteFreqIndex == SATELLITE_VOICE_FREQ) &&
+			satUiVoiceSetIsAprs(currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq)) ?
+			SATELLITE_APRS_FREQ : currentSatelliteFreqIndex);
 	const satellitePass_t *pass = &currentActiveSatellite->predictions.passes[0];
 	const time_t_custom now = uiDataGlobal.dateTimeSecs;
 	const bool valid = (pass->valid == PREDICTION_RESULT_OK);
@@ -1008,14 +1069,14 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 	if (full)
 	{
 		const uint32_t key = ((uint32_t)themeDaytime + 1U) + ((uint32_t)uiDataGlobal.SatelliteAndAlarmData.currentSatellite << 24) +
-				((uint32_t)currentSatelliteFreqIndex << 16) + (valid ? 2U : 0U) + (ongoing ? 4U : 0U);
+				((uint32_t)currentSatelliteFreqIndex << 16) + ((uint32_t)nameIndex << 20) + (valid ? 2U : 0U) + (ongoing ? 4U : 0U);
 		char buffer[32];
 		char clock[16];
 
 		satUiPlain();
 		snprintf(buffer, 9, "%s", currentActiveSatellite->name);
 		displayPrintAt(1, 19, buffer, FONT_SIZE_3);
-		displayPrintAt(DISPLAY_SIZE_X - 1 - satUiTextWidth(freqNames[currentSatelliteFreqIndex], FONT_SIZE_3), 19, freqNames[currentSatelliteFreqIndex], FONT_SIZE_3);
+		displayPrintAt(DISPLAY_SIZE_X - 1 - satUiTextWidth(freqNames[nameIndex], FONT_SIZE_3), 19, freqNames[nameIndex], FONT_SIZE_3);
 
 		satUiPanel(0, 38, DISPLAY_SIZE_X, 33);
 
@@ -1118,13 +1179,13 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 		voicePromptsInit();
 		voicePromptsAppendString(currentActiveSatellite->name);
 
-		if (currentSatelliteFreqIndex == SATELLITE_OTHER_FREQ)
+		if (nameIndex == SATELLITE_OTHER_FREQ)
 		{
-			voicePromptsAppendString(freqNames[currentSatelliteFreqIndex]);
+			voicePromptsAppendString(freqNames[nameIndex]);
 		}
 		else
 		{
-			voicePromptsAppendLanguageString(freqNames[currentSatelliteFreqIndex]);
+			voicePromptsAppendLanguageString(freqNames[nameIndex]);
 		}
 
 		voicePromptsAppendLanguageString(currentLanguage->azimuth);
@@ -1998,6 +2059,7 @@ static void handleEvent(uiEvent_t *ev)
 #if defined(ENABLE_SAT_TONE_SYNC)
 			// R66D: набір змінено -- тон передачі за новим набором (раніше лишався від набору на момент вибору супутника)
 			currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex);
+			satToneNoneIfZero();
 #endif
 			hasRecalculated = true; // Need to set this otherwise the SATELLITE_SCREEN_SELECTED_SATELLITE does not immediately redraw
 			nextCalculationTime = 0U; // Need to re-calculate immediately, as QRG has changed.
@@ -2626,6 +2688,9 @@ static void selectSatellite(uint32_t selectedSatellite)
 		calculateActiveSatelliteData(true);
 
 		currentChannelData->txTone = currentActiveSatellite->freqs[currentSatelliteFreqIndex].txCTCSS;
+#if defined(ENABLE_SAT_TONE_SYNC)
+		satToneNoneIfZero();
+#endif
 
 		if (currentChannelData->chMode == RADIO_MODE_NONE)
 		{
@@ -2707,6 +2772,7 @@ static void calculateActiveSatelliteData(bool forceFrequencyUpdate)
 	currentChannelData->txFreq = txF;// Tx freq can be updated immediately
 #if defined(ENABLE_SAT_TONE_SYNC)
 	currentChannelData->txTone = satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex);   // R66D: тон завжди за поточним набором (тік, вибір супутника, клавіші 1/2/3)
+	satToneNoneIfZero();
 #endif
 	// Only update the Rx freq is its off by more than 500Hz,
 	// to prevent constant dropout in the Rx caused by the process of changing the frequency of the AT1846S

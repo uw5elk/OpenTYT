@@ -168,7 +168,10 @@ def test_e5_firmware_readonly():
     check("satelliteChannelData.rxTone = CODEPLUG_CSS_TONE_NONE;" in scr, "E5: перший вхід: rxTone = CODEPLUG_CSS_TONE_NONE (menuSatelliteScreen.c)")
     check(len(re.findall(r"trxSetRxCSS\(RADIO_DEVICE_PRIMARY, satelliteChannelData\.rxTone\);// Never any Rx CTCSS", scr)) == 1, "E5: кожен вхід: trxSetRxCSS(..., rxTone) з коментарем «Never any Rx CTCSS»")
     check(len(re.findall(r"rxTone\s*=", scr)) == 1, "E5: rxTone в екрані супутників присвоюється лише один раз (NONE): %d" % len(re.findall(r"rxTone\s*=", scr)))
-    tx_assign = re.findall(r"currentChannelData->txTone\s*=\s*([^;]+);", scr)
+    # R148-FIX1: під ENABLE_SAT_TONE_SYNC тон 0 («без тону» з таблиці) зводиться до CODEPLUG_CSS_TONE_NONE лише в satToneNoneIfZero()
+    # (той самий «без тону», лише щоб шапка не писала «CT»); саму функцію перевіряє test_r148fix1.py, тут її не рахуємо
+    helper = re.search(r"static inline void satToneNoneIfZero\(void\)\n\{\n\tif \(currentChannelData->txTone == 0U\)\n\t\{\n\t\tcurrentChannelData->txTone = CODEPLUG_CSS_TONE_NONE;\n\t\}\n\}\n", scr)
+    tx_assign = re.findall(r"currentChannelData->txTone\s*=\s*([^;]+);", scr.replace(helper.group(0), "") if helper else scr)
     # R66D: поза прапорцем -- лише стокове присвоєння; під ENABLE_SAT_TONE_SYNC ще рівно два, і лише через satelliteTxToneFor(поточний супутник, поточний набір)
     stock = "currentActiveSatellite->freqs[currentSatelliteFreqIndex].txCTCSS"
     synced = "satelliteTxToneFor(currentActiveSatellite, currentSatelliteFreqIndex)"

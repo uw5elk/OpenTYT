@@ -44,6 +44,22 @@ static inline const char *satUiDirection(int azimuth)
 	return names[(((az * 2) + 45) / 90) % 8];
 }
 
+// R148-FIX1: набір 1 («голос») насправді APRS -- той самий прийом, що й у наборі 2, або частота 145,825 МГц (± доплер).
+// Так у стартовій таблиці NO-44: набір 1 = 145,825 МГц, і екран писав «Голос». rx у Гц (як currentSatelliteResults.freqs[].rxFreq).
+#define SAT_UI_APRS_HZ           145825000U
+#define SAT_UI_APRS_TOLERANCE_HZ 5000U       // доплер на 2 м не більший за ~3,5 кГц
+
+static inline bool satUiVoiceSetIsAprs(uint32_t voiceRx, uint32_t aprsRx)
+{
+	if (voiceRx == 0U)
+	{
+		return false;
+	}
+
+	return ((voiceRx == aprsRx) ||
+			(((voiceRx > SAT_UI_APRS_HZ) ? (voiceRx - SAT_UI_APRS_HZ) : (SAT_UI_APRS_HZ - voiceRx)) <= SAT_UI_APRS_TOLERANCE_HZ));
+}
+
 // Відлік словами: «за 45 с», «за 28 хв», «за 2 год 5 хв»
 static inline void satUiCountdownText(char *buf, size_t len, uint32_t secs)
 {
