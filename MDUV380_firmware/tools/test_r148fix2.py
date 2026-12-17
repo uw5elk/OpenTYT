@@ -2,7 +2,7 @@
 """test_r148fix2.py -- R148-FIX2: підказка клавіш наборів і напис «Нема шляху APRS» (ENABLE_SAT_UI).
 
 Хост: СПРАВЖНІЙ блок малювання з menuSatelliteScreen.c (стенд tools/satui_host.py).
-  А  головний екран: нижній рядок «1 Голос  2 APRS  3 CW Rx», поточний набір на панелі, набір без частоти -- сірим;
+  А  головний екран: нижній рядок «1 Голос  2 APRS» (R148-FIX3: набір 3 «CW Rx» прибрано), поточний набір на панелі, набір без частоти -- сірим;
      у NO-44 (набір 1 на частоті APRS) перша клавіша -- «1 APRS», як і підпис угорі
   Б  нічого не налазить: рядок клавіш нижче TX (y 93..108) і нижче «LOS за» (тепер y 109..116), у межах екрана
   В  uiTxScreen: клавіша 2 + PTT без шляху APRS -- сповіщення й сигнал помилки, лише під SATELLITE_UI_ENABLED; рядок у cp1251
@@ -69,29 +69,36 @@ def key_texts(log):
     return out
 
 
-ISS = [(437800000, 145990000), (145825000, 145825000), (145800000, 0)]
+ISS = [(437800000, 145990000), (145825000, 145825000), (145800000, 0)]   # набір 3 у кодплазі може лишитись -- екран його не показує
 NO44 = [(145825000, 0), (145825000, 145825000), (0, 0)]
+SO50 = [(436795000, 145850000), (0, 0), (436795000, 0)]                 # без APRS: «2 APRS» сірим
 
 
 def test_keys(exe, quiet=False):
     errs = []
-    for idx in range(3):
+    for idx in range(2):
         k = key_texts(main_log(exe, ISS, idx, AOS - 44))
         names = [t for t, *_ in k]
-        if names != ["1 Голос", "2 APRS", "3 CW Rx"]:
+        if names != ["1 Голос", "2 APRS"]:
             errs.append("ISS, набір %d: рядок клавіш %r" % (idx + 1, names))
             continue
         on = [o for *_, o in k]
-        if on != [i == idx for i in range(3)]:
+        if on != [i == idx for i in range(2)]:
             errs.append("ISS, набір %d: на панелі %r" % (idx + 1, on))
         if any(c is not None and c[0] in GREY for _t, _x, _y, c, _o in k):
-            errs.append("ISS: сірим без причини (усі три набори з частотою)")
+            errs.append("ISS: сірим без причини (обидва набори з частотою)")
     k = key_texts(main_log(exe, NO44, 0, AOS - 44))
     names = [t for t, *_ in k]
-    if names != ["1 APRS", "2 APRS", "3 CW Rx"]:
+    if names != ["1 APRS", "2 APRS"]:
         errs.append("NO-44: рядок клавіш %r (перша -- «1 APRS», як угорі)" % names)
-    elif not (k[2][3] is not None and k[2][3][0] in GREY) or any(c is not None and c[0] in GREY for _t, _x, _y, c, _o in k[:2]):
-        errs.append("NO-44: сірим має бути лише «3 CW Rx» (набору 3 нема)")
+    elif any(c is not None and c[0] in GREY for _t, _x, _y, c, _o in k):
+        errs.append("NO-44: сірим без причини")
+    k = key_texts(main_log(exe, SO50, 0, AOS - 44))
+    names = [t for t, *_ in k]
+    if names != ["1 Голос", "2 APRS"]:
+        errs.append("SO-50: рядок клавіш %r" % names)
+    elif not (k[1][3] is not None and k[1][3][0] in GREY) or (k[0][3] is not None and k[0][3][0] in GREY):
+        errs.append("SO-50: сірим має бути лише «2 APRS» (набору APRS нема)")
     if not quiet:
         for e in errs:
             check(False, "А: " + e)

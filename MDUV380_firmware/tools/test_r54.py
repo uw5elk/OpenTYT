@@ -105,25 +105,25 @@ def test_p2_starter():
         if r.norad not in kept:
             continue
         exp = EXPECT[r.norad]
-        if r.norad == 61781:
-            exp = exp[:7] + (0,) + exp[8:]          # AO-123: Rx3 436.210 -> 0 (R55)
-        check(row_tuple(r) == exp, "P2: %d проти оригіналу (з поправкою R55 для AO-123)" % r.norad)
+        exp = exp[:7] + (0,) + exp[8:]              # R148-FIX3: набір 3 («CW Rx») прибрано -- Rx3 = 0 у всіх (AO-123 -- ще з R55)
+        check(row_tuple(r) == exp, "P2: %d проти оригіналу (Rx3 = 0, R148-FIX3)" % r.norad)
     by = {r.norad: r for r in rows}
-    check(row_tuple(by[101101]) == ("SO-131", 436_888_000, 145_925_000, 0, 0, 0, 0, 436_888_000, 0, ""), "P2: SO-131: %r" % (row_tuple(by[101101]),))
+    check(row_tuple(by[101101]) == ("SO-131", 436_888_000, 145_925_000, 0, 0, 0, 0, 0, 0, ""), "P2: SO-131: %r" % (row_tuple(by[101101]),))
     check(row_tuple(by[26931]) == ("NO-44", 145_825_000, 0, 0, 0, 145_825_000, 145_825_000, 0, 0, "W3ADO-1"), "P2: NO-44: %r" % (row_tuple(by[26931]),))
     errors, warns, nofreq = stb.validate_slots([slot_of(r) for r in rows])
     check(not errors and not warns and not nofreq, "P2: усі 7 проходять перевірку частот: %r %r %r" % (errors, warns, nofreq))
-    check(by[61781].rx3 == 0, "P2: Rx3 AO-123 = 0")
+    check(all(r.rx3 == 0 and r.tx3 == 0 for r in rows), "P2: набір 3 у стартовій таблиці порожній (R148-FIX3)")
     check(by[43017].ctcss == 670, "P2: тон AO-91 лишено 67 (670)")
     orig_lines = []
     for ln in open(ORIG, encoding="ascii").read().split("\n"):
         if not ln.strip() or ln.startswith(("62461U", "62690U", "40931U", "40908U", "43678U", "57172U")):
             continue
-        if ln.startswith("61781U"):
-            ln = ln.replace("436.210", "      0")
-        orig_lines.append(ln)
+        f = ln.split(",")
+        if f[0].endswith("U"):
+            f[8] = "      0"                          # R148-FIX3: Rx3 -> 0 (AO-123 -- ще з R55)
+        orig_lines.append(",".join(f))
     cur_lines = [ln for ln in open(os.path.join(HERE, "satellites.txt"), encoding="ascii").read().split("\n") if ln.strip()]
-    check(cur_lines[:-2] == orig_lines, "P2: перші рядки satellites.txt -- з оригіналу без змін значень")
+    check(cur_lines[:-2] == orig_lines, "P2: перші рядки satellites.txt -- з оригіналу без змін значень, крім Rx3 = 0")
     check([ln.split(",")[0] for ln in cur_lines[-2:]] == ["101101U", "26931U"], "P2: додано два рядки -- SO-131 і NO-44")
     import sat_table_data
     check([ln for ln in cur_lines] == list(sat_table_data.LINES), "P2: sat_table_data.py синхронний з satellites.txt (перегенеруй: python3 MDUV380_firmware/tools/sat_table.py)")
@@ -252,7 +252,7 @@ def test_p6_block():
     raw = s.pack()
     check(len(raw) == 100, "P6: запис 100 Б")
     vals = struct.unpack_from("<IIHHIIII", raw, 48)
-    check(vals == (437_800_000, 145_990_000, 670, 0, 145_825_000, 145_825_000, 145_800_000, 0), "P6: ISS: зсуви 48..75: %r" % (vals,))
+    check(vals == (437_800_000, 145_990_000, 670, 0, 145_825_000, 145_825_000, 0, 0), "P6: ISS: зсуви 48..75 (Rx3 у файлі 145.800, у слот -- 0, R148-FIX3): %r" % (vals,))
     check(raw[76:82] == b"RS0ISS" and raw[82] == ord("0") and raw[83:100] == b"\x00" * 17, "P6: ISS: шлях APRS у AdditionalData (зсув 76)")
     s2 = slot_of(by[27607])
     vals = struct.unpack_from("<IIHH", s2.pack(), 48)
@@ -274,7 +274,7 @@ def test_p7_autofill():
     slots, dropped = stb.merge_add_table([], tles, table)
     check(dropped == 0 and [s.name for s in slots] == ["LilacSat", "ISS", "NOPE-1", "SO-50"], "P7: ім'я з таблиці, а не з Celestrak: %r" % [s.name for s in slots])
     iss = slots[1]
-    check((iss.rx1, iss.tx1, iss.ctcss, iss.rx2, iss.tx2, iss.rx3) == (437_800_000, 145_990_000, 670, 145_825_000, 145_825_000, 145_800_000) and stb.decode_aprs(iss.extra) == "RS0ISS",
+    check((iss.rx1, iss.tx1, iss.ctcss, iss.rx2, iss.tx2, iss.rx3) == (437_800_000, 145_990_000, 670, 145_825_000, 145_825_000, 0) and stb.decode_aprs(iss.extra) == "RS0ISS",
           "P7: ISS заповнено повністю, включно з шляхом APRS")
     check(slots[3].arm == 744, "P7: SO-50: тон взведення")
     nope = slots[2]
@@ -353,19 +353,21 @@ def test_p9_validation():
     check(levels(one(rx1=145_960_000, tx1=435_250_000)) == [], "P9: 145.96 / 435.25 без зауважень")
     check(levels(one(rx2=145_825_000, tx2=145_825_000)) == [], "P9: набір APRS окремо коректний")
     # МУТАНТ 1: частота поза апаратними смугами = помилка (кожне з шести полів окремо)
-    for fld in ("rx1", "tx1", "rx2", "tx2", "rx3", "tx3"):
+    for fld in ("rx1", "tx1", "rx2", "tx2"):          # R148-FIX3: набору 3 нема -- rx3/tx3 не перевіряються (нижче)
         for hz in (100_000_000, 126_999_999, 178_000_001, 189_999_999, 282_000_001, 379_999_999, 564_000_001, 900_000_000):
             lv = levels(one(**{"rx1": 145_960_000, fld: hz}) if fld != "rx1" else one(rx1=hz))
             check("error" in lv, "P9/мутант «поза смугою»: %s = %d -> помилка (%r)" % (fld, hz, lv))
     for hz in (127_000_000, 178_000_000, 190_000_000, 282_000_000, 380_000_000, 564_000_000):
         check("error" not in levels(one(rx1=hz)), "P9: межа смуги рації %d включно" % hz)
     # МУТАНТ 2: TX поза межами передачі за замовчуванням (але в смузі рації) = попередження, не помилка
-    for fld in ("tx1", "tx2", "tx3"):
+    for fld in ("tx1", "tx2"):
         for hz in (150_000_000, 143_999_999, 148_000_001, 200_000_000, 270_000_000, 460_000_000, 419_999_999, 450_000_001):
             lv = levels(one(rx1=145_960_000, **{fld: hz}))
             check(lv == ["warn"], "P9/мутант «TX поза межами»: %s = %d -> попередження (%r)" % (fld, hz, lv))
     for hz in (144_000_000, 148_000_000, 222_000_000, 225_000_000, 420_000_000, 450_000_000):
         check(levels(one(rx1=145_960_000, tx1=hz)) == [], "P9: межа передачі %d включно" % hz)
+    check(levels(one(rx1=145_960_000, rx3=900_000_000, tx3=150_000_000)) == [], "P9: R148-FIX3: набір 3 (старий кодплаг) не перевіряється")
+    check(levels(one(rx3=145_800_000)) == ["nofreq"], "P9: R148-FIX3: лише набір 3 -- «без частот»")
     # RX поза межами передачі -- не попередження (RX можна будь-де в смузі рації)
     check(levels(one(rx1=137_000_000)) == [], "P9: RX 137 МГц у смузі рації без зауважень")
     # МУТАНТ 3: нулі

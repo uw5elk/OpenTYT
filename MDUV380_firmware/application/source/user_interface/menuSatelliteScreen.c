@@ -154,7 +154,8 @@ satelliteFreq_t currentSatelliteFreqIndex = SATELLITE_VOICE_FREQ;
 #define SAT_UI_LOS_Y          109         // R148-FIX2: було 116 -- знизу тепер рядок клавіш наборів (TX закінчується на y=108)
 #define SAT_UI_KEYS_X         1
 #define SAT_UI_KEYS_Y         118         // рядок 15 (y 120..127) входить у satUiPush(4, 16)
-#define SAT_UI_KEYS_W         51
+#define SAT_UI_KEYS_N         2           // R148-FIX3: набору 3 («CW Rx») більше нема -- лише клавіші 1 і 2
+#define SAT_UI_KEYS_W         78
 #define SAT_UI_KEYS_H         10
 #define SAT_UI_KEYS_GAP       2
 #define SAT_UI_ARROW_AT       0.7         // стрілка: частка довжини траєкторії на екрані
@@ -1051,13 +1052,13 @@ static void satUiFrequency(int y, const char *label, uint32_t hz)
 	displayPrintAt(DISPLAY_SIZE_X - 26, y, "MHz", FONT_SIZE_3);
 }
 
-// R148-FIX2: нижній рядок -- які цифрові клавіші перемикають набори («1 Голос  2 APRS  3 CW Rx»); поточний набір -- на панелі,
+// R148-FIX2: нижній рядок -- які цифрові клавіші перемикають набори («1 Голос  2 APRS»; R148-FIX3: набір 3 прибрано); поточний набір -- на панелі,
 // набір без частоти -- сірим. Підпис набору 1 той самий, що й угорі (APRS, якщо набір 1 на частоті APRS).
 static void satUiDrawSetKeys(const char *names[], satelliteFreq_t voiceNameIndex)
 {
 	char buffer[16];
 
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < SAT_UI_KEYS_N; i++)
 	{
 		const int16_t x = SAT_UI_KEYS_X + (i * (SAT_UI_KEYS_W + SAT_UI_KEYS_GAP));
 		const bool current = ((satelliteFreq_t)i == currentSatelliteFreqIndex);
@@ -2089,11 +2090,14 @@ static void handleEvent(uiEvent_t *ev)
 			currentSatelliteFreqIndex = SATELLITE_APRS_FREQ;
 			needsUpdate = true;
 		}
+#if !defined(SATELLITE_UI_ENABLED)
+		// R148-FIX3: з новим екраном набору 3 («CW Rx») нема -- клавіша 3 нічого не перемикає (дані набору в кодплузі просто не використовуються)
 		else if (KEYCHECK_SHORTUP(ev->keys, KEY_3))
 		{
 			currentSatelliteFreqIndex = SATELLITE_OTHER_FREQ;
 			needsUpdate = true;
 		}
+#endif
 
 		if (needsUpdate)
 		{

@@ -3,7 +3,7 @@
 """R54 (Tk): розділ «Супутники» -- таблиця частот, форма всіх трьох наборів і шляху APRS, перевірка перед записом, верстка.
 
 U1  розділ відкривається з вбудованою таблицею (R147: 7 рядків); секції «3. Таблиця частот» і «4. Відбір і слоти»; біля адреси Celestrak нема «НЕ ПЕРЕВІРЕНО»;
-U2  форма слота показує й застосовує ВСІ набори: RX/TX, субтон, субтон взведення, APRS, маяк, шлях APRS; старий виклик із чотирма полями працює; хиба -- слот не змінено;
+U2  форма слота показує й застосовує ВСІ набори: RX/TX, субтон, субтон взведення, APRS, шлях APRS (R148-FIX3: набору «маяк» нема, застосування його стирає); старий виклик із чотирма полями працює; хиба -- слот не змінено;
 U3  мітки в таблиці слотів: «без частот» (тег nofreq), помилка (тег bad); підсумок перевірки під таблицею;
 U4  запис в рацію: помилка частоти -- відмова ДО підтвердження; попередження про передачу й слоти без частот -- у тексті підтвердження;
 U5  своя таблиця: відкрити файл, запам'ятати шлях, повернутись до вбудованої; хибний файл не руйнує поточну; ~/MD-UV390UKR/satellites.txt підхоплюється сам;
@@ -117,8 +117,9 @@ def test_u1_u6():
         # --- U1/U2: форма показує все ---
         p.slot_tree.selection_set(iid["ISS"])
         lp.spin(app, 0.2)
-        got = [v.get() for v in (p.name_var, p.rx_var, p.tx_var, p.ctcss_var, p.arm_var, p.rx2_var, p.tx2_var, p.rx3_var, p.tx3_var, p.aprs_var)]
-        check(got == ["ISS", "437.8", "145.99", "67", "", "145.825", "145.825", "145.8", "", "RS0ISS"], "U2: форма ISS показує всі набори: %r" % got)
+        got = [v.get() for v in (p.name_var, p.rx_var, p.tx_var, p.ctcss_var, p.arm_var, p.rx2_var, p.tx2_var, p.aprs_var)]
+        check(got == ["ISS", "437.8", "145.99", "67", "", "145.825", "145.825", "RS0ISS"], "U2: форма ISS показує всі набори: %r" % got)
+        check(not hasattr(p, "rx3_var") and not hasattr(p, "tx3_var"), "U2: R148-FIX3: полів «Маяк RX/TX» у формі нема")
         check("stale" in p.slot_tree.item(iid["ISS"], "tags") and p.slot_tree.set(iid["ISS"], "age") == "5 дн. застарів", "U3 (R55): ISS 5 діб -- жовте (для ISS суворіше: понад 3 доби)")
         check(p.slot_tree.item(iid["AO-91"], "tags") in ((), ""), "U3: AO-91 5 діб -- без позначки")
         p.slot_tree.selection_set(iid["SONATE-2"])
@@ -129,14 +130,13 @@ def test_u1_u6():
         p.slot_tree.selection_set(iid["ISS"])
         lp.spin(app, 0.2)
         p.arm_var.set("74.4")
-        p.tx3_var.set("")
-        p.rx3_var.set("145,8")
+        p.slots[1].rx3, p.slots[1].tx3 = 145_800_000, 145_800_000      # як у слоті зі старого кодплага
         p.aprs_var.set("WIDE1-1 RS0ISS")
         p.rx2_var.set("145.826")
         p._on_apply_form()
         s = p.slots[1]
-        check(s.arm == 744 and s.rx3 == 145_800_000 and s.rx2 == 145_826_000 and s.tx2 == 145_825_000 and stb.decode_aprs(s.extra) == "WIDE1-1 RS0ISS" and s.rx1 == 437_800_000,
-              "U2: форма записала arm / маяк / APRS / шлях: %r" % ((s.arm, s.rx2, s.rx3, stb.decode_aprs(s.extra)),))
+        check(s.arm == 744 and s.rx3 == 0 and s.tx3 == 0 and s.rx2 == 145_826_000 and s.tx2 == 145_825_000 and stb.decode_aprs(s.extra) == "WIDE1-1 RS0ISS" and s.rx1 == 437_800_000,
+              "U2: форма записала arm / APRS / шлях, старий набір 3 стерто: %r" % ((s.arm, s.rx2, s.rx3, stb.decode_aprs(s.extra)),))
         before = p.slots[1].pack()
         dlg.errors.clear()
         p.aprs_var.set("TOOLONGCALL")

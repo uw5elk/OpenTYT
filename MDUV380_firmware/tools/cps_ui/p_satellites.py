@@ -80,8 +80,6 @@ class SatellitesPanel(Panel):
         self.arm_var = tk.StringVar()
         self.rx2_var = tk.StringVar()
         self.tx2_var = tk.StringVar()
-        self.rx3_var = tk.StringVar()
-        self.tx3_var = tk.StringVar()
         self.aprs_var = tk.StringVar()
         self.table_rows = []             # R54: рядки таблиці частот (sat_table.Row)
         self.table_notes = []            # що не вдалося прочитати
@@ -158,14 +156,14 @@ class SatellitesPanel(Panel):
         fields = (
             (0, 0, "Назва (до 8 лат. символів)", self.name_var, 12), (0, 1, "RX, МГц", self.rx_var, 10), (0, 2, "TX, МГц", self.tx_var, 10),
             (0, 3, "Субтон передачі, Гц", self.ctcss_var, 8), (0, 4, "Субтон взведення (передача), Гц", self.arm_var, 8),
-            (2, 0, "Шлях APRS (напр. RS0ISS)", self.aprs_var, 12), (2, 1, "APRS RX, МГц", self.rx2_var, 10), (2, 2, "APRS TX, МГц", self.tx2_var, 10),
-            (2, 3, "Маяк RX, МГц", self.rx3_var, 10), (2, 4, "Маяк TX, МГц", self.tx3_var, 10))
+            (2, 0, "Шлях APRS (напр. RS0ISS)", self.aprs_var, 12), (2, 1, "APRS RX, МГц", self.rx2_var, 10), (2, 2, "APRS TX, МГц", self.tx2_var, 10))
+        # R148-FIX3: набору 3 («CW Rx») більше нема -- прошивка його не показує, полів у формі нема
         for row, col, label, var, w in fields:
             ttk.Label(form, text=label).grid(row=row, column=col, sticky="w", padx=(0, 6), pady=(4 if row else 0, 0))
             ttk.Entry(form, textvariable=var, width=w).grid(row=row + 1, column=col, sticky="w", padx=(0, 6))
         self.apply_btn = ttk.Button(form, text="Застосувати до слота", command=self._on_apply_form)
         self.apply_btn.grid(row=4, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(form, text="Порожньо або 0 = цього набору нема. Набір «маяк» -- лише прийом. Приймання завжди без субтону. Субтон передачі 67 Гц вводь як 67, 88,5 -- як 88.5.",
+        ttk.Label(form, text="Порожньо або 0 = цього набору нема. Приймання завжди без субтону. Субтон передачі 67 Гц вводь як 67, 88,5 -- як 88.5.",
                   wraplength=640, justify="left", foreground=gt.P["muted"]).grid(row=5, column=0, columnspan=5, sticky="w", pady=(2, 0))
 
         src = ttk.LabelFrame(self.detail, text="2. Джерело елементів")
@@ -331,8 +329,6 @@ class SatellitesPanel(Panel):
         self.arm_var.set(("%g" % (s.arm / 10.0)) if s.arm else "")
         self.rx2_var.set(_mhz(s.rx2))
         self.tx2_var.set(_mhz(s.tx2))
-        self.rx3_var.set(_mhz(s.rx3))
-        self.tx3_var.set(_mhz(s.tx3))
         self.aprs_var.set(stb.decode_aprs(s.extra))
 
     def apply_form(self, index, name, rx, tx, ctcss, arm=None, rx2=None, tx2=None, rx3=None, tx3=None, aprs=None):
@@ -353,10 +349,7 @@ class SatellitesPanel(Panel):
             s.rx2 = _parse_mhz(rx2)
         if tx2 is not None:
             s.tx2 = _parse_mhz(tx2)
-        if rx3 is not None:
-            s.rx3 = _parse_mhz(rx3)
-        if tx3 is not None:
-            s.tx3 = _parse_mhz(tx3)
+        s.rx3 = s.tx3 = 0       # R148-FIX3: набір 3 прибрано -- збережений у слоті набір 3 зі старого кодплага стирається; rx3/tx3 приймаються лише для сумісності викликів
         if aprs is not None and aprs.strip() != stb.decode_aprs(s.extra):
             s.extra = stb.encode_aprs(aprs, s.extra)
         self.slots[index] = s
@@ -369,7 +362,7 @@ class SatellitesPanel(Panel):
             return
         try:
             self.apply_form(i, self.name_var.get(), self.rx_var.get(), self.tx_var.get(), self.ctcss_var.get(), arm=self.arm_var.get(),
-                            rx2=self.rx2_var.get(), tx2=self.tx2_var.get(), rx3=self.rx3_var.get(), tx3=self.tx3_var.get(), aprs=self.aprs_var.get())
+                            rx2=self.rx2_var.get(), tx2=self.tx2_var.get(), aprs=self.aprs_var.get())
         except st.SatError as e:
             messagebox.showerror("Супутники", str(e), parent=self.shell)
             return

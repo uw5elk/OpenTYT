@@ -238,7 +238,7 @@ def _differences(slot, row):
     """Які поля слота відрізняються від рядка таблиці (імена полів). Шлях APRS порівнюється, лише коли в таблиці він заданий."""
     out = []
     pairs = (("RX1", slot.rx1, row.rx1), ("TX1", slot.tx1, row.tx1), ("субтон передачі", slot.ctcss, row.ctcss), ("субтон взведення", slot.arm, row.arm),
-             ("APRS RX", slot.rx2, row.rx2), ("APRS TX", slot.tx2, row.tx2), ("маяк RX", slot.rx3, row.rx3), ("маяк TX", slot.tx3, row.tx3))
+             ("APRS RX", slot.rx2, row.rx2), ("APRS TX", slot.tx2, row.tx2))      # R148-FIX3: набір 3 («маяк») не порівнюється
     for nm, a, b in pairs:
         if int(a) != int(b):
             out.append(nm)

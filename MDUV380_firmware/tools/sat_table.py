@@ -7,7 +7,8 @@
     25544U,ISS     ,437.800,145.990,     67,       0,145.825,145.825,145.800,      0,RS0ISS
 
 Поля через кому, стовпці вирівняні пробілами; частоти в МГц, субтони в Гц; «Cat #» = номер NORAD + літера U; ім'я до 8 символів; Rx -- те, що слухає
-рація (downlink супутника), Tx -- те, що вона передає (uplink). Набори: 1 -- голос (FM), 2 -- APRS, 3 -- «CW Rx» (маяк, лише прийом). Tx1 = 0 НЕ означає
+рація (downlink супутника), Tx -- те, що вона передає (uplink). Набори: 1 -- голос (FM), 2 -- APRS; R148-FIX3: набір 3 («CW Rx», маяк) прибрано -- стовпці Rx3/Tx3 лишились у форматі
+(сумісність з офіційним CPS і старими файлами), читаються, але в слот не пишуться (там 0). Tx1 = 0 НЕ означає
 «передачі нема»: набір 2 перевіряється окремо.
 
 СУБТОНИ (R55): стовпці CTCSS і ArmCTCSS -- субтон ПЕРЕДАЧІ голосового набору (CTCSS) і «взводний» субтон передачі (ArmCTCSS, SK2 + PTT). Приймання завжди без субтону:
@@ -37,7 +38,7 @@ HW_BANDS_HZ = ((127_000_000, 178_000_000), (190_000_000, 282_000_000), (380_000_
 # Межі передачі за замовчуванням, Гц (trx.c, DEFAULT_USER_FREQUENCY_BANDS; settings.c: txFreqLimited = BAND_LIMITS_ON_LEGACY_DEFAULT): VHF, 220 МГц, UHF.
 TX_BANDS_HZ = ((144_000_000, 148_000_000), (222_000_000, 225_000_000), (420_000_000, 450_000_000))
 
-SET_NAMES = (("голос", "RX1", "TX1"), ("APRS", "RX2", "TX2"), ("маяк", "RX3", "TX3"))
+SET_NAMES = (("голос", "RX1", "TX1"), ("APRS", "RX2", "TX2"))      # R148-FIX3: набору 3 («маяк») нема
 MAX_MHZ = 4000.0
 MAX_TONE_HZ = 300.0
 
@@ -236,7 +237,7 @@ def default_rows():
 # ---------------------------------------------------------------------------------------------------------------------------------
 
 def slot_has_freqs(slot):
-    return any((slot.rx1, slot.tx1, slot.rx2, slot.tx2, slot.rx3, slot.tx3))
+    return any((slot.rx1, slot.tx1, slot.rx2, slot.tx2))      # R148-FIX3: набір 3 не рахується (прошивка його не показує)
 
 
 def slot_is_blank(slot):
@@ -247,7 +248,8 @@ def slot_is_blank(slot):
 def fill_slot(slot, row):
     """Записати в слот частоти, субтони й шлях APRS з рядка таблиці (назву не чіпає)."""
     slot.rx1, slot.tx1, slot.ctcss, slot.arm = row.rx1, row.tx1, row.ctcss, row.arm
-    slot.rx2, slot.tx2, slot.rx3, slot.tx3 = row.rx2, row.tx2, row.rx3, row.tx3
+    slot.rx2, slot.tx2 = row.rx2, row.tx2
+    slot.rx3 = slot.tx3 = 0         # R148-FIX3: набір 3 прибрано -- навіть якщо у файлі є Rx3/Tx3, у слот іде 0
     slot.extra = encode_aprs(row.aprs, slot.extra) if row.aprs else bytes(slot.extra)
     return slot
 
@@ -365,7 +367,7 @@ def check_slot(slot):
     if not slot_has_freqs(slot):
         out.append(("nofreq", "слот без частот: екран супутників не покаже частот, а передача буде заблокована"))
         return out
-    vals = (slot.rx1, slot.tx1, slot.rx2, slot.tx2, slot.rx3, slot.tx3)
+    vals = (slot.rx1, slot.tx1, slot.rx2, slot.tx2)
     for k, (setname, rxl, txl) in enumerate(SET_NAMES):
         for j, label in ((0, rxl), (1, txl)):
             hz = vals[2 * k + j]

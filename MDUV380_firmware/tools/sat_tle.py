@@ -455,7 +455,7 @@ class Slot:
         R55: субтон -- лише на ПЕРЕДАЧУ, тож показується як «TX 67» (приймання завжди без субтону); субтон взведення -- «взведення TX 74.4»."""
         def mhz(v):
             return ("%.6f" % (v / 1e6)).rstrip("0").rstrip(".") if v else "-"
-        if not any((self.rx1, self.tx1, self.rx2, self.tx2, self.rx3, self.tx3)):
+        if not any((self.rx1, self.tx1, self.rx2, self.tx2)):       # R148-FIX3: набір 3 («маяк») прибрано
             return "без частот"
         t = "RX %s / TX %s МГц" % (mhz(self.rx1), mhz(self.tx1))
         extra = []
@@ -465,8 +465,6 @@ class Slot:
             extra.append("взведення TX %g Гц" % (self.arm / 10.0))
         if self.rx2 or self.tx2:
             extra.append("APRS %s/%s" % (mhz(self.rx2), mhz(self.tx2)))
-        if self.rx3 or self.tx3:
-            extra.append("маяк %s" % mhz(self.rx3 or self.tx3))
         return t + ((", " + ", ".join(extra)) if extra else "")
 
     def pack(self):
