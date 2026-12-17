@@ -34,6 +34,7 @@
 #include "user_interface/uiLocalisation.h"
 #include "interfaces/clockManager.h"
 #include "functions/satellite.h"
+#include "functions/satellite_ui.h"   // R148-FIX2: SATELLITE_UI_ENABLED і SATUI_NO_APRS_PATH (лише визначення)
 #if defined(ENABLE_ROAM_RETRY)
 #include "functions/wake_hop.h"   // R59: «Роумінг» -- автоперехід за списком під утримуваним PTT
 #endif
@@ -135,6 +136,11 @@ menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 
 			if (isSatelliteAPRS && (aprsBeaconingHasSatelliteConfiguration() == false))
 			{
+#if defined(SATELLITE_UI_ENABLED)
+				// R148-FIX2: раніше PTT мовчки нічого не робив -- тепер видно й чутно, чому пакета нема
+				uiNotificationShowShort(1500, SATUI_NO_APRS_PATH, true);
+				soundSetMelody(MELODY_ERROR_BEEP);
+#endif
 				PTTToggledDown = false;
 				voxReset();
 				menuSystemPopPreviousMenu();

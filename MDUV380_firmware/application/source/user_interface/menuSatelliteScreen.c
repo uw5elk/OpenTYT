@@ -151,6 +151,12 @@ satelliteFreq_t currentSatelliteFreqIndex = SATELLITE_VOICE_FREQ;
 #define SAT_UI_ARC_H          50          // 90 градусів
 #define SAT_UI_TRACK_STEP     30          // секунд між точками траєкторії
 #define SAT_UI_TRACK_MAX      64          // відрізків на радарі (довший проліт -- крок більший)
+#define SAT_UI_LOS_Y          109         // R148-FIX2: було 116 -- знизу тепер рядок клавіш наборів (TX закінчується на y=108)
+#define SAT_UI_KEYS_X         1
+#define SAT_UI_KEYS_Y         118         // рядок 15 (y 120..127) входить у satUiPush(4, 16)
+#define SAT_UI_KEYS_W         51
+#define SAT_UI_KEYS_H         10
+#define SAT_UI_KEYS_GAP       2
 #define SAT_UI_ARROW_AT       0.7         // стрілка: частка довжини траєкторії на екрані
 
 typedef enum { SAT_UI_GREEN = 0, SAT_UI_YELLOW, SAT_UI_RED, SAT_UI_BLUE, SAT_UI_GREY } satUiAccent_t;
@@ -1045,6 +1051,38 @@ static void satUiFrequency(int y, const char *label, uint32_t hz)
 	displayPrintAt(DISPLAY_SIZE_X - 26, y, "MHz", FONT_SIZE_3);
 }
 
+// R148-FIX2: нижній рядок -- які цифрові клавіші перемикають набори («1 Голос  2 APRS  3 CW Rx»); поточний набір -- на панелі,
+// набір без частоти -- сірим. Підпис набору 1 той самий, що й угорі (APRS, якщо набір 1 на частоті APRS).
+static void satUiDrawSetKeys(const char *names[], satelliteFreq_t voiceNameIndex)
+{
+	char buffer[16];
+
+	for (int i = 0; i < 3; i++)
+	{
+		const int16_t x = SAT_UI_KEYS_X + (i * (SAT_UI_KEYS_W + SAT_UI_KEYS_GAP));
+		const bool current = ((satelliteFreq_t)i == currentSatelliteFreqIndex);
+		const bool empty = (currentSatelliteResults.freqs[i].rxFreq == 0U);
+
+		snprintf(buffer, sizeof(buffer), "%d %s", (i + 1), names[(i == 0) ? voiceNameIndex : i]);
+
+		if (current)
+		{
+			satUiPanel(x, SAT_UI_KEYS_Y, SAT_UI_KEYS_W, SAT_UI_KEYS_H);
+		}
+		else
+		{
+			satUiPlain();
+		}
+
+		if (empty)
+		{
+			satUiAccent(SAT_UI_GREY, current);
+		}
+		displayPrintAt(x + ((SAT_UI_KEYS_W - satUiTextWidth(buffer, FONT_SIZE_1)) / 2), SAT_UI_KEYS_Y + 1, buffer, FONT_SIZE_1);
+	}
+	satUiPlain();
+}
+
 static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 {
 	const char *freqNames[] = { currentLanguage->voice_prompt_level_1, currentLanguage->APRS, "CW Rx" };// Temporary hard coded names, will eventually need new language strings
@@ -1153,8 +1191,11 @@ static void satUiDrawMain(uiEvent_t *ev, bool announceVP)
 		{
 			satUiClockText(clock, sizeof(clock), pass->satelliteLOS - now);
 			snprintf(buffer, sizeof(buffer), "%s %s", SATUI_LOS_IN, clock);
-			displayPrintCentered(116, buffer, FONT_SIZE_2);
+			displayPrintCentered(SAT_UI_LOS_Y, buffer, FONT_SIZE_2);
 		}
+
+		satUiDrawSetKeys(freqNames, (satUiVoiceSetIsAprs(currentSatelliteResults.freqs[SATELLITE_VOICE_FREQ].rxFreq, currentSatelliteResults.freqs[SATELLITE_APRS_FREQ].rxFreq) ?
+				SATELLITE_APRS_FREQ : SATELLITE_VOICE_FREQ));
 
 		if (satUiTimerRedraw && (key == satUiDrawnKey))
 		{

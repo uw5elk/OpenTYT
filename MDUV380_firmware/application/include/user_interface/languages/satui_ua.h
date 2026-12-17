@@ -19,6 +19,7 @@
 #define SATUI_FROM          "з"
 #define SATUI_PASS_OF       "%u з %u"
 #define SATUI_DURATION      "%u:%02u хв"
+#define SATUI_NO_APRS_PATH  "Нема шляху APRS"   /* R148-FIX2: клавіша 2 + PTT, а в супутника нема шляху APRS */
 #else
 #define SATUI_IN_S          "in %u s"
 #define SATUI_IN_M          "in %u min"
@@ -30,6 +31,7 @@
 #define SATUI_FROM          "from"
 #define SATUI_PASS_OF       "%u of %u"
 #define SATUI_DURATION      "%u:%02u min"
+#define SATUI_NO_APRS_PATH  "No APRS path"
 #endif
 
 #endif /* USER_INTERFACE_LANGUAGES_SATUI_UA_H_ */
