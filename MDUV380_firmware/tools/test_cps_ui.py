@@ -328,6 +328,7 @@ def test_gui():
         app.update()
         check(not app.progress.winfo_ismapped(), "Q5: після завершення смужку сховано")
         def boom():
+            time.sleep(0.3)            # R150: операція падає не миттєво -- інакше вона може завершитись ще в першому app.update() (перегони в самому тесті)
             raise RuntimeError("тестова помилка")
         import tkinter.messagebox as mb
         old_err = mb.showerror

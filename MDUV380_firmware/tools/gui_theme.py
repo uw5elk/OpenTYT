@@ -42,6 +42,11 @@ PALETTE = {
     "ghost_fg": "#c5cbd8", "ghost_hover": "#2c3240",                                                       # «Відкинути зміни»: стримана, без заливки
     "nav_select": "#2b64c4",    # вибраний пункт дерева (яскравіший за select_bg)
     "group_fg": "#7db4ff",      # заголовки груп дерева «Дані» / «Сервіс»
+    # R150: новий вигляд (бічна панель темніша за робочу область, розділи -- картки з заокругленими кутами)
+    "side": "#10131a",          # тло бічної панелі (меню розділів, кнопки документа)
+    "side_fg": "#c5cbd8",       # пункти меню
+    "group_muted": "#8d95a4",   # заголовки груп меню
+    "card_border": "#343c4e",   # рамка картки (LabelFrame) і заокруглених кнопок
 }
 
 # Пари (текст, тло), контраст яких мусить бути >= 4,5. Тло -- із найгіршим для цього тексту набором.
@@ -63,6 +68,9 @@ CONTRAST_PAIRS = [
     ("file_fg", "file_bg"), ("file_fg", "file_hover"), ("file_fg", "file_press"),
     ("ghost_fg", "bg"), ("ghost_fg", "ghost_hover"),
     ("select_fg", "nav_select"), ("group_fg", "bg"),
+    # R150
+    ("fg", "side"), ("muted", "side"), ("side_fg", "side"), ("group_muted", "side"), ("ok", "side"), ("err", "side"), ("info", "side"),
+    ("warn", "side"),
 ]
 
 P = PALETTE
@@ -91,6 +99,126 @@ def contrast(a, b):
     if la < lb:
         la, lb = lb, la
     return (la + 0.05) / (lb + 0.05)
+
+
+# R150: заокруглені картки й кнопки -- ttk image-елементи (9-slice). Картинки будуються з покриття підпікселями (згладжені кути) прямо в Tk.
+CARD_RADIUS = 10       # радіус кута картки, px при 100 %
+BTN_RADIUS = 7         # радіус кута кнопки
+_MASKS = {}
+
+
+def _hex(c):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _mask(size, r, ss=4):
+    """[(покриття зовнішнього контуру, покриття внутрішнього на 1 px)] для кожного пікселя size x size; кешується.
+    Підпікселі рахуються лише в кутах (квадрати r+1); решта -- тло рамки (1 px по краю) або заливка."""
+    key = (size, r)
+    if key in _MASKS:
+        return _MASKS[key]
+
+    def inside(px, py, rr, off):
+        lo, hi = off, size - off
+        if not (lo <= px <= hi and lo <= py <= hi):
+            return False
+        cx, cy = min(max(px, lo + rr), hi - rr), min(max(py, lo + rr), hi - rr)
+        return (px - cx) ** 2 + (py - cy) ** 2 <= rr * rr
+    n = ss * ss
+    c = r + 1
+    out = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            corner = (x < c or x >= size - c) and (y < c or y >= size - c)
+            if not corner:
+                edge = x == 0 or y == 0 or x == size - 1 or y == size - 1
+                row.append((1.0, 0.0 if edge else 1.0))
+                continue
+            co = ci = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px, py = x + (sx + 0.5) / ss, y + (sy + 0.5) / ss
+                    co += inside(px, py, r, 0)
+                    ci += inside(px, py, max(0.5, r - 1), 1)
+            row.append((co / n, ci / n))
+        out.append(row)
+    _MASKS[key] = out
+    return out
+
+
+def rounded_image(root, size, r, fill, border, bg):
+    """tk.PhotoImage size x size: заокруглений прямокутник (заливка fill, рамка 1 px border) на тлі bg. Кольори -- «#rrggbb»."""
+    import tkinter as tk
+    f, bd, b = _hex(fill), _hex(border), _hex(bg)
+    rows = []
+    for mrow in _mask(size, r):
+        cells = []
+        for co, ci in mrow:
+            c = [b[i] * (1 - co) + bd[i] * co for i in range(3)]
+            c = [c[i] * (1 - ci) + f[i] * ci for i in range(3)]
+            cells.append("#%02x%02x%02x" % tuple(int(round(v)) for v in c))
+        rows.append("{" + " ".join(cells) + "}")
+    img = tk.PhotoImage(master=root, width=size, height=size)
+    img.put(" ".join(rows))
+    return img
+
+
+def _scale(root):
+    try:
+        return max(1.0, float(root.tk.call("tk", "scaling")) / (96 / 72))
+    except Exception:          # noqa: BLE001
+        return 1.0
+
+
+def _install_rounded(root, st):
+    """Картки (TLabelframe) і заокруглені кнопки. Картинки тримаємо на root (інакше збирач сміття їх знищить)."""
+    import tkinter.font as tkfont
+    k = _scale(root)
+    keep = root.__dict__.setdefault("_gt_images", [])
+    cr, br = int(round(CARD_RADIUS * k)), int(round(BTN_RADIUS * k))
+    csz, bsz = 2 * (cr + 2) + 96, 2 * (br + 1) + 24     # великий центр 9-slice: ttk заповнює площу копіями центру, малий центр = повільно
+
+    # --- картка: рамка-обрис (заливка = тло, щоб підписи й поля всередині не мали «латок» іншого кольору) ---
+    card = rounded_image(root, csz, cr, P["bg"], P["card_border"], P["bg"])
+    keep.append(card)
+    st.element_create("Card.border", "image", card, border=cr + 2, padding=2, sticky="nsew")
+    st.layout("TLabelframe", [("Card.border", {"sticky": "nsew"})])
+    title_font = tkfont.nametofont("TkDefaultFont").actual()
+    title_font = (title_font["family"], title_font["size"], "bold")
+    lh = tkfont.Font(root=root, font=title_font).metrics("linespace")
+    top = int(round(6 * k))
+    # заголовок -- УСЕРЕДИНІ картки: підпис «зовні» (labeloutside), а від'ємний нижній відступ піднімає рамку вище за підпис
+    st.configure("TLabelframe", background=P["bg"], labeloutside=True, labelmargins=(int(12 * k), top, int(12 * k), -(top + lh)),
+                 padding=(int(4 * k), top + lh + int(4 * k), int(4 * k), int(4 * k)))      # поля впритул до старих LabelFrame: тести розкладки R50/R53/R56
+    st.configure("TLabelframe.Label", background=P["bg"], foreground=P["fg"], font=title_font)
+
+    # --- кнопки: по картинці на стан ---
+    def btn(name, bg, hover, press, border=None, fg_on=P["bg"], focus=True):
+        imgs = {}
+        for state, fill in (("normal", bg), ("hover", hover), ("press", press)):
+            imgs[state] = rounded_image(root, bsz, br, P[fill], P[border or fill], fg_on)
+        imgs["disabled"] = rounded_image(root, bsz, br, P["disabled_bg"], P["card_border"], fg_on)
+        imgs["focus"] = rounded_image(root, bsz, br, P[bg], P["accent"], fg_on)
+        keep.extend(imgs.values())
+        el = name.replace(".", "_") + ".rborder"
+        st.element_create(el, "image", imgs["normal"], ("disabled", imgs["disabled"]), ("pressed", imgs["press"]), ("active", imgs["hover"]),
+                          ("focus", imgs["focus"]), border=br + 1, padding=(int(2 * k), int(1 * k)), sticky="nsew")
+        st.layout(name, [(el, {"sticky": "nsew", "children": [("Button.padding", {"sticky": "nsew", "children": [
+            ("Button.label", {"sticky": "nsew"})]})]})])
+    btn("TButton", "button_bg", "button_hover", "select_bg", border="card_border")
+    btn("Read.TButton", "read_bg", "read_hover", "read_press")
+    btn("Write.TButton", "write_bg", "write_hover", "write_press")
+    btn("WriteDirty.TButton", "dirty_bg", "dirty_hover", "dirty_press")
+    btn("File.TButton", "file_bg", "file_hover", "file_press", border="card_border")
+    btn("Ghost.TButton", "bg", "ghost_hover", "file_press", border="card_border")
+    btn("Big.TButton", "button_bg", "button_hover", "select_bg", border="card_border")
+
+    # --- бічна панель ---
+    st.configure("Side.TFrame", background=P["side"])
+    st.configure("Side.TLabel", background=P["side"], foreground=P["fg"])
+    st.configure("SideMuted.TLabel", background=P["side"], foreground=P["muted"])
 
 
 def apply(root):
@@ -208,6 +336,7 @@ def apply(root):
     st.configure("TPanedwindow", background=P["bg"])
     st.configure("Sash", background=P["border"], bordercolor=P["border"], lightcolor=P["muted"], darkcolor=P["muted"], sashthickness=SASH, gripcount=SASH_GRIP)
     st.map("Sash", background=[("active", P["accent"])])
+    _install_rounded(root, st)
 
 
 def style_window(win):

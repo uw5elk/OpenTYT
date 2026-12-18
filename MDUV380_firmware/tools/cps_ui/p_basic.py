@@ -33,7 +33,7 @@ class BasicInfoPanel(Panel):
         self.intro_var = tk.StringVar()
         self.infos = {}
         self.header("Основна інформація", "Ім'я рації (воно ж позивний APRS), мій DMR ID, Talker Alias і тип екрана при вмиканні з кодплага. Зміни потрапляють "
-                                          "у документ; рація змінюється лише за дією «Записати в рацію» над розділами.")
+                                          "у документ; рація змінюється лише за дією «Записати в рацію» (унизу ліворуч).")
         self.hint = ttk.Label(self, text=HINT_NO_DOC, foreground=gt.P["muted"])
         # R51: назва групи за змістом полів (ім'я/ID/Talker Alias/екран вмикання), а не загальна назва з рядка «було» (див. звіт R51)
         self.box = ttk.LabelFrame(self, text="Ім'я, ID, Talker Alias і екран вмикання")

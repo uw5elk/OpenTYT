@@ -80,7 +80,7 @@ class FlashPanel(Panel):
 
         action = ttk.Frame(self)
         action.pack(fill="x", padx=12, pady=6)
-        self.flash_button = ttk.Button(action, text="ПРОШИТИ", command=self._on_flash_clicked)
+        self.flash_button = ttk.Button(action, text="ПРОШИТИ", command=self._on_flash_clicked, style="Read.TButton")   # R150: головна дія розділу -- синя
         self.flash_button.pack(side="left")
         self.reg(self.flash_button, radio=False)     # доступна й без «знайденої» рації: у DFU вона для пошуку невидима
         self.zadig_button = ttk.Button(action, text="Драйвер DFU (Zadig)", command=lambda: webbrowser.open(ZADIG_URL))

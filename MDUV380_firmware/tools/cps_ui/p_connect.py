@@ -1,8 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Розділ «Рація → Підключення і стан»: порт, модель, версія прошивки, заряд; кнопка «Оновити» (повторний пошук)."""
+"""Розділ «Рація → Підключення і стан»: порт, модель, версія прошивки, заряд; кнопка «Оновити» (повторний пошук).
+R150: картка «Годинник рації» -- кнопка «Час з комп'ютера» (radio_clock.py, команда 'C' 6 7)."""
+import time
 from tkinter import ttk
 
+import cps_link as cps
 import gui_theme as gt
+import radio_clock
 
 from .panel import Panel
 
@@ -36,6 +40,44 @@ class ConnectionPanel(Panel):
                         "тому розділ «Прошивка» доступний і без знайденої рації.")).pack(anchor="w", padx=12, pady=(0, 6))
         self.extra = ttk.Label(self, text="", wraplength=640, justify="left", foreground=gt.P["warn"])
         self.extra.pack(anchor="w", padx=12, pady=2)
+        # R150: версія самої програми CPS і автор (раніше -- у лівій колонці під назвою)
+        self.app_info = ttk.Label(self, text="Програма CPS: %s · автор UW5ELK" % getattr(shell, "build_info", ""), wraplength=640, justify="left",
+                                  foreground=gt.P["muted"])
+        self.app_info.pack(anchor="w", padx=12, pady=(2, 0))
+
+        # R150: годинник рації з ПК (ідея з CPS «Волна»; прошивка команду вже приймала, кнопки не було)
+        clock = ttk.LabelFrame(self, text="Годинник рації")
+        clock.pack(fill="x", padx=12, pady=(10, 6))
+        ttk.Label(clock, wraplength=640, justify="left", foreground=gt.P["muted"],
+                  text=("Ставить у рацію час цього комп'ютера (UTC). Точний час потрібен для прогнозу супутників, денної й нічної теми "
+                        "та часу в журналах APRS. Місцевий час рація показує за своїм часовим поясом із меню. Кодплаг не змінюється, "
+                        "рація не перезавантажується.")).pack(anchor="w", padx=4, pady=(0, 6))
+        row = ttk.Frame(clock)
+        row.pack(fill="x", padx=4, pady=(0, 4))
+        self.clock_btn = ttk.Button(row, text="Час з комп'ютера", command=self._on_set_clock)
+        self.clock_btn.pack(side="left")
+        self.reg(self.clock_btn)
+        self.clock_info = ttk.Label(row, text="", foreground=gt.P["muted"])
+        self.clock_info.pack(side="left", padx=10)
+
+    def _on_set_clock(self):
+        self.shell.run_task(self._clock_worker, "Ставлю годинник рації за часом комп'ютера...", on_done=self._clock_done, plain_errors=True,
+                            ok_status=None)
+
+    @staticmethod
+    def _clock_worker():
+        ser = cps.open_radio()
+        try:
+            secs = radio_clock.set_radio_time(cps.CpsLink(ser))
+        finally:
+            ser.close()
+        print("Час у рації: %s UTC" % time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(secs)))
+        return secs
+
+    def _clock_done(self, secs):
+        text = "Поставлено %s (UTC %s)" % (time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(secs)), time.strftime("%H:%M:%S", time.gmtime(secs)))
+        self.clock_info.config(text=text, foreground=gt.P["ok"])
+        self.shell.set_status("Годинник рації поставлено за часом комп'ютера.", "ok")
 
     def after_refresh(self):
         c = self.shell.conn

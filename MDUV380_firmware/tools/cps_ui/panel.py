@@ -114,7 +114,7 @@ class Panel(ttk.Frame):
 
     def header(self, text, hint=None, purpose=None):
         """Заголовок панелі + необов'язковий пояснювальний рядок. purpose (R33 Q4) -- один рядок «Для чого цей розділ» (не плутати схожі розділи)."""
-        ttk.Label(self, text=text, font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(self, text=text, font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=12, pady=(12, 2))       # R150: більший заголовок
         if purpose:
             ttk.Label(self, text="Для чого: " + purpose, wraplength=640, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
         if hint:

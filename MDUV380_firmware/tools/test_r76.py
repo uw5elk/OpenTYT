@@ -294,11 +294,15 @@ def t_bar_rows():
                 app.conn.state, app.conn.port = state, ("COM12" if state == "found" else None)
                 app._refresh_all()
                 lp.spin(app, 0.2)
+                # R150: кнопки документа -- унизу бічної панелі, по одній у рядку (5 рядків)
                 ys = sorted(set(b.winfo_y() for b in app.docbtn.values()))
-                check(len(ys) <= 2, "R76B [%s, %s]: кнопки панелі документа в %d рядках (має бути не більше 2): %r; ширина панелі %d, рядка %d" % (fs.label(sc), state, len(ys), ys, app.right.winfo_width(), app._docbtn_row.winfo_width()))
-                check(app.docbar_radio.winfo_y() <= ys[0], "R76B [%s, %s]: стан рації в першому рядку" % (fs.label(sc), state))
-                check(app._docbtn_row.winfo_height() <= 2 * max(b.winfo_height() for b in app.docbtn.values()) + 8,
-                      "R76B [%s, %s]: висота рядка кнопок %d" % (fs.label(sc), state, app._docbtn_row.winfo_height()))
+                check(len(ys) <= 5, "R76B [%s, %s]: кнопки панелі документа в %d рядках (має бути не більше 5): %r; ширина бічної панелі %d" % (fs.label(sc), state, len(ys), ys, app._docbtn_row.winfo_width()))
+                row_w = app._docbtn_row.winfo_width()
+                over = [k for k, b in app.docbtn.items() if b.winfo_x() < 0 or b.winfo_x() + b.winfo_width() > row_w]
+                check(not over, "R76B [%s, %s]: кнопки виходять за бічну панель: %r" % (fs.label(sc), state, over))
+                check(app.docbar_radio.winfo_rooty() < app._docbtn_row.winfo_rooty(), "R76B [%s, %s]: стан рації над кнопками" % (fs.label(sc), state))
+                check(app._docbtn_row.winfo_height() <= 5 * max(b.winfo_height() for b in app.docbtn.values()) + 48,
+                      "R76B [%s, %s]: висота блока кнопок %d" % (fs.label(sc), state, app._docbtn_row.winfo_height()))
         finally:
             app.destroy()
 

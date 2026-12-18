@@ -40,7 +40,7 @@ class StationBlock(ttk.LabelFrame):
         self._loading = False
         self._item_slot = {}
         ttk.Label(self, text=("Конфіги станції APRS у кодплазі (до 8). Зміни потрапляють у документ; рація змінюється лише за дією «Записати "
-                              "в рацію» над розділами."), wraplength=600, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(4, 2))
+                              "в рацію» (унизу ліворуч)."), wraplength=600, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(4, 2))
         self.hint = ttk.Label(self, text=HINT_NO_DOC, foreground=gt.P["muted"])
 
         top = ttk.Frame(self)

@@ -3,11 +3,14 @@
 
 Імпорт має ту саму сувору перевірку (усі проблеми одним списком ДО будь-якої зміни; при проблемі документ лишається як був). Після
 успішного імпорту таблиці перегляду оновлюються одразу, а рація не чіпається: у неї документ пишеться окремою дією «Записати в рацію»
-(страхова копія -> діалог зі списком змін -> лише відмінні сектори -> перечитування -> SHA-256)."""
+(страхова копія -> діалог зі списком змін -> лише відмінні сектори -> перечитування -> SHA-256).
+R150: картка «Контакти з інших CPS» -- контакти з файлів AnyTone CPS і TYT CPS (contacts_import.py) у той самий документ. Окремої кнопки
+в «Контактах» нема (без дублів); RadioID user.csv -- у «Базі позивних»."""
 import os
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
+import contacts_import as ci
 import cps_csv
 import cps_link as cps
 import gui_dialogs as gd
@@ -27,7 +30,7 @@ class CsvPanel(Panel):
         super().__init__(parent, shell)
         self.csv_session = cps_csv.Session()      # R26: «про cp1251 вже попередили» -- один раз за сеанс
         self.header("CSV", "Обмін відкритого кодплага з CSV у форматі OpenGD77 CPS -- для масових правок у таблиці; точкові -- у відповідних розділах. "
-                           "Працює з документом (кодплаг відкривається з рації або з бекапу над розділами); рація тут не чіпається.")
+                           "Працює з документом (кодплаг відкривається з рації або з файлу кнопками внизу ліворуч); рація тут не чіпається.")
         self.hint = ttk.Label(self, text=HINT_NO_DOC, foreground=gt.P["muted"])
 
         ex = ttk.LabelFrame(self, text="Експорт (лише читання)")
@@ -42,7 +45,18 @@ class CsvPanel(Panel):
         self.csv_import_button.pack(anchor="w", padx=8, pady=(8, 4))
         self.reg(self.csv_import_button, radio=False, doc=True)
         ttk.Label(im, text=("Спершу перевіряється ВЕСЬ CSV: якщо є проблеми, їх буде показано списком, а документ не зміниться. "
-                            "У рацію зміни потраплять лише за дією «Записати в рацію» над розділами."),
+                            "У рацію зміни потраплять лише за дією «Записати в рацію» (унизу ліворуч)."),
+                  wraplength=600, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(0, 8))
+
+        # R150: контакти з файлів інших CPS (ідея з CPS «Волна»)
+        oc = ttk.LabelFrame(self, text="Контакти з інших CPS (AnyTone, TYT)")
+        oc.pack(fill="x", padx=12, pady=6)
+        self.contacts_import_button = ttk.Button(oc, text="Імпорт контактів з файлу...", command=self._on_contacts_import)
+        self.contacts_import_button.pack(anchor="w", padx=8, pady=(8, 4))
+        self.reg(self.contacts_import_button, radio=False, doc=True)
+        ttk.Label(oc, text=("Файл CSV, збережений у CPS AnyTone (Digital Contact List) або TYT (Digital Contacts). Контакти, що вже є "
+                            "(той самий номер і тип), пропускаються; назви довші за 16 байтів обрізаються. Перед додаванням буде підсумок. "
+                            "Імена й позивні з RadioID для вхідних викликів завантажує розділ «База позивних»."),
                   wraplength=600, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(0, 8))
 
         opt = ttk.LabelFrame(self, text="Формат чисел")
@@ -109,5 +123,45 @@ class CsvPanel(Panel):
         self.shell.log("Імпорт CSV у документ: {}".format(res.summary()))
         gd.text_dialog(self.shell, "CSV імпортовано в документ",
                        "\n".join(res.report_lines()) + "\n\n" + res.summary() + "\n\nДокумент змінено; рацію НЕ чіпали. "
-                       "Щоб записати зміни в рацію, натисни «Записати в рацію» над розділами.")
+                       "Щоб записати зміни в рацію, натисни «Записати в рацію» (унизу ліворуч).")
+        return res
+
+    def _on_contacts_import(self):
+        d = self.doc
+        if d is None or self.shell.busy:
+            return
+        path = filedialog.askopenfilename(parent=self.shell, title="Контакти з CPS AnyTone або TYT (CSV)", initialdir=output_dir(),
+                                          filetypes=[("CSV", "*.csv *.CSV"), ("Усі файли", "*.*")])
+        if path:
+            self.import_contacts_file(path)
+
+    def import_contacts_file(self, path):
+        """Контакти з файлу іншого CPS у документ: підсумок -> підтвердження -> одна правка. Повертає ImportResult або None."""
+        d = self.doc
+        try:
+            with open(path, "rb") as f:
+                parsed = ci.parse_file(f.read())
+        except OSError as e:
+            messagebox.showerror("Імпорт контактів", "Файл не прочитано: {}".format(e), parent=self.shell)
+            return None
+        except ci.ContactImportError as e:
+            messagebox.showerror("Імпорт контактів", str(e), parent=self.shell)
+            return None
+        pl = ci.plan(d.image, parsed["rows"])
+        text = "Файл: {}\n{}".format(os.path.basename(path), ci.summary(parsed, pl))
+        self.shell.log("Імпорт контактів: " + text.replace("\n", " "))
+        if not pl["add"]:
+            messagebox.showinfo("Імпорт контактів", text + "\n\nДодавати нічого. Документ не змінено.", parent=self.shell)
+            return None
+        if not gd.confirm_dialog(self.shell, "Імпорт контактів", text + "\n\nДодати в документ? Рацію змінить лише «Записати в рацію».",
+                                 yes="Додати", no="Скасувати"):
+            return None
+        try:
+            res = ci.apply(d.image, pl["add"], self._csv_decimal())
+        except Exception as e:  # noqa: BLE001 -- te.TableEditError або збій перевірки імпорту: документ не змінено
+            problems = getattr(e, "problems", None)
+            messagebox.showerror("Імпорт контактів", "Документ не змінено.\n\n{}".format("\n".join(problems) if problems else e), parent=self.shell)
+            return None
+        d.apply(res)
+        self.shell.set_status("Документ змінено: додано контактів {}.".format(len(pl["add"])), "ok")
         return res
