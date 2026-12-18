@@ -1702,16 +1702,16 @@ static void handleEvent(uiEvent_t *ev)
 			{
 				// Quick Menu
 #if defined(QUICK_GRID_ENABLED)
-				uiQuickGridOpen(false);   // R149: плитки 3x3; решта старого списку -- цифра 0
+				// R149: швидке меню тепер відкриває утримання зеленої (див. нижче); SK1 + зелена тут нічого не відкриває, щоб не було двох шляхів
 #else
 				menuSystemPushNewMenu(UI_CHANNEL_QUICK_MENU);
-#endif
 
 				// Trick to beep (AudioAssist), since ORANGE button doesn't produce any beep event
 				ev->keys.event |= KEY_MOD_UP;
 				ev->keys.key = 127;
 				menuChannelExitStatus |= (MENU_STATUS_LIST_TYPE | MENU_STATUS_FORCE_FIRST);
 				// End Trick
+#endif
 			}
 
 			return;
@@ -1721,6 +1721,20 @@ static void handleEvent(uiEvent_t *ev)
 
 	if (ev->events & KEY_EVENT)
 	{
+#if defined(QUICK_GRID_ENABLED)
+		// R149: утримання зеленої -- швидке меню плитками (довге натискання зеленої тут більше нічого не робить).
+		// Не під час набору номера каналу і не з SK2 (SK2 + зелена -- деталі каналу). Коротке натискання -- меню, як і раніше.
+		if (KEYCHECK_LONGDOWN(ev->keys, KEY_GREEN) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (directChannelNumber == 0))
+		{
+			uiQuickGridOpen(false);   // решта старого списку -- цифра 0
+
+			// Trick to beep (AudioAssist), як у стоковому виклику швидкого меню
+			ev->keys.event |= KEY_MOD_UP;
+			ev->keys.key = 127;
+			menuChannelExitStatus |= (MENU_STATUS_LIST_TYPE | MENU_STATUS_FORCE_FIRST);
+			return;
+		}
+#endif
 #if defined(PLATFORM_MD9600)
 		if (KEYCHECK_LONGDOWN(ev->keys, KEY_GREEN))
 		{

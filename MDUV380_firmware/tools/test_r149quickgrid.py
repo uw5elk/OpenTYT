@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""test_r149quickgrid.py -- R149-QUICKGRID: швидке меню плитками 3x3 на SK1 + зелена (ENABLE_QUICK_GRID).
+"""test_r149quickgrid.py -- R149-QUICKGRID: швидке меню плитками 3x3 на утримання зеленої (ENABLE_QUICK_GRID).
 
 Набір плиток (узгоджено 18.12.2026): 1 DMR фільтр / Фільтр FM, 2 TS фільтр / CTCSS-DCS, 3 Скан CC / Скан тонів,
 4 Канал -> VFO / Новий канал, 5 Маяк APRS / Tx <-> Rx, 6 Talkaround / Rx -> Tx, 7 VOX, 8 Яскравість, 9 Тема.
@@ -249,6 +249,8 @@ int main(void)
 	run("newch_green", true, false, false, false, "4G");
 	run("beacon_55", false, false, false, false, "55");
 	reset(false, false, false, false); txInh = true; uiQuickGridOpen(false); up('5'); up('5'); done("beacon_inhibit");
+	/* відпускання тієї самої зеленої, якою плитки щойно відкрили утриманням (довге натискання): нічого не робить */
+	reset(false, false, false, false); uiQuickGridOpen(false); up('4'); key(KEY_GREEN, EV_PRESS | 4); key(KEY_GREEN, EV_UP | 4); done("long_green_release");
 	run("swap_vfo", true, false, false, false, "5G");
 	run("swap_simplex", true, false, true, false, "5G");
 	run("rx2tx_66", true, false, false, false, "66");
@@ -291,6 +293,7 @@ EXPECT = {
     "copy_knob":          (lambda l, t: l.endswith("beep") and "copy" not in l and GRID in t, "4, ручка: помилка, плитки лишаються"),
     "newch_green":        (lambda l, t: l.endswith("newch@grid") and GRID in t, "VFO 4, зелена: вікно «Новий канал» поверх плиток"),
     "beacon_55":          (lambda l, t: l.endswith("pop beacon") and "top=1" in t, "канал 5, 5: спершу закрити плитки, потім разовий маяк"),
+    "long_green_release": (lambda l, t: "copy" not in l and GRID in t, "утримання зеленої відкрило плитки; її довге відпускання на плитці 4 нічого не робить, плитки лишаються"),
     "beacon_inhibit":     (lambda l, t: l.endswith("beep") and "beacon" not in l and GRID in t, "канал 5, 5 при «Заборона TX»: сіра плитка -- помилка, маяка нема, плитки лишаються"),
     "swap_vfo":           (lambda l, t: l.endswith("swap pop redraw") and "top=2" in t, "VFO 5, зелена: Tx <-> Rx, закрито, екран оновлено"),
     "swap_simplex":       (lambda l, t: l.endswith("beep") and "swap" not in l and GRID in t, "VFO 5 на симплексі: помилка, плитки лишаються"),
@@ -409,10 +412,14 @@ def main():
         check(re.search(r"\} while \(%s\(idx\)\);" % fn, src) is not None, "А9 (%s): сусідні рядки списку теж пропускають приховані" % tag)
 
     # ---- Б
-    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+uiQuickGridOpen\(false\);[^\n]*\n#else\n\t+menuSystemPushNewMenu\(UI_CHANNEL_QUICK_MENU\);\n#endif", CH) is not None,
-          "Б1: канал -- SK1 + зелена відкриває плитки, без прапорця стоковий список")
-    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+uiQuickGridOpen\(true\);[^\n]*\n#else\n\t+menuSystemPushNewMenu\(UI_VFO_QUICK_MENU\);\n#endif", VF) is not None,
-          "Б2: VFO -- SK1 + зелена відкриває плитки, без прапорця стоковий список")
+    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n(\t+//[^\n]*\n)+\t+if \(KEYCHECK_LONGDOWN\(ev->keys, KEY_GREEN\) && \(BUTTONCHECK_DOWN\(ev, BUTTON_SK2\) == 0\) && \(directChannelNumber == 0\)\)\n\t+\{\n\t+uiQuickGridOpen\(false\);", CH) is not None,
+          "Б1: канал -- утримання зеленої (без SK2, без набраного номера) відкриває плитки")
+    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n(\t+//[^\n]*\n)+\t+if \(KEYCHECK_LONGDOWN\(ev->keys, KEY_GREEN\) && \(BUTTONCHECK_DOWN\(ev, BUTTON_SK2\) == 0\)\)\n\t+\{\n\t+uiQuickGridOpen\(true\);", VF) is not None,
+          "Б2: VFO -- утримання зеленої (без SK2, поза набором частоти) відкриває плитки")
+    for src, root, tag in ((CH, "UI_CHANNEL_QUICK_MENU", "канал"), (VF, "UI_VFO_QUICK_MENU", "VFO")):
+        check(src.count("uiQuickGridOpen(") == 1, "Б2а (%s): плитки відкриває лише утримання зеленої, SK1 + зелена -- ні (без двох шляхів)" % tag)
+        check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+//[^\n]*\n#else\n\t+menuSystemPushNewMenu\(%s\);\n" % root, src) is not None,
+              "Б2б (%s): без прапорця SK1 + зелена -- стоковий список, як було" % tag)
     check("static inline __attribute__((always_inline)) void quickMenuCopyChannelToVfo(void)" in CH and
           "static inline __attribute__((always_inline)) void vfoQuickMenuNewChannelAsk(void)" in VF,
           "Б3: винесені дії -- always_inline (збірка без прапорця байт-у-байт та сама)")
