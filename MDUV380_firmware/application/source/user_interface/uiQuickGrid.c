@@ -65,11 +65,15 @@ enum { QG_T_FILTER = 0, QG_T_TSF, QG_T_SCAN, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG
 #define QG_NAME_Y      118
 #define QG_REST_Y      119
 #define QG_RGB_TEXT    0xFFFFFFU
-#define QG_RGB_NA      0x5A6470U   /* плитка, значення якої недоступне («Н/Д») */
+#define QG_RGB_NA      0x202428U   /* сіра плитка (дія недоступна): темна, щоб не зливалася з кольоровими й була видна причина */
+#define QG_RGB_NA_EDGE 0x707880U   /* обвідка 1 px сірої плитки (на нічній темі інакше зливається з фоном) */
+#define QG_RGB_NA_ICON 0x9098A0U   /* значок і цифра на сірій плитці -- приглушені */
+#define QG_RGB_NA_TEXT 0xFFC040U   /* причина на сірій плитці -- жовта, найпомітніше на плитці */
 #define QG_RGB_HINT    0x7A8590U   /* «0 Інші» */
 
-/* Колір плитки за місцем (1..9): насичені темні тони, щоб білий текст мав контраст не менше 4,9:1 (WCAG AA) навіть після RGB565. */
-static const uint32_t QG_TILE_RGB[QG_TILES] = { 0xC2410CU, 0x1D4ED8U, 0x7E22CEU, 0x0F766EU, 0x15803DU, 0xB91C1CU, 0xBE185DU, 0x4338CAU, 0xA16207U };
+/* Колір плитки за місцем (1..9). Дисплей рації сильно висвітлює середні тони (фото власника: 0x1D4ED8 виглядав блакитним), тому -- чисті
+ * насичені кольори: другорядні складові 0, головна не вище ~0xC0. На рації вони світлішають до яскравих, а білий текст лишається контрастним. */
+static const uint32_t QG_TILE_RGB[QG_TILES] = { 0xB83000U, 0x0034C8U, 0x6800B8U, 0x006858U, 0x007820U, 0xB80010U, 0xA80060U, 0x2C18B0U, 0x703000U };
 
 static bool    qgFromVfo;
 static uint8_t qgSel;          /* вибрана плитка; зберігається між відкриттями */
@@ -655,12 +659,27 @@ static void qgDrawTile(int t)
 		displayFillRoundRect(x - 1, y - 1, QG_TILE_W + 2, QG_TILE_H + 2, QG_RADIUS + 1, false);
 	}
 
-	displaySetForegroundAndBackgroundColours(tile, bg);
-	displayFillRoundRect(x, y, QG_TILE_W, QG_TILE_H, QG_RADIUS, true);
-
-	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_TEXT), tile);
+	if (dim)
+	{
+		/* Сіра плитка: темна з обвідкою, приглушені значок і цифра, причина -- жовта (нижче) */
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_NA_EDGE), bg);
+		displayFillRoundRect(x, y, QG_TILE_W, QG_TILE_H, QG_RADIUS, true);
+		displaySetForegroundAndBackgroundColours(tile, bg);
+		displayFillRoundRect(x + 1, y + 1, QG_TILE_W - 2, QG_TILE_H - 2, QG_RADIUS - 1, true);
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_NA_ICON), tile);
+	}
+	else
+	{
+		displaySetForegroundAndBackgroundColours(tile, bg);
+		displayFillRoundRect(x, y, QG_TILE_W, QG_TILE_H, QG_RADIUS, true);
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_TEXT), tile);
+	}
 	displayDrawXBitmap(x + 4, y + 2, qgIcons[icon], QG_ICON_SIZE, QG_ICON_SIZE, true);
 	displayPrintAt(x + QG_TILE_W - 9, y + 3, digit, FONT_SIZE_1);
+	if (dim)
+	{
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_NA_TEXT), tile);
+	}
 
 	len = (int)strlen(val);
 	if ((len * 8) <= (QG_TILE_W - 4))

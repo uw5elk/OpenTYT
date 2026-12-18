@@ -482,6 +482,20 @@ def main():
     for i, c in enumerate(rgbs):
         ratio = (1.05) / (lum565(c) + 0.05)
         check(ratio >= 4.5, "В10: білий текст на плитці %d (0x%06X) читається, контраст %.1f:1 (треба не менше 4.5)" % (i + 1, c, ratio))
+    def rgbdef(name):
+        m = re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})U" % name, QG)
+        return int(m.group(1), 16) if m else None
+    na, na_t, na_e = rgbdef("QG_RGB_NA"), rgbdef("QG_RGB_NA_TEXT"), rgbdef("QG_RGB_NA_EDGE")
+    if None in (na, na_t, na_e):
+        check(False, "В10а: кольори сірої плитки визначено (QG_RGB_NA, _TEXT, _EDGE)")
+    else:
+        r_t = (lum565(na_t) + 0.05) / (lum565(na) + 0.05)
+        check(r_t >= 7.0, "В10а: причина на сірій плитці (0x%06X на 0x%06X) чітко читається, контраст %.1f:1 (треба не менше 7)" % (na_t, na, r_t))
+        check(lum565(na) < 0.03, "В10б: сіра плитка темна (власник: сіра «APRS» на старій світлій 0x5A6470 майже не читалась)")
+        check((lum565(na_e) + 0.05) / (lum565(na) + 0.05) >= 3.0, "В10в: обвідка сірої плитки відрізняється від неї (видно на нічній темі)")
+    for i, c in enumerate(rgbs):
+        r_, g_, b_ = (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF
+        check(min(r_, g_, b_) <= 0x20 and max(r_, g_, b_) <= 0xC8, "В10г: плитка %d (0x%06X) -- насичений колір (мінімальна складова не вище 0x20, головна не вище 0xC8): дисплей рації висвітлює середні тони" % (i + 1, c))
     sw = icon_rows("swap")
     cols_ = ["".join(r[x] for r in sw) for x in range(16)]
     check(len(sw) == 16 and max_run("".join(sw[:8])) >= 9 and max(max_run(r) for r in sw[8:]) >= 9 and max(max_run(c) for c in cols_) < 9,
