@@ -94,6 +94,16 @@ static void qgClose(void)
 	}
 }
 
+/* Іде разовий маяк APRS (плитка 5, SK1+3 чи швидка клавіша): рація на частоті APRS із каналом режиму. */
+static bool qgBeaconBusy(void)
+{
+#if defined(APRS_RX)
+	return aprsModeBeaconOnceBusy();
+#else
+	return false;
+#endif
+}
+
 static bool qgIsDigital(void)
 {
 	return (currentChannelData->chMode == RADIO_MODE_DIGITAL);
@@ -869,7 +879,8 @@ static bool qgAction(int t)
 				soundSetMelody(MELODY_ERROR_BEEP);   /* сіра «Без TX» -- як інші сірі плитки */
 				return false;
 			}
-			qgClose();
+			/* Плитки лишаються відкритими (рішення власника): режим маяка живе й на MENU_QUICK_GRID (isMainScreenMenu() в aprs_mode.c). Не
+			 * перемальовуємо: рація вже «запаркована» з власним каналом режиму -- перемалює repaintMainScreen(), коли маяк завершиться. */
 			aprsModeBeaconHotkey();   /* як SK1+3 на головному екрані */
 			return true;
 #else
@@ -1275,8 +1286,23 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
 		{
 			uiChannelModeStopScanning();   /* як стоковий список: сканування стоп, чергування подвійного прийому -- пауза (рація на обраному каналі) */
 		}
-		qgDraw();
+		if (uiNotificationIsVisible() == false)
+		{
+			qgDraw();   /* картка (вікно маяка APRS, SMS) лишається поверх; плитки намалює FUNC_REDRAW, коли її закриють */
+		}
 		qgAnnounce(qgSel, true);   /* «Швидке меню», назва й значення вибраної плитки -- як стоковий список */
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (qgBeaconBusy())
+	{
+		/* Іде разовий маяк з плитки 5: currentChannelData -- канал режиму APRS. Значення плиток не перемальовуємо (показали б частоту APRS),
+		 * дії плиток не виконуємо (змінили б не той канал), «0» не відкриває список (інше меню обірвало б маяк). Червона -- закрити плитки.
+		 * Коли маяк завершиться, repaintMainScreen() пришле FUNC_REDRAW. */
+		if ((ev->events & KEY_EVENT) && KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+		{
+			qgClose();
+		}
 		return MENU_STATUS_SUCCESS;
 	}
 
@@ -1304,6 +1330,13 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
 
 	if ((ev->events & KEY_EVENT) == 0)
 	{
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (uiNotificationIsVisible() && uiNotificationIsSms())
+	{
+		/* Стійка картка поверх плиток (вікно маяка APRS, SMS): під нею клавіші плиток не діють -- інакше плитки намалювались би поверх картки.
+		 * Червону (закрити картку), ручку й ▲/▼ (станції у вікні маяка) уже забрав applicationMain. */
 		return MENU_STATUS_SUCCESS;
 	}
 

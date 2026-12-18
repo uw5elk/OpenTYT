@@ -1151,7 +1151,11 @@ bool aprsModeBeaconOnceBusy(void)
 /* APRS-ui M4: головний екран (канал / VFO) -- чи це він. */
 static bool isMainScreenMenu(int menuNumber)
 {
-	return (menuNumber == UI_CHANNEL_MODE) || (menuNumber == UI_VFO_MODE);
+	return (menuNumber == UI_CHANNEL_MODE) || (menuNumber == UI_VFO_MODE)
+#if defined(QUICK_GRID_ENABLED)
+			|| (menuNumber == MENU_QUICK_GRID)   /* R149: разовий маяк з плитки 5 -- плитки лишаються відкритими (екран каналу/VFO під ними) */
+#endif
+			;
 }
 
 /* APRS-ui M4: явний перемалюнок головного екрана після разового маяка (SK1+3).
@@ -1541,7 +1545,7 @@ void aprsModeTick(void)
 	 * поки він не завершився: меню «Слухати» нема, режим вмикається тільки заради цього маяка. */
 	{
 		int curMenu = menuSystemGetCurrentMenuNumber();
-		bool oneShotOnMain = (m->oneShot != 0U) && ((curMenu == UI_CHANNEL_MODE) || (curMenu == UI_VFO_MODE));
+		bool oneShotOnMain = (m->oneShot != 0U) && isMainScreenMenu(curMenu);   /* R149: з плитками -- теж (isMainScreenMenu()); без прапорця -- канал/VFO, як було */
 
 		if (((curMenu != MENU_APRS_HUB) && (oneShotOnMain == false)) || (settingsUsbMode == USB_MODE_HOTSPOT))
 		{

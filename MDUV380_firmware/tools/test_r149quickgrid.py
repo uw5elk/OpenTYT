@@ -119,7 +119,7 @@ def check_no_loss(items, visible, home=HOME):
 
 
 # ---- Ж: справжні функції клавіш з uiQuickGrid.c на хості (gcc) з моделлю стека меню й сканування
-NEED = ["uiQuickGridOpen", "qgClose", "qgChange", "qgRedrawRoot", "qgAction", "qgIsActionTile", "qgTileIsScreenSpecific",
+NEED = ["qgBeaconBusy", "uiQuickGridOpen", "qgClose", "qgChange", "qgRedrawRoot", "qgAction", "qgIsActionTile", "qgTileIsScreenSpecific",
         "qgSetKeyHandle", "uiQuickGridQuickKey", "uiQuickGrid"]
 
 PRE = r'''
@@ -187,7 +187,11 @@ static void uiChannelModeQgCopyToVfo(void) { lg(scanActive ? "copy@SCANNING" : "
 static bool qgSimplex(void) { return simplex; }
 static void uiVFOModeQgSwapTxRx(void) { lg("swap"); }
 static void uiVFOModeQgRxToTx(void) { lg("rx2tx"); }
-static void aprsModeBeaconHotkey(void) { lg(stk[sp] == MENU_QUICK_GRID ? "beacon@WRONG" : "beacon"); }
+static bool beaconBusy, smsCard;
+static void aprsModeBeaconHotkey(void) { lg("beacon"); beaconBusy = true; }   /* R149: маяк з плиток -- плитки лишаються; далі «іде маяк» */
+static bool aprsModeBeaconOnceBusy(void) { return beaconBusy; }
+static bool uiNotificationIsVisible(void) { return smsCard; }
+static bool uiNotificationIsSms(void) { return smsCard; }
 static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size_t cap, bool *dim) { (void)t; *label = "Label"; *icon = 0; snprintf(val, cap, "Val"); *dim = false; }
 static void uiNotificationShowShort(unsigned ms, const char *s, bool imm) { char b[48]; (void)ms; (void)imm; snprintf(b, 48, "card[%s]", s); lg(b); }
 static void qgAnnounce(int t, bool title) { char b[24]; snprintf(b, 24, "say%d%s", t + 1, title ? "T" : ""); lg(b); }
@@ -207,7 +211,7 @@ static void up(int k) { key(k, EV_PRESS); key(k, EV_UP); }
 static void reset(bool fromVfo, bool dmr, bool simp, bool scan)
 {
 	LOG[0] = 0; sp = 0; stk[0] = (fromVfo ? UI_VFO_MODE : UI_CHANNEL_MODE); scanActive = scan; digital = dmr; simplex = simp;
-	toneScanOk = true; newChOk = true; txInh = false; qgSel = 0; sk2 = 0;
+	toneScanOk = true; newChOk = true; txInh = false; qgSel = 0; sk2 = 0; beaconBusy = false; smsCard = false;
 }
 static void done(const char *name) { printf("%s|%s|top=%d sel=%d scan=%d\n", name, LOG, stk[sp], qgSel + 1, scanActive); }
 /* G зелена, R червона, K ручка вправо, L вліво, S -- наступна цифра з утриманням SK2 */
@@ -249,6 +253,10 @@ int main(void)
 	run("newch_green", true, false, false, false, "4G");
 	run("beacon_55", false, false, false, false, "55");
 	reset(false, false, false, false); txInh = true; uiQuickGridOpen(false); up('5'); up('5'); done("beacon_inhibit");
+	/* під час маяка: «0», 4, зелена нічого не роблять (не той канал, інше меню обірвало б маяк); червона закриває плитки */
+	run("beacon_busy_keys", false, false, false, false, "5504GR");
+	/* стійка картка (вікно маяка APRS / SMS) поверх плиток: клавіші плиток під нею не діють */
+	reset(false, false, false, false); uiQuickGridOpen(false); smsCard = true; up('4'); up(KEY_GREEN); up('0'); done("card_over_grid");
 	/* відпускання тієї самої зеленої, якою плитки щойно відкрили утриманням (довге натискання): нічого не робить */
 	reset(false, false, false, false); uiQuickGridOpen(false); up('4'); key(KEY_GREEN, EV_PRESS | 4); key(KEY_GREEN, EV_UP | 4); done("long_green_release");
 	run("swap_vfo", true, false, false, false, "5G");
@@ -292,7 +300,9 @@ EXPECT = {
     "copy_44":            (lambda l, t: l.endswith("say4 copy"), "4, 4: копія"),
     "copy_knob":          (lambda l, t: l.endswith("beep") and "copy" not in l and GRID in t, "4, ручка: помилка, плитки лишаються"),
     "newch_green":        (lambda l, t: l.endswith("newch@grid") and GRID in t, "VFO 4, зелена: вікно «Новий канал» поверх плиток"),
-    "beacon_55":          (lambda l, t: l.endswith("pop beacon") and "top=1" in t, "канал 5, 5: спершу закрити плитки, потім разовий маяк"),
+    "beacon_55":          (lambda l, t: l.endswith("say5 beacon") and "pop" not in l and GRID in t, "канал 5, 5: разовий маяк, плитки лишаються відкритими"),
+    "beacon_busy_keys":   (lambda l, t: l.endswith("say5 beacon pop") and "push" not in l.split("beacon")[1] and "copy" not in l and "top=1" in t, "під час маяка 0, 4, зелена нічого не роблять; червона закриває плитки"),
+    "card_over_grid":     (lambda l, t: "copy" not in l and "push3" not in l and "say4" not in l and GRID in t, "картка поверх плиток: 4, зелена, 0 під нею не діють"),
     "long_green_release": (lambda l, t: "copy" not in l and GRID in t, "утримання зеленої відкрило плитки; її довге відпускання на плитці 4 нічого не робить, плитки лишаються"),
     "beacon_inhibit":     (lambda l, t: l.endswith("beep") and "beacon" not in l and GRID in t, "канал 5, 5 при «Заборона TX»: сіра плитка -- помилка, маяка нема, плитки лишаються"),
     "swap_vfo":           (lambda l, t: l.endswith("swap pop redraw") and "top=2" in t, "VFO 5, зелена: Tx <-> Rx, закрито, екран оновлено"),
@@ -420,6 +430,13 @@ def main():
         check(src.count("uiQuickGridOpen(") == 1, "Б2а (%s): плитки відкриває лише утримання зеленої, SK1 + зелена -- ні (без двох шляхів)" % tag)
         check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+//[^\n]*\n#else\n\t+menuSystemPushNewMenu\(%s\);\n" % root, src) is not None,
               "Б2б (%s): без прапорця SK1 + зелена -- стоковий список, як було" % tag)
+    APM = open(os.path.join(APP, "source", "functions", "aprs_mode.c"), encoding="utf-8").read()
+    AR = open(os.path.join(APP, "source", "functions", "aprs_rx.c"), encoding="utf-8").read()
+    check(re.search(r"return \(menuNumber == UI_CHANNEL_MODE\) \|\| \(menuNumber == UI_VFO_MODE\)\n#if defined\(QUICK_GRID_ENABLED\)\n\t+\|\| \(menuNumber == MENU_QUICK_GRID\)", APM) is not None
+          and "bool oneShotOnMain = (m->oneShot != 0U) && isMainScreenMenu(curMenu);" in APM,
+          "Б2в: разовий маяк живе й на плитках (режим APRS не виходить, коли відкрито швидке меню)")
+    check(AR.count("#if defined(QUICK_GRID_ENABLED)\n\t\t\t&& (m != MENU_QUICK_GRID)") == 2,
+          "Б2г: вікно маяка APRS і банер APRS показуються й поверх плиток (winAllowed, bannerAllowed)")
     check("static inline __attribute__((always_inline)) void quickMenuCopyChannelToVfo(void)" in CH and
           "static inline __attribute__((always_inline)) void vfoQuickMenuNewChannelAsk(void)" in VF,
           "Б3: винесені дії -- always_inline (збірка без прапорця байт-у-байт та сама)")
@@ -557,10 +574,12 @@ def main():
             ("клавіша плитки 5 каналу діє і на VFO", "if (qgTileIsScreenSpecific(t) && (keyFromVfo != qgFromVfo))", "if (0 && (keyFromVfo != qgFromVfo))", "qk_beacon_on_vfo"),
             ("SK2 + цифра зберігає номер плитки без зсуву", "(uint8_t)(QG_QK_ENTRY_BASE + qgSel)", "(uint8_t)(qgSel)", "sk2_bright_green"),
             ("закриття без перевірки меню", "\tif (menuSystemGetCurrentMenuNumber() == MENU_QUICK_GRID)\n\t{\n\t\tmenuSystemPopPreviousMenu();",
-             "\tif (1)\n\t{\n\t\tmenuSystemPopPreviousMenu();", "qk_beacon_green"),
+             "\tif (1)\n\t{\n\t\tmenuSystemPopPreviousMenu();", "qk_swap_right"),
             ("швидка клавіша не зупиняє сканування", "\tif (qgFromVfo == false)\n\t{\n\t\tuiChannelModeStopScanning();   /* як відкриття меню чи стокового списку */",
              "\tif (0)\n\t{\n\t\tuiChannelModeStopScanning();", "qk_vox_right"),
-            ("маяк до закриття плиток", "\t\t\tqgClose();\n\t\t\taprsModeBeaconHotkey();", "\t\t\taprsModeBeaconHotkey();\n\t\t\tqgClose();", "beacon_55"),
+            ("маяк закриває плитки", "\t\t\taprsModeBeaconHotkey();   /* як SK1+3 на головному екрані */", "\t\t\tqgClose(); aprsModeBeaconHotkey();", "beacon_55"),
+            ("під час маяка клавіші плиток діють", "\tif (qgBeaconBusy())\n", "\tif (0)\n", "beacon_busy_keys"),
+            ("клавіші плиток діють під карткою", "\tif (uiNotificationIsVisible() && uiNotificationIsSms())\n", "\tif (0)\n", "card_over_grid"),
         ]
         for title, old, mut, scen in mutants:
             ok = old in QG
