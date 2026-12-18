@@ -151,9 +151,25 @@ def main():
     strs = dict(re.findall(r'#define\s+(QG_[A-Z_]+)\s+"([^"]*)"', txt))
     for k in ("QG_POWER", "QG_SQL", "QG_TG", "QG_TONE", "QG_SLOT", "QG_COPY", "QG_NEWCH", "QG_MON", "QG_VOX", "QG_DUAL", "QG_WIDTH",
               "QG_TALKAROUND", "QG_BRIGHT"):
-        check(k in strs and len(strs[k]) <= 7, "В5: підпис %s вміщується в плитку (7 знаків по 6 px після цифри): %r" % (k, strs.get(k)))
+        check(k in strs and len(strs[k]) <= 13, "В5: назва %s вміщується в нижній рядок поруч із «0 Інші» (13 знаків по 8 px): %r" % (k, strs.get(k)))
     for k in ("QG_ON", "QG_OFF", "QG_NA", "QG_NONE", "QG_COPY_VAL", "QG_NEWCH_VAL"):
-        check(k in strs and len(strs[k]) <= 8, "В6: значення %s вміщується в плитку: %r" % (k, strs.get(k)))
+        check(k in strs and len(strs[k]) <= 5, "В6: значення %s вміщується в плитку великим шрифтом (5 знаків по 8 px): %r" % (k, strs.get(k)))
+    check("QG_REST" in strs and len(strs["QG_REST"]) <= 6, "В7: «0 Інші» вміщується праворуч у нижньому рядку")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import quickgrid_icons_gen
+    check(quickgrid_icons_gen.main(["--check"]) == 0, "В8: quickgrid_icons.h збігається з tools/quickgrid_icons.txt")
+    cols = re.search(r"QG_TILE_RGB\[QG_TILES\] = \{([^}]*)\}", QG)
+    rgbs = [int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{6})U?", cols.group(1))] if cols else []
+
+    def lum565(rgb):
+        r, g, b = (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF
+        r, g, b = (r >> 3) * 255 // 31, (g >> 2) * 255 // 63, (b >> 3) * 255 // 31
+        lin = [c / 255.0 / 12.92 if c <= 10 else ((c / 255.0 + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    check(len(rgbs) == 9, "В9: дев'ять кольорів плиток")
+    for i, c in enumerate(rgbs):
+        ratio = (1.05) / (lum565(c) + 0.05)
+        check(ratio >= 4.5, "В10: білий текст на плитці %d (0x%06X) читається, контраст %.1f:1 (треба не менше 4.5)" % (i + 1, c, ratio))
 
     # ---- Г
     en = SH[SH.index("enum MENU_SCREENS"):]

@@ -36,20 +36,28 @@
 #include <stdio.h>
 #include <string.h>
 #include "user_interface/languages/quickgrid_ua.h"
+#include "user_interface/quickgrid_icons.h"
 
 enum { QG_T_POWER = 0, QG_T_SQL, QG_T_TONE, QG_T_COPY, QG_T_MON, QG_T_VOX, QG_T_DUAL, QG_T_WIDTH, QG_T_BRIGHT, QG_TILES };
 
-/* Геометрія (екран 160x128): статус-рядок 0..15, три ряди плиток 52x32 з проміжком 2, нижній рядок «0 Інші пункти». */
-#define QG_TILE_W      52
-#define QG_TILE_H      32
-#define QG_GAP         2
-#define QG_TOP         17
-#define QG_REST_Y      119
+/* Геометрія (екран 160x128), у стилі плиток головного меню: статус-рядок 0..15; три ряди кольорових плиток 48x28 (крок 32 по вертикалі,
+ * проміжок 5 -- місце для рамки вибраної); на плитці білий значок 16x16, цифра клавіші й значення; унизу -- назва вибраної плитки й «0 Інші». */
+#define QG_TILE_W      48
+#define QG_TILE_H      28
+#define QG_GAP         5
+#define QG_LEFT        3
+#define QG_TOP         20
+#define QG_STEP_Y      32
 #define QG_RADIUS      4
-#define QG_RGB_TILE    0x34495EU   /* плитка */
-#define QG_RGB_SEL     0x1A8C7AU   /* вибрана плитка */
+#define QG_FRAME       3      /* рамка вибраної плитки: кольором тексту теми, як у головному меню */
+#define QG_NAME_Y      118
+#define QG_REST_Y      119
 #define QG_RGB_TEXT    0xFFFFFFU
-#define QG_RGB_DIM     0xA6B1BCU   /* «Н/Д» */
+#define QG_RGB_NA      0x5A6470U   /* плитка, значення якої недоступне («Н/Д») */
+#define QG_RGB_HINT    0x7A8590U   /* «0 Інші» */
+
+/* Колір плитки за місцем (1..9): насичені темні тони, щоб білий текст мав контраст не менше 4,9:1 (WCAG AA) навіть після RGB565. */
+static const uint32_t QG_TILE_RGB[QG_TILES] = { 0xC2410CU, 0x1D4ED8U, 0x7E22CEU, 0x0F766EU, 0x15803DU, 0xB91C1CU, 0xBE185DU, 0x4338CAU, 0xA16207U };
 
 static bool    qgFromVfo;
 static uint8_t qgSel;          /* вибрана плитка; зберігається між відкриттями */
@@ -255,8 +263,8 @@ static void qgBrightStep(int dir)
 	displayLightTrigger(true);
 }
 
-/* Підпис і значення плитки; *dim -- значення недоступне (сірим). */
-static void qgTileText(int t, const char **label, char *val, size_t cap, bool *dim)
+/* Назва, значок і значення плитки; *dim -- значення недоступне (плитка сіра). */
+static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size_t cap, bool *dim)
 {
 	bool digital = qgIsDigital();
 
@@ -270,6 +278,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			uint8_t lvl = qgPowerLevel();
 
 			*label = QG_POWER;
+			*icon = QG_ICON_POWER;
 			snprintf(val, cap, "%s%s", getPowerLevel(lvl), getPowerLevelUnit(lvl));
 		}
 		break;
@@ -278,6 +287,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			if (digital)
 			{
 				*label = QG_TG;
+				*icon = QG_ICON_TG;
 				snprintf(val, cap, "%u", (unsigned)(trxTalkGroupOrPcId & 0x00FFFFFFU));
 			}
 			else
@@ -287,6 +297,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 				int pct = CLAMP((((sql - CODEPLUG_MIN_VARIABLE_SQUELCH) * 100) / (CODEPLUG_MAX_VARIABLE_SQUELCH - CODEPLUG_MIN_VARIABLE_SQUELCH)), 0, 100);
 
 				*label = QG_SQL;
+				*icon = QG_ICON_SQL;
 				snprintf(val, cap, "%d%%", pct);
 			}
 			break;
@@ -295,6 +306,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			if (digital)
 			{
 				*label = QG_SLOT;
+				*icon = QG_ICON_SLOT;
 				snprintf(val, cap, "%d", (trxGetDMRTimeSlot() + 1));
 			}
 			else
@@ -303,6 +315,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 				CodeplugCSSTypes_t type = codeplugGetCSSType(tone);
 
 				*label = QG_TONE;
+				*icon = QG_ICON_TONE;
 				if (type == CSS_TYPE_CTCSS)
 				{
 					snprintf(val, cap, "%u.%u", (unsigned)(tone / 10), (unsigned)(tone % 10));
@@ -322,22 +335,26 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			if (qgFromVfo)
 			{
 				*label = QG_NEWCH;
+				*icon = QG_ICON_NEWCH;
 				snprintf(val, cap, "%s", QG_NEWCH_VAL);
 			}
 			else
 			{
 				*label = QG_COPY;
+				*icon = QG_ICON_COPY;
 				snprintf(val, cap, "%s", QG_COPY_VAL);
 			}
 			break;
 
 		case QG_T_MON:
 			*label = QG_MON;
+			*icon = QG_ICON_MON;
 			snprintf(val, cap, "%s", QG_OFF);
 			break;
 
 		case QG_T_VOX:
 			*label = QG_VOX;
+			*icon = QG_ICON_VOX;
 			if (qgVoxAvailable())
 			{
 				snprintf(val, cap, "%s", (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_VOX) ? QG_ON : QG_OFF));
@@ -351,6 +368,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 
 		case QG_T_DUAL:
 			*label = QG_DUAL;
+			*icon = QG_ICON_DUAL;
 #if defined(DUAL_CHANNEL_ENABLED)
 			snprintf(val, cap, "%s", (((qgFromVfo == false) && dcIsEnabled()) ? QG_ON : QG_OFF));
 #else
@@ -363,6 +381,7 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			if (digital)
 			{
 				*label = QG_TALKAROUND;
+				*icon = QG_ICON_TALKAROUND;
 				if (qgTalkaroundAvailable())
 				{
 					snprintf(val, cap, "%s", (uiDataGlobal.talkaround ? QG_ON : QG_OFF));
@@ -376,12 +395,14 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 			else
 			{
 				*label = QG_WIDTH;
+				*icon = QG_ICON_WIDTH;
 				snprintf(val, cap, "%s%s", (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) ? "25" : "12.5"), QG_KHZ);
 			}
 			break;
 
 		default:
 			*label = QG_BRIGHT;
+			*icon = QG_ICON_BRIGHT;
 			snprintf(val, cap, "%d%%", nonVolatileSettings.displayBacklightPercentage[DAYTIME_CURRENT]);
 			break;
 	}
@@ -390,39 +411,43 @@ static void qgTileText(int t, const char **label, char *val, size_t cap, bool *d
 static void qgDrawTile(int t)
 {
 	const char *label;
+	uint8_t icon;
 	char val[SCREEN_LINE_BUFFER_SIZE];
 	char digit[2] = { (char)('1' + t), 0 };
 	bool dim;
-	int x = (t % 3) * (QG_TILE_W + QG_GAP);
-	int y = QG_TOP + ((t / 3) * (QG_TILE_H + QG_GAP));
-	uint16_t fg, bg;
-	uint16_t tile = displayConvertRGB888ToNative((t == qgSel) ? QG_RGB_SEL : QG_RGB_TILE);
-	int w;
+	int x = QG_LEFT + ((t % 3) * (QG_TILE_W + QG_GAP));
+	int y = QG_TOP + ((t / 3) * QG_STEP_Y);
+	uint16_t fg, bg, tile;
+	int len;
 
-	qgTileText(t, &label, val, sizeof(val), &dim);
+	qgTileText(t, &label, &icon, val, sizeof(val), &dim);
 
 	displayThemeResetToDefault();
 	displayGetForegroundAndBackgroundColours(&fg, &bg);
+	tile = displayConvertRGB888ToNative(dim ? QG_RGB_NA : QG_TILE_RGB[t]);
+
+	if (t == qgSel)
+	{
+		/* Рамка -- кольором тексту теми (на темній -- біла, на світлій -- темна), з проміжком 1 px до плитки, як у головному меню */
+		displayFillRoundRect(x - QG_FRAME, y - QG_FRAME, QG_TILE_W + (2 * QG_FRAME), QG_TILE_H + (2 * QG_FRAME), QG_RADIUS + QG_FRAME, true);
+		displayFillRoundRect(x - 1, y - 1, QG_TILE_W + 2, QG_TILE_H + 2, QG_RADIUS + 1, false);
+	}
+
 	displaySetForegroundAndBackgroundColours(tile, bg);
 	displayFillRoundRect(x, y, QG_TILE_W, QG_TILE_H, QG_RADIUS, true);
 
 	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_TEXT), tile);
-	displayPrintAt(x + 3, y + 3, digit, FONT_SIZE_1);
-	displayPrintAt(x + 10, y + 3, label, FONT_SIZE_1);
+	displayDrawXBitmap(x + 4, y + 2, qgIcons[icon], QG_ICON_SIZE, QG_ICON_SIZE, true);
+	displayPrintAt(x + QG_TILE_W - 9, y + 3, digit, FONT_SIZE_1);
 
-	if (dim)
+	len = (int)strlen(val);
+	if ((len * 8) <= (QG_TILE_W - 4))
 	{
-		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_DIM), tile);
-	}
-	w = (int)strlen(val) * 8;
-	if (w <= (QG_TILE_W - 4))
-	{
-		displayPrintAt(x + ((QG_TILE_W - w) / 2), y + 13, val, FONT_SIZE_3);
+		displayPrintAt(x + ((QG_TILE_W - (len * 8)) / 2), y + 19, val, FONT_SIZE_2);
 	}
 	else
 	{
-		w = (int)strlen(val) * 6;
-		displayPrintAt(x + SAFE_MAX(1, ((QG_TILE_W - w) / 2)), y + 18, val, FONT_SIZE_1);
+		displayPrintAt(x + SAFE_MAX(0, ((QG_TILE_W - (len * 6)) / 2)), y + 19, val, FONT_SIZE_1);
 	}
 	displayThemeResetToDefault();
 }
@@ -438,6 +463,12 @@ static void qgDrawStatus(void)
 
 static void qgDraw(void)
 {
+	const char *label;
+	uint8_t icon;
+	char val[SCREEN_LINE_BUFFER_SIZE];
+	bool dim;
+	uint16_t fg, bg;
+
 	displayThemeResetToDefault();
 	displayClearBuf();
 	qgDrawStatus();
@@ -446,7 +477,13 @@ static void qgDraw(void)
 	{
 		qgDrawTile(t);
 	}
-	displayPrintAt(4, QG_REST_Y, QG_REST, FONT_SIZE_1);
+
+	qgTileText(qgSel, &label, &icon, val, sizeof(val), &dim);
+	displayPrintAt(3, QG_NAME_Y, label, FONT_SIZE_2);
+	displayGetForegroundAndBackgroundColours(&fg, &bg);
+	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_HINT), bg);
+	displayPrintAt(DISPLAY_SIZE_X - 3 - ((int)strlen(QG_REST) * 6), QG_REST_Y, QG_REST, FONT_SIZE_1);
+	displayThemeResetToDefault();
 	displayRender();
 }
 
