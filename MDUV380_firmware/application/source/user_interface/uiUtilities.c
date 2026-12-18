@@ -4611,6 +4611,15 @@ bool handleMonitorMode(uiEvent_t *ev)
 }
 
 #if defined(QUICK_GRID_ENABLED)
+// R149: «Без звуку» застосовано зі списку швидкого меню -- те саме сповіщення, що показує довге 0 на екрані каналу/VFO.
+void uiUtilityQgMuteNotify(void)
+{
+	char buf[SCREEN_LINE_BUFFER_SIZE];
+
+	snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (audioAmpIsMuted() ? currentLanguage->yes : currentLanguage->no));
+	uiNotificationShowShort(1000U, buf, true);
+}
+
 // R149: плитка «Монітор» -- той самий запуск, що утримання SK2 (ті самі умови: не під час сканування тонів чи активного сканування), але з фіксацією.
 bool uiUtilityQgMonitorStart(void)
 {

@@ -2442,18 +2442,14 @@ void uiChannelModeQgTgStep(int dir)
 }
 
 #if defined(DUAL_CHANNEL_ENABLED)
-void uiChannelModeQgDualToggle(void)
-{
-	dualHotkeyToggle();
-}
-
 bool uiChannelModeQgDualOnVfo(void)
 {
 	return dualOnVfoNow();
 }
 #else
-void uiChannelModeQgDualToggle(void)
+void uiChannelModeQgDualSet(bool on)
 {
+	(void)on;
 }
 
 bool uiChannelModeQgDualOnVfo(void)
@@ -2900,6 +2896,9 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 {
 	bool isDirty = false;
 	bool executingQuickKey = false;
+#if defined(QUICK_GRID_ENABLED)
+	bool qgMuteChanged = false;
+#endif
 
 	if ((menuDataGlobal.menuOptionsTimeout > 0) && (!BUTTONCHECK_DOWN(ev, BUTTON_SK2)))
 	{
@@ -3293,6 +3292,9 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 					if (audioAmpIsMuted() != uiDataGlobal.QuickMenu.tmpAudioMute)
 					{
 						audioAmpMute(uiDataGlobal.QuickMenu.tmpAudioMute);
+#if defined(QUICK_GRID_ENABLED)
+						qgMuteChanged = true;
+#endif
 					}
 					break;
 			}
@@ -3305,6 +3307,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 			{
 				menuSystemPopPreviousMenu();
 			}
+#if defined(QUICK_GRID_ENABLED)
+			if (qgMuteChanged)
+			{
+				uiUtilityQgMuteNotify();   // R149: «Без звуку» зі списку -- те саме сповіщення, що й довге 0 (раніше зміну не було видно)
+			}
+#endif
 			return;
 		}
 		else if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
@@ -5511,6 +5519,18 @@ static void dualQuickMenuApply(void)
 
 	dualSetMode(dcMenuValue(), false);
 }
+
+#if defined(QUICK_GRID_ENABLED)
+// «Подвійний прийом» з плитки 7: та сама dualSetMode(), що й довге ▼ (dualHotkeyToggle) і пункт старого списку (dualQuickMenuApply), зі сповіщенням.
+// Викликати вже на екрані каналу. Стан не змінюється -- нічого не робимо (як dualQuickMenuApply).
+void uiChannelModeQgDualSet(bool on)
+{
+	if (on != dcIsEnabled())
+	{
+		dualSetMode(on, true);
+	}
+}
+#endif
 
 // PTT на екрані каналу під час чергування (applicationMain.c): канал передачі -- за станом (прийом/утримання -- де рація зараз,
 // інакше -- за покажчиком); режим НЕ вимикається, передача стартує цим же натисканням, після неї -- утримання «Затр. скан.».

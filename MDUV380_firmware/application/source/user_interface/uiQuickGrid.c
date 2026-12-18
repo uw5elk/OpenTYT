@@ -8,7 +8,9 @@
  *
  * Цифра вибирає плитку; валкодер (KEY_RIGHT/KEY_LEFT) і ▲▼ змінюють значення вибраної плитки одразу (як клавіші на екрані каналу:
  * зміни каналу -- у робочій копії до перемикання каналу, VFO -- зберігаються з VFO, потужність без каналу і підсвітка -- у налаштуваннях);
- * зелена на «Копія», «Новий канал», «Монітор», «Подв. прийом» виконує дію, на інших -- закриває меню; червона закриває.
+ * «Подв. прийом» ручкою лише перемикає показане On/Off -- вмикається/вимикається, коли плитки закриваються (режиму потрібен екран каналу).
+ * Зелена (або та сама цифра ще раз) на «Копія», «Новий канал», «Монітор», «Подв. прийом» виконує дію, на інших -- закриває меню; червона закриває.
+ * Відкриття з екрана каналу спершу зупиняє сканування й чергування подвійного прийому -- як стоковий список (uiChannelModeStopScanning).
  * Перемальовування екрана каналу/VFO на час меню придушено (uiChannelModeUpdateScreen / uiVFOModeUpdateScreen).
  *
  * Лише під QUICK_GRID_ENABLED (ENABLE_QUICK_GRID + українська + UV380); без прапорця файл порожній.
@@ -61,13 +63,62 @@ static const uint32_t QG_TILE_RGB[QG_TILES] = { 0xC2410CU, 0x1D4ED8U, 0x7E22CEU,
 
 static bool    qgFromVfo;
 static uint8_t qgSel;          /* вибрана плитка; зберігається між відкриттями */
+static int8_t  qgDualPending = -1;   /* «Подв. прийом», виставлений ручкою: -1 -- не чіпали, 0/1 -- застосувати при закритті плиток */
 
 static void qgDraw(void);
 
 void uiQuickGridOpen(bool fromVfo)
 {
 	qgFromVfo = fromVfo;
+	qgDualPending = -1;
 	menuSystemPushNewMenu(MENU_QUICK_GRID);
+}
+
+#if defined(DUAL_CHANNEL_ENABLED)
+/* Значення плитки «Подв. прийом»: виставлене ручкою, інакше поточне (з VFO режим завжди вимкнений -- він працює на екрані каналів). */
+static bool qgDualShown(void)
+{
+	if (qgDualPending >= 0)
+	{
+		return (qgDualPending != 0);
+	}
+	return ((qgFromVfo == false) && dcIsEnabled());
+}
+#endif
+
+/* Вже на екрані каналу/VFO (плитки закрито): застосувати «Подв. прийом», виставлений ручкою, -- тими ж стоковими шляхами, що й зелена. */
+static void qgDualApplyPending(void)
+{
+	if (qgDualPending < 0)
+	{
+		return;
+	}
+
+	bool on = (qgDualPending != 0);
+
+	qgDualPending = -1;
+#if defined(DUAL_CHANNEL_ENABLED)
+	if (qgFromVfo)
+	{
+		if (on)
+		{
+			uiVFOModeQgDualStart();
+		}
+	}
+	else
+	{
+		uiChannelModeQgDualSet(on);
+	}
+#else
+	(void)on;
+#endif
+}
+
+/* Закрити плитки (зелена на плитці-значенні, червона): назад на екран каналу/VFO і застосувати відкладений «Подв. прийом». */
+static void qgClose(void)
+{
+	menuSystemPopPreviousMenu();
+	qgDualApplyPending();
 }
 
 static bool qgIsDigital(void)
@@ -370,7 +421,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 			*label = QG_DUAL;
 			*icon = QG_ICON_DUAL;
 #if defined(DUAL_CHANNEL_ENABLED)
-			snprintf(val, cap, "%s", (((qgFromVfo == false) && dcIsEnabled()) ? QG_ON : QG_OFF));
+			snprintf(val, cap, "%s", (qgDualShown() ? QG_ON : QG_OFF));
 #else
 			snprintf(val, cap, "%s", QG_NA);
 			*dim = true;
@@ -572,8 +623,16 @@ static bool qgChange(int dir)
 			qgBrightStep(dir);
 			return true;
 
+		case QG_T_DUAL:
+#if defined(DUAL_CHANNEL_ENABLED)
+			qgDualPending = (qgDualShown() ? 0 : 1);   /* показуємо нове On/Off; вмикається/вимикається при закритті плиток */
+			return true;
+#else
+			return false;
+#endif
+
 		default:
-			return false;   /* дії (копія, новий канал, монітор, подв. прийом) -- зеленою */
+			return false;   /* дії (копія, новий канал, монітор) -- зеленою або тією ж цифрою ще раз */
 	}
 }
 
@@ -583,6 +642,7 @@ static bool qgAction(void)
 	switch (qgSel)
 	{
 		case QG_T_COPY:
+			qgDualPending = -1;   /* копія/новий канал іде на інший екран -- відкладений «Подв. прийом» не застосовуємо */
 			if (qgFromVfo)
 			{
 				uiVFOModeQgNewChannel();   /* вікно підтвердження поверх плиток; після нього -- uiVFOModeQgTakeNewChannelHandled() */
@@ -599,7 +659,7 @@ static bool qgAction(void)
 			return true;
 
 		case QG_T_MON:
-			menuSystemPopPreviousMenu();
+			qgClose();
 			if (uiUtilityQgMonitorStart() == false)
 			{
 				soundSetMelody(MELODY_ERROR_BEEP);
@@ -608,15 +668,11 @@ static bool qgAction(void)
 
 		case QG_T_DUAL:
 #if defined(DUAL_CHANNEL_ENABLED)
-			menuSystemPopPreviousMenu();
-			if (qgFromVfo)
+			if (qgDualPending < 0)
 			{
-				uiVFOModeQgDualStart();
+				qgDualPending = (qgDualShown() ? 0 : 1);   /* зелена без ручки -- перемкнути */
 			}
-			else
-			{
-				uiChannelModeQgDualToggle();
-			}
+			qgClose();
 			return true;
 #else
 			soundSetMelody(MELODY_ERROR_BEEP);
@@ -624,9 +680,14 @@ static bool qgAction(void)
 #endif
 
 		default:
-			menuSystemPopPreviousMenu();
+			qgClose();
 			return true;
 	}
+}
+
+static bool qgIsActionTile(int t)
+{
+	return ((t == QG_T_COPY) || (t == QG_T_MON) || (t == QG_T_DUAL));
 }
 
 menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
@@ -641,6 +702,10 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
 		if (qgSel >= QG_TILES)
 		{
 			qgSel = 0;
+		}
+		if (qgFromVfo == false)
+		{
+			uiChannelModeStopScanning();   /* як стоковий список: сканування стоп, чергування подвійного прийому -- пауза (рація на обраному каналі) */
 		}
 		qgDraw();
 		return MENU_STATUS_SUCCESS;
@@ -665,7 +730,7 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
 
 	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
 	{
-		menuSystemPopPreviousMenu();
+		qgClose();
 		return MENU_STATUS_SUCCESS;
 	}
 
@@ -683,11 +748,28 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
 		if (ev->keys.key == '0')
 		{
 			/* Решта старого швидкого меню: замість плиток -- стоковий список (зелена/червона в ньому повертають на екран каналу/VFO). */
-			menuSystemPopPreviousMenu();
-			menuSystemPushNewMenu(qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU);
+			int root = (qgFromVfo ? UI_VFO_MODE : UI_CHANNEL_MODE);
+
+			qgClose();
+			if (menuSystemGetCurrentMenuNumber() == root)   /* «Подв. прийом» з VFO переводить на екран каналів -- тоді список VFO вже ні до чого */
+			{
+				menuSystemPushNewMenu(qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU);
+			}
 			return MENU_STATUS_SUCCESS;
 		}
-		qgSel = (uint8_t)(ev->keys.key - '1');
+
+		int t = (ev->keys.key - '1');
+
+		if ((t == qgSel) && qgIsActionTile(t))
+		{
+			/* Та сама цифра ще раз на плитці-дії -- як зелена (7, 7 -- перемкнути подвійний прийом). */
+			if (qgAction() == false)
+			{
+				qgDraw();
+			}
+			return MENU_STATUS_SUCCESS;
+		}
+		qgSel = (uint8_t)t;
 		qgDraw();
 		return MENU_STATUS_SUCCESS;
 	}
