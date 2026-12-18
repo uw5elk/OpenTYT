@@ -209,9 +209,33 @@ static void qgCcTsToggle(uint8_t pattern)
 	qgFilterDmrApply(true);
 }
 
+/* Чому рація не передаватиме на поточному каналі/VFO (NULL -- передавати може). Ті самі умови, що у voxIsEnabled() і гейті
+ * uiTxScreen: «Заборона TX» в опціях, канал «Тільки RX», частота TX поза діапазоном при обмеженні діапазону (checkBand).
+ * Дистанційне блокування (RCTL) не потрібне: заблокована рація гасить екран і ковтає клавіші -- плиток не видно. */
+static const char *qgTxBlockedWhy(bool checkBand)
+{
+	if (settingsIsOptionBitSet(BIT_TX_INHIBIT))
+	{
+		return QG_WHY_TXINH;
+	}
+	if (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_RX_ONLY) != 0)
+	{
+		return QG_WHY_RXONLY;
+	}
+	if (checkBand && (nonVolatileSettings.txFreqLimited != BAND_LIMITS_NONE) && (trxCheckFrequencyInAmateurBand(currentChannelData->txFreq) == false)
+#if defined(PLATFORM_MD9600)
+			&& (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_OUT_OF_BAND) == 0)
+#endif
+			)
+	{
+		return QG_WHY_BAND;
+	}
+	return NULL;
+}
+
 static bool qgTalkaroundAvailable(void)
 {
-	return ((qgFromVfo == false) && (currentChannelData->txFreq != currentChannelData->rxFreq) && (qgDualOnVfo() == false));
+	return ((qgFromVfo == false) && (currentChannelData->txFreq != currentChannelData->rxFreq) && (qgDualOnVfo() == false) && (qgTxBlockedWhy(false) == NULL));
 }
 
 /* Пункт «Без репітера» старого меню: прапорець uiDataGlobal.talkaround; взаємовиключний з реверсом репітера. */
@@ -227,9 +251,9 @@ static void qgTalkaroundToggle(void)
 static bool qgVoxAvailable(void)
 {
 #if defined(ENABLE_AES)
-	return ((nonVolatileSettings.voxThreshold != 0) && channelVoxIsAllowed(qgIsDigital(), currentChannelData->aprsConfigIndex));
+	return ((nonVolatileSettings.voxThreshold != 0) && (qgTxBlockedWhy(true) == NULL) && channelVoxIsAllowed(qgIsDigital(), currentChannelData->aprsConfigIndex));
 #else
-	return (nonVolatileSettings.voxThreshold != 0);
+	return ((nonVolatileSettings.voxThreshold != 0) && (qgTxBlockedWhy(true) == NULL));
 #endif
 }
 
@@ -360,9 +384,14 @@ static void qgFormatBeaconAge(char *val, size_t cap)
 }
 #endif
 
-static void qgSetDim(char *val, size_t cap, const char *why, bool *dim)
+/* Повна причина сірої плитки для нижнього рядка (там, де назва вибраної плитки). Ставить qgSetDim, скидає qgTileText --
+ * тож після qgTileText(t, ...) тут причина саме плитки t (або NULL, якщо плитка не сіра). */
+static const char *qgWhyLong;
+
+static void qgSetDim(char *val, size_t cap, const char *why, const char *whyLong, bool *dim)
 {
 	snprintf(val, cap, "%s", why);
+	qgWhyLong = whyLong;
 	*dim = true;
 }
 
@@ -374,6 +403,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 
 	*dim = false;
 	val[0] = 0;
+	qgWhyLong = NULL;
 
 	switch (t)
 	{
@@ -435,7 +465,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				 * (channelScreenChannelData): діє до переходу на інший канал, у кодплаг не пишеться. Тип скану (Всі/CTCSS/DCS/iDCS) -- спільний. */
 				if (qgToneScanAvailable() == false)
 				{
-					qgSetDim(val, cap, QG_DW, dim);
+					qgSetDim(val, cap, QG_DW, QG_WHY_DW, dim);
 				}
 				else
 				{
@@ -457,7 +487,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				*icon = QG_ICON_NEWCH;
 				if (n <= 0)
 				{
-					qgSetDim(val, cap, QG_NA, dim);
+					qgSetDim(val, cap, QG_NONE, QG_WHY_NOFREE, dim);
 				}
 				else
 				{
@@ -470,7 +500,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				*icon = QG_ICON_COPY;
 				if (qgDualOnVfo())
 				{
-					qgSetDim(val, cap, QG_DW, dim);
+					qgSetDim(val, cap, QG_DW, QG_WHY_DW, dim);
 				}
 				else
 				{
@@ -487,7 +517,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				*icon = QG_ICON_SWAP;
 				if (qgSimplex())
 				{
-					qgSetDim(val, cap, QG_SIMPLEX, dim);
+					qgSetDim(val, cap, QG_SIMPLEX, QG_WHY_SIMPLEX, dim);
 				}
 				else
 				{
@@ -500,9 +530,16 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				*label = QG_BEACON;
 				*icon = QG_ICON_BEACON;
 #if defined(APRS_RX)
-				qgFormatBeaconAge(val, cap);
+				if (settingsIsOptionBitSet(BIT_TX_INHIBIT))
+				{
+					qgSetDim(val, cap, QG_NO_TX, QG_WHY_TXINH, dim);   /* маяк іде на частоті «Режиму APRS», тож важить лише заборона TX */
+				}
+				else
+				{
+					qgFormatBeaconAge(val, cap);
+				}
 #else
-				qgSetDim(val, cap, QG_NA, dim);
+				qgSetDim(val, cap, QG_NA, QG_WHY_NOBUILD, dim);
 #endif
 			}
 			break;
@@ -515,7 +552,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 				if (qgSimplex())
 				{
 					*icon = QG_ICON_SIMPLEX;
-					qgSetDim(val, cap, QG_SIMPLEX, dim);
+					qgSetDim(val, cap, QG_SIMPLEX, QG_WHY_SIMPLEX, dim);
 				}
 				else
 				{
@@ -527,13 +564,19 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 			{
 				*label = QG_TALKAROUND;
 				*icon = QG_ICON_TALKAROUND;
+				const char *noTx = qgTxBlockedWhy(false);
+
 				if (qgDualOnVfo())
 				{
-					qgSetDim(val, cap, QG_DW, dim);
+					qgSetDim(val, cap, QG_DW, QG_WHY_DW, dim);
 				}
 				else if (qgSimplex())
 				{
-					qgSetDim(val, cap, QG_SIMPLEX, dim);
+					qgSetDim(val, cap, QG_SIMPLEX, QG_WHY_SIMPLEX, dim);
+				}
+				else if (noTx != NULL)
+				{
+					qgSetDim(val, cap, QG_NO_TX, noTx, dim);
 				}
 				else
 				{
@@ -547,11 +590,15 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 			*icon = QG_ICON_VOX;
 			if (nonVolatileSettings.voxThreshold == 0)
 			{
-				qgSetDim(val, cap, QG_VOX_THR0, dim);
+				qgSetDim(val, cap, QG_VOX_THR0, QG_WHY_THR0, dim);
+			}
+			else if (qgTxBlockedWhy(true) != NULL)
+			{
+				qgSetDim(val, cap, QG_NO_TX, qgTxBlockedWhy(true), dim);   /* VOX не ключить: voxIsEnabled() перевіряє те саме */
 			}
 			else if (qgVoxAvailable() == false)
 			{
-				qgSetDim(val, cap, QG_VOX_APRS, dim);   /* FM-канал / VFO з налаштуванням APRS -- причину видно одразу (як «Н/Д» у «Деталях каналу») */
+				qgSetDim(val, cap, QG_VOX_APRS, QG_WHY_APRS, dim);   /* FM-канал / VFO з налаштуванням APRS -- причину видно одразу (як «Н/Д» у «Деталях каналу») */
 			}
 			else
 			{
@@ -644,10 +691,18 @@ static void qgDraw(void)
 	}
 
 	qgTileText(qgSel, &label, &icon, val, sizeof(val), &dim);
-	displayPrintAt(3, QG_NAME_Y, label, FONT_SIZE_2);
-	displayGetForegroundAndBackgroundColours(&fg, &bg);
-	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_HINT), bg);
-	displayPrintAt(DISPLAY_SIZE_X - 3 - ((int)strlen(QG_REST) * 6), QG_REST_Y, QG_REST, FONT_SIZE_1);
+	if (dim && (qgWhyLong != NULL))
+	{
+		/* Сіра плитка: замість назви -- повна причина дрібним шрифтом на весь рядок (до 25 знаків); «0 Інші» на цей час ховаємо. */
+		displayPrintAt(3, QG_REST_Y, qgWhyLong, FONT_SIZE_1);
+	}
+	else
+	{
+		displayPrintAt(3, QG_NAME_Y, label, FONT_SIZE_2);
+		displayGetForegroundAndBackgroundColours(&fg, &bg);
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_HINT), bg);
+		displayPrintAt(DISPLAY_SIZE_X - 3 - ((int)strlen(QG_REST) * 6), QG_REST_Y, QG_REST, FONT_SIZE_1);
+	}
 	displayThemeResetToDefault();
 	displayRender();
 }
@@ -809,6 +864,11 @@ static bool qgAction(int t)
 				return true;
 			}
 #if defined(APRS_RX)
+			if (settingsIsOptionBitSet(BIT_TX_INHIBIT))
+			{
+				soundSetMelody(MELODY_ERROR_BEEP);   /* сіра «Без TX» -- як інші сірі плитки */
+				return false;
+			}
 			qgClose();
 			aprsModeBeaconHotkey();   /* як SK1+3 на головному екрані */
 			return true;

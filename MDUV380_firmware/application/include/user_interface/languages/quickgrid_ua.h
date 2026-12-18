@@ -43,6 +43,17 @@
 #define QG_DW             "DW"
 #define QG_VOX_THR0       "Поріг 0"
 #define QG_VOX_APRS       "APRS"      /* VOX недоступний: FM-канал або VFO з налаштуванням APRS */
+#define QG_NO_TX          "Без TX"    /* плитка сіра: рація не передаватиме (повна причина -- у нижньому рядку) */
+/* Повна причина сірої плитки -- у нижньому рядку замість назви, дрібним шрифтом, до 25 знаків. */
+#define QG_WHY_TXINH      "Заборона TX: Опції рації"
+#define QG_WHY_RXONLY     "Канал тільки на прийом"
+#define QG_WHY_BAND       "TX поза діапазоном"
+#define QG_WHY_NOFREE     "Немає вільних каналів"
+#define QG_WHY_DW         "Увімкнено DW"
+#define QG_WHY_SIMPLEX    "TX = RX, зсуву немає"
+#define QG_WHY_THR0       "Поріг VOX 0: меню Звук"
+#define QG_WHY_APRS       "FM з налаштуванням APRS"
+#define QG_WHY_NOBUILD    "Немає в цій збірці"
 #define QG_SEC            "с"
 #define QG_MIN            "хв"
 #define QG_HOUR           "год"

@@ -154,7 +154,9 @@ static struct { int menuOptionsTimeout; } menuDataGlobal;
 static char LOG[4096];
 static void lg(const char *s) { strcat(LOG, s); strcat(LOG, " "); }
 static int stk[8] = { UI_CHANNEL_MODE }; static int sp = 0;
-static bool scanActive, digital, simplex, toneScanOk = true, newChOk = true;
+static bool scanActive, digital, simplex, toneScanOk = true, newChOk = true, txInh;
+enum { BIT_TX_INHIBIT = 1 };
+static bool settingsIsOptionBitSet(int b) { (void)b; return txInh; }
 menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);
 static int menuSystemGetCurrentMenuNumber(void) { return stk[sp]; }
 static void menuSystemPushNewMenu(int m) { char b[32]; stk[++sp] = m; snprintf(b, 32, "push%d", m); lg(b); if (m == MENU_QUICK_GRID) { uiEvent_t e = { {0,0}, 0, 0, 0, false }; uiQuickGrid(&e, true); } }
@@ -205,7 +207,7 @@ static void up(int k) { key(k, EV_PRESS); key(k, EV_UP); }
 static void reset(bool fromVfo, bool dmr, bool simp, bool scan)
 {
 	LOG[0] = 0; sp = 0; stk[0] = (fromVfo ? UI_VFO_MODE : UI_CHANNEL_MODE); scanActive = scan; digital = dmr; simplex = simp;
-	toneScanOk = true; newChOk = true; qgSel = 0; sk2 = 0;
+	toneScanOk = true; newChOk = true; txInh = false; qgSel = 0; sk2 = 0;
 }
 static void done(const char *name) { printf("%s|%s|top=%d sel=%d scan=%d\n", name, LOG, stk[sp], qgSel + 1, scanActive); }
 /* G зелена, R червона, K ручка вправо, L вліво, S -- наступна цифра з утриманням SK2 */
@@ -246,6 +248,7 @@ int main(void)
 	run("copy_knob", false, false, false, false, "4K");
 	run("newch_green", true, false, false, false, "4G");
 	run("beacon_55", false, false, false, false, "55");
+	reset(false, false, false, false); txInh = true; uiQuickGridOpen(false); up('5'); up('5'); done("beacon_inhibit");
 	run("swap_vfo", true, false, false, false, "5G");
 	run("swap_simplex", true, false, true, false, "5G");
 	run("rx2tx_66", true, false, false, false, "66");
@@ -288,6 +291,7 @@ EXPECT = {
     "copy_knob":          (lambda l, t: l.endswith("beep") and "copy" not in l and GRID in t, "4, ручка: помилка, плитки лишаються"),
     "newch_green":        (lambda l, t: l.endswith("newch@grid") and GRID in t, "VFO 4, зелена: вікно «Новий канал» поверх плиток"),
     "beacon_55":          (lambda l, t: l.endswith("pop beacon") and "top=1" in t, "канал 5, 5: спершу закрити плитки, потім разовий маяк"),
+    "beacon_inhibit":     (lambda l, t: l.endswith("beep") and "beacon" not in l and GRID in t, "канал 5, 5 при «Заборона TX»: сіра плитка -- помилка, маяка нема, плитки лишаються"),
     "swap_vfo":           (lambda l, t: l.endswith("swap pop redraw") and "top=2" in t, "VFO 5, зелена: Tx <-> Rx, закрито, екран оновлено"),
     "swap_simplex":       (lambda l, t: l.endswith("beep") and "swap" not in l and GRID in t, "VFO 5 на симплексі: помилка, плитки лишаються"),
     "rx2tx_66":           (lambda l, t: l.endswith("rx2tx pop redraw"), "VFO 6, 6: Rx -> Tx"),
@@ -436,7 +440,7 @@ def main():
               "QG_SWAP", "QG_TALKAROUND", "QG_RX2TX", "QG_VOX", "QG_BRIGHT", "QG_THEME"):
         check(k in strs and len(strs[k]) <= 14, "В5: назва %s вміщується в нижній рядок до «0 Інші» (14 знаків по 8 px): %r" % (k, strs.get(k)))
     for k in ("QG_ON", "QG_OFF", "QG_NA", "QG_NONE", "QG_FILTER_TONE", "QG_BEACON_VAL", "QG_DAY", "QG_NIGHT", "QG_VFO_A", "QG_VFO_B",
-              "QG_SIMPLEX", "QG_DW", "QG_VOX_THR0"):
+              "QG_SIMPLEX", "QG_DW", "QG_VOX_THR0", "QG_NO_TX"):
         check(k in strs and len(strs[k]) <= 8, "В6: значення %s вміщується в плитку (до 5 знаків великим шрифтом, до 8 малим): %r" % (k, strs.get(k)))
     check("QG_REST" in strs and len(strs["QG_REST"]) <= 6, "В7: «0 Інші» вміщується праворуч у нижньому рядку")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -505,8 +509,24 @@ def main():
     vx = QG[QG.index("case QG_T_VOX:"):]
     vx = vx[:vx.index("break;")]
     ua = rd(os.path.join(INC, "user_interface", "languages", "quickgrid_ua.h"), "cp1251")
-    check("qgSetDim(val, cap, QG_VOX_APRS, dim);" in vx and "QG_NA" not in vx and re.search(r'#define QG_VOX_APRS\s+"APRS"', ua) is not None,
+    check("qgSetDim(val, cap, QG_VOX_APRS, QG_WHY_APRS, dim);" in vx and "QG_NA" not in vx and re.search(r'#define QG_VOX_APRS\s+"APRS"', ua) is not None,
           "Д13: сіра плитка VOX на FM-каналі / VFO з налаштуванням APRS пише «APRS», а не «Н/Д»")
+    # Д14-Д17: причини сірих плиток (після питання «чи є ще причини, коли VOX не працює»)
+    tb = QG[QG.index("static const char *qgTxBlockedWhy("):]
+    tb = tb[:tb.index("\n}\n")]
+    check("BIT_TX_INHIBIT" in tb and "CHANNEL_FLAG_RX_ONLY" in tb and "trxCheckFrequencyInAmateurBand" in tb and "txFreqLimited" in tb,
+          "Д14: «Без TX» -- ті самі умови, що voxIsEnabled() і гейт передачі: заборона TX, канал тільки RX, TX поза діапазоном")
+    vs = rd(os.path.join(APP, "source", "functions", "vox.c"))
+    check("BIT_TX_INHIBIT" in vs and "CHANNEL_FLAG_RX_ONLY" in vs and "trxCheckFrequencyInAmateurBand" in vs,
+          "Д14а: voxIsEnabled() досі перевіряє саме ці умови (інакше «Без TX» на VOX розійдеться з поведінкою)")
+    check("qgSetDim(val, cap, QG_NO_TX, qgTxBlockedWhy(true), dim);" in vx and "qgTxBlockedWhy(true) == NULL" in QG,
+          "Д15: VOX сірий «Без TX», коли передача заблокована, і ручка його не перемикає")
+    check("qgSetDim(val, cap, QG_NONE, QG_WHY_NOFREE, dim);" in QG, "Д16: «Новий канал» без вільних каналів -- «Немає», внизу «Немає вільних каналів»")
+    whys = {k: v for k, v in strs.items() if k.startswith("QG_WHY_")}
+    check(len(whys) >= 9 and all(0 < len(v) <= 25 for v in whys.values()),
+          "Д17: повні причини вміщуються в нижній рядок дрібним шрифтом (до 25 знаків): %r" % [k for k, v in whys.items() if len(v) > 25])
+    check(re.search(r"qgSetDim\(val, cap, [A-Z0-9_]+, dim\)", QG) is None and "if (dim && (qgWhyLong != NULL))" in QG,
+          "Д18: кожна сіра плитка має повну причину, і нижній рядок її показує")
 
     # ---- Е мутанти
     m_lost = check_no_loss(ch_items, ch_vis - {"CH_SCREEN_QUICK_MENU_DELETE"})
