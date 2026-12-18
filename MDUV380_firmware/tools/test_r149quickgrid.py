@@ -1,19 +1,23 @@
 # -*- coding: utf-8 -*-
 """test_r149quickgrid.py -- R149-QUICKGRID: швидке меню плитками 3x3 на SK1 + зелена (ENABLE_QUICK_GRID).
 
+Набір плиток (узгоджено 18.12.2026): 1 DMR фільтр / Фільтр FM, 2 TS фільтр / CTCSS-DCS, 3 Скан CC / Скан тонів,
+4 Канал -> VFO / Новий канал, 5 Маяк APRS / Tx <-> Rx, 6 Talkaround / Rx -> Tx, 7 VOX, 8 Яскравість, 9 Тема.
+Під цифрою 0 -- лише те, чого нема на плитках і що не має своєї клавіші.
+
 Перевірки за текстом коду (без рації):
-  А  жоден пункт старих швидких меню (канал, VFO) не загубився: кожен або видимий у списку під цифрою 0, або прихований
-     І має свою плитку (канал: «Канал -> VFO» -- 4, «Подв. прийом» -- 7, «Без репітера» лише в DMR -- 8;
-     VFO: «VFO у новий кан.» -- 4, «Dual Watch» -- 7); «Roaming» -- прихований ще з R74
+  А  жоден пункт старих швидких меню (канал, VFO) не загубився: кожен або видимий у списку під 0, або має плитку,
+     або свою клавішу (довга 0, довга ▼, клавіша VFO A/B), або прихований ще з R74 (Roaming); плитки справді викликають ці дії
   Б  без прапорця все стокове: виклики UI_CHANNEL_QUICK_MENU / UI_VFO_QUICK_MENU у #else, винесені дії always_inline
-  В  прапорець: Makefile, обидві українські збірки CI, syntax_check.sh; рядки quickgrid_ua.h у cp1251 і вміщуються в плитку
+  В  прапорець: Makefile, обидві українські збірки CI, syntax_check.sh; рядки quickgrid_ua.h у cp1251 і вміщуються;
+     значки збігаються з джерелом, значок Tx <-> Rx -- горизонтальні стрілки; контраст білого тексту на плитках
   Г  меню: MENU_QUICK_GRID останній перед NUM_MENU_ENTRIES, у таблицях menuSystem.c під тим самим #if
-  Д  монітор з плитки: фіксація лише під QUICK_GRID_ENABLED, скидається на обох шляхах
+  Д  швидкі клавіші SK2 + цифра для всіх дев'яти плиток (пункт 22 + плитка, перехоплення в applicationMain.c під прапорцем),
+     власна мітка часу маяка APRS, голос, оновлення значень щосекунди
   Е  мутанти: зламана перевірка А ловиться
-  Ж  клавіші: справжні функції uiQuickGrid.c зібрані gcc на хості з моделлю стека меню / сканування / подвійного прийому;
-     сценарії «Подв. прийом» (зелена, ручка, та сама цифра, червона, 0), «Копія» під час чергування, «Монітор», 0;
-     мутанти (не зупиняє сканування, ручка на 7 без дії, повтор цифри не запускає дію) мають провалитися
-  З  «Без звуку» зі списку під 0 показує той самий напис, що довга 0; «Подв. прийом» з плиток іде шляхом dualSetMode
+  Ж  клавіші: справжні функції uiQuickGrid.c зібрані gcc на хості з моделлю стека меню / сканування; сценарії плиток,
+     цифри 0, SK2 + цифра в меню і швидкої клавіші з головного екрана; мутанти мають провалитися
+  З  «Без звуку» зі списку під 0 показує той самий напис, що довга 0
 Запуск: python3 tools/test_r149quickgrid.py"""
 import os
 import re
@@ -52,9 +56,13 @@ VF = rd(os.path.join(UI, "uiVFOMode.c"))
 UT = rd(os.path.join(UI, "uiUtilities.c"))
 QG = rd(os.path.join(UI, "uiQuickGrid.c"))
 QH = rd(os.path.join(INC, "user_interface", "quick_grid.h"))
+AM = rd(os.path.join(APP, "source", "applicationMain.c"))
+AP = rd(os.path.join(APP, "source", "functions", "aprs_mode.c"))
+APH = rd(os.path.join(INC, "functions", "aprs_mode.h"))
 MK = rd(os.path.join(FW, "Makefile"))
 CI = rd(os.path.join(REPO, ".github", "workflows", "build.yml"))
 SX = rd(os.path.join(FW, "tools", "syntax_check.sh"))
+ICONS = rd(os.path.join(FW, "tools", "quickgrid_icons.txt"))
 
 
 def enum_items(text, first):
@@ -71,98 +79,139 @@ def enum_items(text, first):
     return out
 
 
-def hidden_set(src, fname):
+def visible_set(src, fname):
+    """Пункти, які функція «прихований» НЕ ховає (вона перелічує видимі через item != X)."""
     i = src.index(fname + "(int item)\n{")
     body = src[i:src.index("\n}\n", i)]
-    return set(re.findall(r"item == ((?:CH|VFO)_SCREEN_QUICK_MENU_[A-Z0-9_]+)", body))
+    return set(re.findall(r"item != ((?:CH|VFO)_SCREEN_QUICK_MENU_[A-Z0-9_]+)", body))
 
 
-# які приховані пункти мають плитку (і на якій)
-TILE_OF = {
-    "CH_SCREEN_QUICK_MENU_COPY2VFO": "4",
-    "CH_SCREEN_QUICK_MENU_DUAL_CHANNEL": "7",
-    "CH_SCREEN_QUICK_MENU_TALKAROUND": "8 (DMR)",
-    "VFO_SCREEN_QUICK_MENU_VFO_TO_NEW": "4",
-    "VFO_SCREEN_QUICK_MENU_DUAL_SCAN": "7",
+# де живе кожен прихований пункт: плитка (і доказ у коді uiQuickGrid.c) або своя клавіша
+HOME = {
+    "CH_SCREEN_QUICK_MENU_COPY2VFO":      ("плитка 4", "uiChannelModeQgCopyToVfo();"),
+    "CH_SCREEN_QUICK_MENU_FILTER_FM":     ("плитка 1 (FM)", "*label = QG_FILTER_FM;"),
+    "CH_SCREEN_QUICK_MENU_FILTER_DMR":    ("плитка 1 (DMR)", "*label = QG_FILTER_DMR;"),
+    "CH_SCREEN_QUICK_MENU_DMR_CC_SCAN":   ("плитка 3 (DMR)", "qgCcTsToggle(DMR_CC_FILTER_PATTERN);"),
+    "CH_SCREEN_QUICK_MENU_FILTER_DMR_TS": ("плитка 2 (DMR)", "qgCcTsToggle(DMR_TS_FILTER_PATTERN);"),
+    "CH_SCREEN_QUICK_MENU_TALKAROUND":    ("плитка 6", "qgTalkaroundToggle();"),
+    "CH_SCREEN_QUICK_MENU_AUDIO_MUTE":    ("довга 0", None),
+    "CH_SCREEN_QUICK_MENU_DUAL_CHANNEL":  ("довга ▼", None),
+    "VFO_SCREEN_QUICK_MENU_VFO_A_B":      ("клавіша VFO A/B", None),
+    "VFO_SCREEN_QUICK_MENU_TX_SWAP_RX":   ("плитка 5", "uiVFOModeQgSwapTxRx();"),
+    "VFO_SCREEN_QUICK_MENU_BOTH_TO_RX":   ("плитка 6", "uiVFOModeQgRxToTx();"),
+    "VFO_SCREEN_QUICK_MENU_FILTER_FM":    ("плитка 1 (FM)", "*label = QG_FILTER_FM;"),
+    "VFO_SCREEN_QUICK_MENU_FILTER_DMR":   ("плитка 1 (DMR)", "*label = QG_FILTER_DMR;"),
+    "VFO_SCREEN_QUICK_MENU_DMR_CC_SCAN":  ("плитка 3 (DMR)", "qgCcTsToggle(DMR_CC_FILTER_PATTERN);"),
+    "VFO_SCREEN_QUICK_MENU_FILTER_DMR_TS": ("плитка 2 (DMR)", "qgCcTsToggle(DMR_TS_FILTER_PATTERN);"),
+    "VFO_SCREEN_QUICK_MENU_VFO_TO_NEW":   ("плитка 4", "uiVFOModeQgNewChannel();"),
+    "VFO_SCREEN_QUICK_MENU_TONE_SCAN":    ("плитка 3 (FM)", "uiVFOModeQgToneScanStart();"),
+    "VFO_SCREEN_QUICK_MENU_DUAL_SCAN":    ("довга ▼", None),
+    "VFO_SCREEN_QUICK_MENU_AUDIO_MUTE":   ("довга 0", None),
 }
 HIDDEN_BEFORE = {"CH_SCREEN_QUICK_MENU_ROAMING"}   # R74, стоково приховано
+LIST0 = ({"CH_SCREEN_QUICK_MENU_COPY_FROM_VFO", "CH_SCREEN_QUICK_MENU_DELETE", "CH_SCREEN_QUICK_MENU_ZONE_REMOVE"},
+         {"VFO_SCREEN_QUICK_MENU_BOTH_TO_TX", "VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE"})
 
 
-def check_no_loss(ch_items, vf_items, ch_hidden, vf_hidden, tag=""):
-    lost = []
-    for it in ch_items + vf_items:
-        hid = it in ch_hidden or it in vf_hidden
-        if hid and it not in TILE_OF and it not in HIDDEN_BEFORE:
-            lost.append(it)
-    return lost
+def check_no_loss(items, visible, home=HOME):
+    """Пункти, що приховані й не мають ні плитки, ні своєї клавіші."""
+    return [it for it in items if it not in visible and it not in home and it not in HIDDEN_BEFORE]
 
 
-# ---- Ж: справжні функції клавіш з uiQuickGrid.c на хості (gcc) з моделлю стека меню, сканування й подвійного прийому
-NEED = ["uiQuickGridOpen", "qgDualShown", "qgDualApplyPending", "qgClose", "qgChange", "qgAction", "qgIsActionTile", "uiQuickGrid"]
+# ---- Ж: справжні функції клавіш з uiQuickGrid.c на хості (gcc) з моделлю стека меню й сканування
+NEED = ["uiQuickGridOpen", "qgClose", "qgChange", "qgRedrawRoot", "qgAction", "qgIsActionTile", "qgTileIsScreenSpecific",
+        "qgSetKeyHandle", "uiQuickGridQuickKey", "uiQuickGrid"]
 
 PRE = r'''
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#define APRS_RX 1
 #define DUAL_CHANNEL_ENABLED 1
 typedef int menuStatus_t;
 #define MENU_STATUS_SUCCESS 0
-enum { UI_CHANNEL_MODE = 1, UI_VFO_MODE, UI_CHANNEL_QUICK_MENU, UI_VFO_QUICK_MENU, MENU_QUICK_GRID };
+enum { UI_CHANNEL_MODE = 1, UI_VFO_MODE, UI_CHANNEL_QUICK_MENU, UI_VFO_QUICK_MENU, MENU_QUICK_GRID, UI_OTHER };
 enum { KEY_EVENT = 1, FUNCTION_EVENT = 2 };
 enum { EV_PRESS = 1, EV_UP = 2 };
 enum { KEY_GREEN = 200, KEY_RED, KEY_RIGHT, KEY_LEFT, KEY_UP, KEY_DOWN };
+#define BUTTON_SK2 4
 #define FUNC_REDRAW 99
+#define FUNC_RIGHT 0x11
+#define FUNC_LEFT 0x12
+#define SCREEN_LINE_BUFFER_SIZE 17
+#define DMR_TS_FILTER_PATTERN 0x01
+#define DMR_CC_FILTER_PATTERN 0x02
 typedef struct { int key, event; } keys_t;
-typedef struct { keys_t keys; int events, function; bool hasEvent; } uiEvent_t;
+typedef struct { keys_t keys; int events, function, buttons; bool hasEvent; } uiEvent_t;
 #define KEYCHECK_SHORTUP(k, K) (((k).key == (K)) && ((k).event == EV_UP))
 #define KEYCHECK_PRESS(k, K) (((k).key == (K)) && ((k).event == EV_PRESS))
 #define KEYCHECK_SHORTUP_NUMBER(k) (((k).event == EV_UP) && ((k).key >= '0') && ((k).key <= '9'))
+#define BUTTONCHECK_DOWN(e, b) (((e)->buttons & (b)) != 0)
 static const int MELODY_ERROR_BEEP_V = 1;
 #define MELODY_ERROR_BEEP (&MELODY_ERROR_BEEP_V)
+static struct { int menuOptionsTimeout; } menuDataGlobal;
 static char LOG[4096];
 static void lg(const char *s) { strcat(LOG, s); strcat(LOG, " "); }
 static int stk[8] = { UI_CHANNEL_MODE }; static int sp = 0;
-static bool dcOn, scanActive;
+static bool scanActive, digital, simplex, toneScanOk = true, newChOk = true;
 menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);
 static int menuSystemGetCurrentMenuNumber(void) { return stk[sp]; }
-static void menuSystemPushNewMenu(int m) { char b[32]; stk[++sp] = m; snprintf(b, 32, "push%d", m); lg(b); if (m == MENU_QUICK_GRID) { uiEvent_t e = { {0,0}, 0, 0, false }; uiQuickGrid(&e, true); } }
-static void menuSystemPopPreviousMenu(void) { if (sp > 0) sp--; lg("pop"); }
+static void menuSystemPushNewMenu(int m) { char b[32]; stk[++sp] = m; snprintf(b, 32, "push%d", m); lg(b); if (m == MENU_QUICK_GRID) { uiEvent_t e = { {0,0}, 0, 0, 0, false }; uiQuickGrid(&e, true); } }
+static void menuSystemPopPreviousMenu(void) { lg("pop"); if (sp > 0) sp--; }
 static void menuSystemPopAllAndDisplayRootMenu(void) { sp = 0; lg("popall"); }
 static void soundSetMelody(const int *m) { if (m == MELODY_ERROR_BEEP) lg("beep"); }
 static void uiChannelModeStopScanning(void) { lg("stopscan"); scanActive = false; }
-static void uiChannelModeQgDualSet(bool on) { lg(stk[sp] == UI_CHANNEL_MODE ? (on ? "dual1@ch" : "dual0@ch") : (on ? "dual1@WRONG" : "dual0@WRONG")); if (on != dcOn) { dcOn = on; lg("dualchanged"); } }
-static void uiVFOModeQgDualStart(void) { lg(stk[sp] == UI_VFO_MODE ? "vfodual@vfo" : "vfodual@WRONG"); sp = 0; stk[0] = UI_CHANNEL_MODE; dcOn = true; }
-static bool dcIsEnabled(void) { return dcOn; }
-static bool uiChannelModeQgDualOnVfo(void) { return false; }
-static void uiChannelModeQgCopyToVfo(void) { lg(scanActive ? "copy@SCANNING" : "copy"); sp = 0; stk[0] = UI_VFO_MODE; }
-static void uiVFOModeQgNewChannel(void) { lg("newch"); }
-static bool uiVFOModeQgTakeNewChannelHandled(void) { return false; }
-static bool uiUtilityQgMonitorStart(void) { lg(stk[sp] == MENU_QUICK_GRID ? "mon@WRONG" : "mon"); return true; }
-static void uiVFOModeQgTgStep(int d) { (void)d; lg("tg"); }
-static void uiChannelModeQgTgStep(int d) { (void)d; lg("tg"); }
-static bool qgIsDigital(void) { return false; }
-static void qgPowerStep(int d) { (void)d; lg("power"); }
-static void qgSquelchStep(int d) { (void)d; lg("sql"); }
+static bool qgIsDigital(void) { return digital; }
+static bool qgDualOnVfo(void) { return false; }
+static bool qgFilterStep(int d) { (void)d; lg("filter"); return true; }
+static void qgCcTsToggle(uint8_t p) { lg(p == DMR_TS_FILTER_PATTERN ? "ts" : "cc"); }
 static void qgToneStep(int d) { (void)d; lg("tone"); }
-static void qgSlotToggle(void) { lg("slot"); }
-static void qgWidthToggle(void) { lg("width"); }
+static bool qgToneScanAvailable(void) { return toneScanOk; }
+static bool uiVFOModeQgToneScanCSSStep(int d) { (void)d; lg("csstype"); return true; }
 static bool qgTalkaroundAvailable(void) { return true; }
 static void qgTalkaroundToggle(void) { lg("talk"); }
 static bool qgVoxAvailable(void) { return true; }
 static void qgVoxToggle(void) { lg("vox"); }
 static void qgBrightStep(int d) { (void)d; lg("bright"); }
+static void uiChannelModeOrVFOModeThemeDaytimeChange(bool a, bool b) { (void)a; (void)b; lg("theme"); }
+static void uiChannelModeUpdateScreen(int x) { (void)x; lg("redraw"); }
+static void uiVFOModeUpdateScreen(int x) { (void)x; lg("redraw"); }
+static void uiVFOModeQgToneScanStart(void) { lg(stk[sp] == MENU_QUICK_GRID ? "tonescan@WRONG" : "tonescan"); }
+static int uiVFOModeQgNewChannelNumber(void) { return newChOk ? 57 : 0; }
+static void uiVFOModeQgNewChannel(void) { lg(stk[sp] == MENU_QUICK_GRID ? "newch@grid" : "newch@WRONG"); }
+static bool uiVFOModeQgTakeNewChannelHandled(void) { return false; }
+static void uiChannelModeQgCopyToVfo(void) { lg(scanActive ? "copy@SCANNING" : "copy"); sp = 0; stk[0] = UI_VFO_MODE; }
+static bool qgSimplex(void) { return simplex; }
+static void uiVFOModeQgSwapTxRx(void) { lg("swap"); }
+static void uiVFOModeQgRxToTx(void) { lg("rx2tx"); }
+static void aprsModeBeaconHotkey(void) { lg(stk[sp] == MENU_QUICK_GRID ? "beacon@WRONG" : "beacon"); }
+static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size_t cap, bool *dim) { (void)t; *label = "Label"; *icon = 0; snprintf(val, cap, "Val"); *dim = false; }
+static void uiNotificationShowShort(unsigned ms, const char *s, bool imm) { char b[48]; (void)ms; (void)imm; snprintf(b, 48, "card[%s]", s); lg(b); }
+static void qgAnnounce(int t, bool title) { char b[24]; snprintf(b, 24, "say%d%s", t + 1, title ? "T" : ""); lg(b); }
 static void qgDraw(void) { }
+static void qgDrawSetKey(void) { lg("setkey"); }
 static void qgRefreshStatus(void) { }
+static void saveQuickkeyMenuIndex(char key, int menuId, uint8_t entry, uint8_t function) { char b[48]; snprintf(b, 48, "save%c/m%d/e%d/f%d", key, menuId, entry, function); lg(b); }
+static void qgClose(void); static bool qgChange(int t, int dir); static void qgRedrawRoot(void); static bool qgAction(int t);
+static bool qgIsActionTile(int t); static bool qgTileIsScreenSpecific(int t); static void qgSetKeyHandle(uiEvent_t *ev);
+void uiQuickGridOpen(bool fromVfo); bool uiQuickGridQuickKey(int menuId, int entry, int function);
 '''
 
 POST = r'''
-static void key(int k, int e) { uiEvent_t ev = { { k, e }, KEY_EVENT, 0, true }; if (stk[sp] == MENU_QUICK_GRID) uiQuickGrid(&ev, false); else lg("lost"); }
+static int sk2;
+static void key(int k, int e) { uiEvent_t ev = { { k, e }, KEY_EVENT, 0, sk2, true }; if (stk[sp] == MENU_QUICK_GRID) uiQuickGrid(&ev, false); else lg("lost"); }
 static void up(int k) { key(k, EV_PRESS); key(k, EV_UP); }
-static void knob(void) { key(KEY_RIGHT, EV_PRESS); }
-static void run(const char *name, bool fromVfo, bool dual, bool scan, const char *keys)
+static void reset(bool fromVfo, bool dmr, bool simp, bool scan)
 {
-	LOG[0] = 0; sp = 0; stk[0] = (fromVfo ? UI_VFO_MODE : UI_CHANNEL_MODE); dcOn = dual; scanActive = scan; qgSel = 0;
+	LOG[0] = 0; sp = 0; stk[0] = (fromVfo ? UI_VFO_MODE : UI_CHANNEL_MODE); scanActive = scan; digital = dmr; simplex = simp;
+	toneScanOk = true; newChOk = true; qgSel = 0; sk2 = 0;
+}
+static void done(const char *name) { printf("%s|%s|top=%d sel=%d scan=%d\n", name, LOG, stk[sp], qgSel + 1, scanActive); }
+/* G зелена, R червона, K ручка вправо, L вліво, S -- наступна цифра з утриманням SK2 */
+static void run(const char *name, bool fromVfo, bool dmr, bool simp, bool scan, const char *keys)
+{
+	reset(fromVfo, dmr, simp, scan);
 	uiQuickGridOpen(fromVfo);
 	for (const char *p = keys; *p; p++)
 	{
@@ -170,57 +219,104 @@ static void run(const char *name, bool fromVfo, bool dual, bool scan, const char
 		{
 			case 'G': up(KEY_GREEN); break;
 			case 'R': up(KEY_RED); break;
-			case 'K': knob(); break;
+			case 'K': key(KEY_RIGHT, EV_PRESS); break;
+			case 'L': key(KEY_LEFT, EV_PRESS); break;
+			case 'P': up(KEY_RIGHT); break;
+			case 'S': sk2 = BUTTON_SK2; up(*++p); sk2 = 0; break;
 			default: up(*p); break;
 		}
 	}
-	printf("%s|%s|top=%d dc=%d scan=%d\n", name, LOG, stk[sp], dcOn, scanActive);
+	done(name);
+}
+/* швидка клавіша з головного екрана: root -- екран, menu -- меню, з якого призначено, tile 1..9 */
+static void qk(const char *name, int root, bool dmr, bool simp, int menu, int tile, int function)
+{
+	reset(root == UI_VFO_MODE, dmr, simp, true);
+	stk[0] = root;
+	bool r = uiQuickGridQuickKey(menu, 21 + tile, function);
+	if (!r) lg("stock");
+	done(name);
 }
 int main(void)
 {
-	run("open_scan_ch", false, false, true, "");
-	run("open_vfo", true, false, true, "");
-	run("dual_green_on", false, false, false, "7G");
-	run("dual_green_off", false, true, true, "7G");
-	run("dual_77", false, false, false, "77");
-	run("dual_knob_green", false, false, false, "7KG");
-	run("dual_knob_red", false, false, false, "7KR");
-	run("dual_knob2_green", false, false, false, "7KKG");
-	run("dual_knob_0", false, false, false, "7K0");
-	run("vfo_dual_green", true, false, false, "7G");
-	run("vfo_dual_knob_0", true, false, false, "7K0");
-	run("copy_green", false, true, true, "4G");
-	run("copy_44", false, false, false, "44");
-	run("copy_knob", false, false, false, "4K");
-	run("mon_55", false, false, false, "55");
-	run("mon_green", false, false, false, "5G");
-	run("rest_0", false, false, false, "0");
-	run("value_11", false, false, false, "11");
-	run("power_knob_red", false, false, false, "1KR");
+	run("open_scan_ch", false, false, false, true, "");
+	run("open_vfo", true, false, false, true, "");
+	run("copy_green", false, false, false, true, "4G");
+	run("copy_44", false, false, false, false, "44");
+	run("copy_knob", false, false, false, false, "4K");
+	run("newch_green", true, false, false, false, "4G");
+	run("beacon_55", false, false, false, false, "55");
+	run("swap_vfo", true, false, false, false, "5G");
+	run("swap_simplex", true, false, true, false, "5G");
+	run("rx2tx_66", true, false, false, false, "66");
+	run("talk_ch_knob", false, false, false, false, "6K");
+	run("talk_ch_green", false, false, false, false, "6G");
+	run("tonescan_fm_ch", false, false, false, false, "3G");
+	run("ccscan_dmr_33", false, true, false, false, "33");
+	run("ccscan_dmr_knob", false, true, false, false, "3K");
+	run("rest_0", false, false, false, false, "0");
+	run("rest_0_vfo", true, false, false, false, "0");
+	run("value_11", false, false, false, false, "11");
+	run("vox_knob_red", false, false, false, false, "7KR");
+	run("sel_say", false, false, false, false, "8");
+	run("sk2_bright_green", false, false, false, false, "8S5G");
+	run("sk2_vox_right", true, false, false, false, "7S2P");
+	run("sk2_theme_red", false, false, false, false, "9S3R");
+	qk("qk_vox_right", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, 7, FUNC_RIGHT);
+	qk("qk_bright_green", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, 8, 0);
+	qk("qk_theme_vfo_key_on_ch", UI_CHANNEL_MODE, false, false, UI_VFO_QUICK_MENU, 9, FUNC_LEFT);
+	qk("qk_beacon_green", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, 5, 0);
+	qk("qk_beacon_on_vfo", UI_VFO_MODE, false, false, UI_CHANNEL_QUICK_MENU, 5, 0);
+	qk("qk_newch_green", UI_VFO_MODE, false, false, UI_VFO_QUICK_MENU, 4, 0);
+	qk("qk_swap_right", UI_VFO_MODE, false, false, UI_VFO_QUICK_MENU, 5, FUNC_RIGHT);
+	qk("qk_rx2tx_simplex", UI_VFO_MODE, false, true, UI_VFO_QUICK_MENU, 6, 0);
+	qk("qk_tonescan_green_fm", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, 3, 0);
+	qk("qk_scantype_right_fm", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, 3, FUNC_RIGHT);
+	qk("qk_ts_right_dmr", UI_CHANNEL_MODE, true, false, UI_CHANNEL_QUICK_MENU, 2, FUNC_RIGHT);
+	qk("qk_stock_entry", UI_CHANNEL_MODE, false, false, UI_CHANNEL_QUICK_MENU, -15, 0);
+	qk("qk_other_root", UI_OTHER, false, false, UI_CHANNEL_QUICK_MENU, 7, FUNC_RIGHT);
 	return 0;
 }
 '''
 
+GRID = "top=5"
 EXPECT = {
-    "open_scan_ch":     (lambda l, t: l.startswith("push5 stopscan") and t.endswith("scan=0"), "відкриття з каналу спершу зупиняє сканування / чергування, як стоковий список"),
-    "open_vfo":         (lambda l, t: "stopscan" not in l and t.endswith("scan=1"), "з VFO -- як стоковий список VFO (не зупиняє)"),
-    "dual_green_on":    (lambda l, t: l.endswith("pop dual1@ch dualchanged") and "dc=1" in t, "7, зелена: увімкнено вже на екрані каналу"),
-    "dual_green_off":   (lambda l, t: l.endswith("pop dual0@ch dualchanged") and "dc=0" in t, "7, зелена при увімкненому: вимкнено"),
-    "dual_77":          (lambda l, t: l.endswith("pop dual1@ch dualchanged") and "dc=1" in t, "7, 7: як зелена"),
-    "dual_knob_green":  (lambda l, t: "beep" not in l and l.endswith("pop dual1@ch dualchanged") and "dc=1" in t, "7, ручка, зелена: без звуку помилки, увімкнено"),
-    "dual_knob_red":    (lambda l, t: "beep" not in l and l.endswith("pop dual1@ch dualchanged") and "dc=1" in t, "7, ручка, червона: показане On застосовано при закритті"),
-    "dual_knob2_green": (lambda l, t: "dualchanged" not in l and "dc=0" in t, "7, ручка двічі (знову Off), зелена: нічого не змінено"),
-    "dual_knob_0":      (lambda l, t: l.endswith("pop dual1@ch dualchanged push3") and "top=3" in t, "7, ручка, 0: застосовано, далі список"),
-    "vfo_dual_green":   (lambda l, t: l.endswith("pop vfodual@vfo"), "VFO: 7, зелена -- вмикання вже на екрані VFO"),
-    "vfo_dual_knob_0":  (lambda l, t: l.endswith("pop vfodual@vfo") and "push4" not in l, "VFO: 7, ручка, 0 -- режим на екрані каналів, список VFO не відкривається"),
-    "copy_green":       (lambda l, t: "copy" in l and "SCANNING" not in l and "top=2" in t, "4, зелена під час чергування: копія вже без сканування, екран VFO"),
-    "copy_44":          (lambda l, t: l.endswith("copy"), "4, 4: копія"),
-    "copy_knob":        (lambda l, t: l.endswith("beep") and "copy" not in l and "top=5" in t, "4, ручка: помилка, копії нема, плитки лишаються"),
-    "mon_55":           (lambda l, t: l.endswith("pop mon"), "5, 5: монітор після закриття плиток"),
-    "mon_green":        (lambda l, t: l.endswith("pop mon"), "5, зелена: монітор після закриття плиток"),
-    "rest_0":           (lambda l, t: l.endswith("pop push3") and "top=3" in t, "0: список каналу"),
-    "value_11":         (lambda l, t: "pop" not in l and "top=5" in t, "1, 1 на плитці-значенні: нічого не закриває"),
-    "power_knob_red":   (lambda l, t: l.endswith("power pop") and "dual" not in l, "1, ручка, червона: потужність, закрито, подвійний прийом не чіпали"),
+    "open_scan_ch":       (lambda l, t: l.startswith("push5 stopscan say1T") and t.endswith("scan=0"), "відкриття з каналу зупиняє сканування й озвучує «Швидке меню» та плитку"),
+    "open_vfo":           (lambda l, t: "stopscan" not in l and "say1T" in l and t.endswith("scan=1"), "з VFO -- як стоковий список VFO (не зупиняє)"),
+    "copy_green":         (lambda l, t: l.endswith("say4 copy") and "top=2" in t, "4, зелена під час сканування: копія вже без сканування, екран VFO"),
+    "copy_44":            (lambda l, t: l.endswith("say4 copy"), "4, 4: копія"),
+    "copy_knob":          (lambda l, t: l.endswith("beep") and "copy" not in l and GRID in t, "4, ручка: помилка, плитки лишаються"),
+    "newch_green":        (lambda l, t: l.endswith("newch@grid") and GRID in t, "VFO 4, зелена: вікно «Новий канал» поверх плиток"),
+    "beacon_55":          (lambda l, t: l.endswith("pop beacon") and "top=1" in t, "канал 5, 5: спершу закрити плитки, потім разовий маяк"),
+    "swap_vfo":           (lambda l, t: l.endswith("swap pop redraw") and "top=2" in t, "VFO 5, зелена: Tx <-> Rx, закрито, екран оновлено"),
+    "swap_simplex":       (lambda l, t: l.endswith("beep") and "swap" not in l and GRID in t, "VFO 5 на симплексі: помилка, плитки лишаються"),
+    "rx2tx_66":           (lambda l, t: l.endswith("rx2tx pop redraw"), "VFO 6, 6: Rx -> Tx"),
+    "talk_ch_knob":       (lambda l, t: l.endswith("talk say6") and GRID in t, "канал 6, ручка: Talkaround перемкнено й озвучено, плитки лишаються"),
+    "talk_ch_green":      (lambda l, t: l.endswith("pop") and "talk" not in l, "канал 6, зелена: просто закрити (плитка-значення)"),
+    "tonescan_fm_ch":     (lambda l, t: l.endswith("pop tonescan redraw") and "top=1" in t, "FM канал 3, зелена: скан тонів після закриття плиток"),
+    "ccscan_dmr_33":      (lambda l, t: "pop" not in l and "cc" not in l and GRID in t, "DMR 3, 3: плитка-значення, повтор цифри нічого не робить"),
+    "ccscan_dmr_knob":    (lambda l, t: l.endswith("cc say3"), "DMR 3, ручка: скан CC перемкнено"),
+    "rest_0":             (lambda l, t: l.endswith("pop push3") and "top=3" in t, "0: список каналу"),
+    "rest_0_vfo":         (lambda l, t: l.endswith("pop push4") and "top=4" in t, "0 з VFO: список VFO"),
+    "value_11":           (lambda l, t: "pop" not in l and GRID in t, "1, 1 на плитці-значенні: нічого не закриває"),
+    "vox_knob_red":       (lambda l, t: l.endswith("vox say7 pop"), "7, ручка, червона: VOX, закрито"),
+    "sel_say":            (lambda l, t: l.endswith("say8") and "sel=8" in t, "цифра 8: вибір плитки озвучено"),
+    "sk2_bright_green":   (lambda l, t: l.endswith("setkey save5/m3/e29/f0") and GRID in t, "SK2+5 на плитці 8, зелена: клавіша 5 = меню каналу, пункт 22+7, без функції"),
+    "sk2_vox_right":      (lambda l, t: "save2/m4/e28/f17" in l, "SK2+2 на VOX у VFO, ►: меню VFO, пункт 22+6, крок вправо"),
+    "sk2_theme_red":      (lambda l, t: "setkey" in l and "save" not in l and GRID in t, "SK2+3, червона: нічого не призначено"),
+    "qk_vox_right":       (lambda l, t: l == "stopscan vox redraw card[Label: Val] say7" and "top=1" in t, "клавіша VOX ►: зупинити скан, змінити, картка, голос, без меню"),
+    "qk_bright_green":    (lambda l, t: l.startswith("stopscan push5") and "say8T" in l and "sel=8" in t and GRID in t, "клавіша Яскравість, зелена: плитки відкрито на плитці 8"),
+    "qk_theme_vfo_key_on_ch": (lambda l, t: "theme" in l and "card" in l and "beep" not in l, "клавіша Тема з VFO на екрані каналу: працює (плитка 9 однакова на обох)"),
+    "qk_beacon_green":    (lambda l, t: l == "stopscan beacon" and "top=1" in t, "клавіша Маяк, зелена: маяк без меню й без зайвого закриття"),
+    "qk_beacon_on_vfo":   (lambda l, t: l == "beep", "клавіша Маяк (канал) на екрані VFO: помилка, нічого не виконано"),
+    "qk_newch_green":     (lambda l, t: l.endswith("push5 say4T newch@grid") and GRID in t, "клавіша Новий канал: плитки, потім вікно підтвердження поверх них"),
+    "qk_swap_right":      (lambda l, t: l == "swap redraw" and "top=2" in t, "клавіша Tx <-> Rx ►: дія без меню, екран оновлено"),
+    "qk_rx2tx_simplex":   (lambda l, t: l == "beep" and "top=2" in t, "клавіша Rx -> Tx на симплексі: помилка"),
+    "qk_tonescan_green_fm": (lambda l, t: l == "stopscan tonescan redraw", "клавіша Скан тонів (FM канал), зелена: скан без меню"),
+    "qk_scantype_right_fm": (lambda l, t: l == "stopscan csstype redraw card[Label: Val] say3", "клавіша Скан тонів ►: тип скану, картка, голос"),
+    "qk_ts_right_dmr":    (lambda l, t: l == "stopscan ts redraw card[Label: Val] say2", "клавіша TS фільтр ►: перемкнено, картка, голос"),
+    "qk_stock_entry":     (lambda l, t: l == "stock", "справжній пункт списку (не плитка): стокова обробка"),
+    "qk_other_root":      (lambda l, t: l == "stock", "не з екрана каналу/VFO: не плитки"),
 }
 
 
@@ -239,16 +335,16 @@ def c_func(src, name):
 
 def keys_run(qg_src, cc="gcc"):
     """Повертає (словник сценарій -> (лог, хвіст), помилка або None)."""
-    enum_line = re.search(r"enum \{ QG_T_POWER[^\n]*\n", qg_src).group(0)
+    enum_line = re.search(r"enum \{ QG_T_FILTER[^\n]*\n", qg_src).group(0)
     vars_ = re.search(r"static bool    qgFromVfo;\n(?:static [^\n]*\n)+", qg_src).group(0)
+    base = re.search(r"#define QG_QK_ENTRY_BASE[^\n]*\n", qg_src).group(0)
     bodies = []
     for n in NEED:
         b = c_func(qg_src, n)
         if b is None:
             return None, "функцію %s не знайдено" % n
         bodies.append(b)
-    proto = "static bool qgAction(void);\nstatic bool qgIsActionTile(int t);\n"
-    c = PRE + enum_line + vars_ + proto + "\n".join(bodies) + POST
+    c = PRE + enum_line + vars_ + base + "\n".join(bodies) + POST
     d = tempfile.mkdtemp(prefix="qgev")
     cf, exe = os.path.join(d, "qgev.c"), os.path.join(d, "qgev")
     with open(cf, "w", encoding="utf-8") as f:
@@ -257,6 +353,7 @@ def keys_run(qg_src, cc="gcc"):
     if r.returncode != 0:
         return None, "gcc: " + r.stderr[:600]
     out = subprocess.run([exe], capture_output=True, text=True, timeout=20).stdout
+    shutil.rmtree(d, ignore_errors=True)
     res = {}
     for line in out.splitlines():
         name, log, tail = line.split("|")
@@ -274,36 +371,38 @@ def keys_failures(res):
     return bad
 
 
+def icon_rows(name):
+    i = ICONS.index("@" + name + "\n")
+    return ICONS[i:].split("\n")[1:17]
+
+
+def max_run(s):
+    return max((len(m) for m in re.findall(r"#+", s)), default=0)
+
+
 def main():
     # ---- А
     ch_items = enum_items(SH, "CH_SCREEN_QUICK_MENU_COPY2VFO = 0")
     vf_items = enum_items(SH, "VFO_SCREEN_QUICK_MENU_VFO_A_B = 0")
     check(len(ch_items) >= 12, "А0: перелік пунктів швидкого меню каналу прочитано (%d)" % len(ch_items))
     check(len(vf_items) >= 13, "А0: перелік пунктів швидкого меню VFO прочитано (%d)" % len(vf_items))
-    ch_hidden = hidden_set(CH, "bool uiChannelModeQgListItemHidden")
-    vf_hidden = hidden_set(VF, "bool uiVFOModeQgListItemHidden")
-    check(ch_hidden == {"CH_SCREEN_QUICK_MENU_ROAMING", "CH_SCREEN_QUICK_MENU_DUAL_CHANNEL", "CH_SCREEN_QUICK_MENU_COPY2VFO",
-                        "CH_SCREEN_QUICK_MENU_TALKAROUND"}, "А1: у списку каналу приховано рівно Roaming, Канал->VFO, Подв. прийом, Без репітера: %s" % sorted(ch_hidden))
-    check(vf_hidden == {"VFO_SCREEN_QUICK_MENU_VFO_TO_NEW", "VFO_SCREEN_QUICK_MENU_DUAL_SCAN"},
-          "А2: у списку VFO приховано рівно «VFO у новий кан.» і «Dual Watch»: %s" % sorted(vf_hidden))
-    check(re.search(r"\(item == CH_SCREEN_QUICK_MENU_TALKAROUND\) && \(currentChannelData->chMode == RADIO_MODE_DIGITAL\)", CH) is not None,
-          "А3: «Без репітера» приховано ЛИШЕ в DMR (у FM плитка 8 -- смуга, пункт лишається в списку)")
-    check(re.search(r"#if defined\(DUAL_CHANNEL_ENABLED\)\n\t+\(item == CH_SCREEN_QUICK_MENU_DUAL_CHANNEL\)", CH) is not None and
-          re.search(r"#if defined\(DUAL_CHANNEL_ENABLED\)\n\t+\(item == VFO_SCREEN_QUICK_MENU_DUAL_SCAN\)", VF) is not None,
-          "А4: «Подв. прийом» / «Dual Watch» приховано лише там, де плитка 7 його вмикає (DUAL_CHANNEL_ENABLED)")
-    lost = check_no_loss(ch_items, vf_items, ch_hidden, vf_hidden)
-    check(lost == [], "А5: жоден пункт не загубився (прихований без плитки): %s" % lost)
-    # плитки справді викликають ці дії
-    check("uiChannelModeQgCopyToVfo();" in QG and "uiVFOModeQgNewChannel();" in QG, "А6: плитка 4 -- «Канал -> VFO» / «VFO у новий кан.»")
-    check("uiVFOModeQgDualStart();" in QG and "uiChannelModeQgDualSet(" in QG, "А7: плитка 7 -- «Подвійний прийом»")
-    check("qgTalkaroundToggle();" in QG and "uiDataGlobal.talkaround = !uiDataGlobal.talkaround;" in QG, "А8: плитка 8 у DMR -- «Без репітера»")
-    check("menuSystemPushNewMenu(qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU);" in QG, "А9: цифра 0 -- стоковий список")
-    # навігація списку не зупиняється на прихованих
+    ch_vis = visible_set(CH, "bool uiChannelModeQgListItemHidden")
+    vf_vis = visible_set(VF, "bool uiVFOModeQgListItemHidden")
+    check(ch_vis == LIST0[0], "А1: у списку каналу під 0 лишилися рівно «VFO -> Канал», «Видалити канал», «Вийняти з зони»: %s" % sorted(ch_vis))
+    check(vf_vis == LIST0[1], "А2: у списку VFO під 0 лишилися рівно «Tx -> Rx» і «TX за RX»: %s" % sorted(vf_vis))
+    check(not (set(HOME) & (ch_vis | vf_vis)), "А3: жоден пункт не стоїть одночасно на плитці й у списку під 0 (без дублів)")
+    lost = check_no_loss(ch_items, ch_vis) + check_no_loss(vf_items, vf_vis)
+    check(lost == [], "А4: жоден пункт не загубився (прихований без плитки й без своєї клавіші): %s" % lost)
+    for it, (where, proof) in sorted(HOME.items()):
+        if proof is not None:
+            check(proof in QG, "А5: %s -- %s (у коді плиток є «%s»)" % (it, where, proof))
+    check("menuSystemPushNewMenu(qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU);" in QG, "А6: цифра 0 -- стоковий список")
+    check("aprsModeBeaconHotkey();" in QG, "А7: плитка 5 на каналі -- той самий разовий маяк, що SK1+3")
     for src, fn, num, tag in ((CH, "uiChannelModeQgListItemHidden", "NUM_CH_SCREEN_QUICK_MENU_ITEMS", "канал"),
                               (VF, "uiVFOModeQgListItemHidden", "NUM_VFO_SCREEN_QUICK_MENU_ITEMS", "VFO")):
         check(len(re.findall(r"while \(%s\(menuDataGlobal\.currentItemIndex\)\)" % fn, src)) == 3,
-              "А10 (%s): перший показ, ▼ і ▲ перестрибують приховані (3 цикли)" % tag)
-        check(re.search(r"\} while \(%s\(idx\)\);" % fn, src) is not None, "А11 (%s): сусідні рядки списку теж пропускають приховані" % tag)
+              "А8 (%s): перший показ, ▼ і ▲ перестрибують приховані (3 цикли)" % tag)
+        check(re.search(r"\} while \(%s\(idx\)\);" % fn, src) is not None, "А9 (%s): сусідні рядки списку теж пропускають приховані" % tag)
 
     # ---- Б
     check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+uiQuickGridOpen\(false\);[^\n]*\n#else\n\t+menuSystemPushNewMenu\(UI_CHANNEL_QUICK_MENU\);\n#endif", CH) is not None,
@@ -332,12 +431,13 @@ def main():
         is_utf8 = False
     check(not is_utf8, "В4: quickgrid_ua.h у cp1251, не UTF-8")
     txt = raw.decode("cp1251")
-    strs = dict(re.findall(r'#define\s+(QG_[A-Z_]+)\s+"([^"]*)"', txt))
-    for k in ("QG_POWER", "QG_SQL", "QG_TG", "QG_TONE", "QG_SLOT", "QG_COPY", "QG_NEWCH", "QG_MON", "QG_VOX", "QG_DUAL", "QG_WIDTH",
-              "QG_TALKAROUND", "QG_BRIGHT"):
-        check(k in strs and len(strs[k]) <= 13, "В5: назва %s вміщується в нижній рядок поруч із «0 Інші» (13 знаків по 8 px): %r" % (k, strs.get(k)))
-    for k in ("QG_ON", "QG_OFF", "QG_NA", "QG_NONE", "QG_COPY_VAL", "QG_NEWCH_VAL"):
-        check(k in strs and len(strs[k]) <= 5, "В6: значення %s вміщується в плитку великим шрифтом (5 знаків по 8 px): %r" % (k, strs.get(k)))
+    strs = dict(re.findall(r'#define\s+(QG_[A-Z0-9_]+)\s+"([^"]*)"', txt))
+    for k in ("QG_FILTER_FM", "QG_FILTER_DMR", "QG_TSF", "QG_TONE", "QG_CCSCAN", "QG_TONESCAN", "QG_COPY", "QG_NEWCH", "QG_BEACON",
+              "QG_SWAP", "QG_TALKAROUND", "QG_RX2TX", "QG_VOX", "QG_BRIGHT", "QG_THEME"):
+        check(k in strs and len(strs[k]) <= 14, "В5: назва %s вміщується в нижній рядок до «0 Інші» (14 знаків по 8 px): %r" % (k, strs.get(k)))
+    for k in ("QG_ON", "QG_OFF", "QG_NA", "QG_NONE", "QG_FILTER_TONE", "QG_BEACON_VAL", "QG_DAY", "QG_NIGHT", "QG_VFO_A", "QG_VFO_B",
+              "QG_SIMPLEX", "QG_DW", "QG_VOX_THR0"):
+        check(k in strs and len(strs[k]) <= 8, "В6: значення %s вміщується в плитку (до 5 знаків великим шрифтом, до 8 малим): %r" % (k, strs.get(k)))
     check("QG_REST" in strs and len(strs["QG_REST"]) <= 6, "В7: «0 Інші» вміщується праворуч у нижньому рядку")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import quickgrid_icons_gen
@@ -354,6 +454,13 @@ def main():
     for i, c in enumerate(rgbs):
         ratio = (1.05) / (lum565(c) + 0.05)
         check(ratio >= 4.5, "В10: білий текст на плитці %d (0x%06X) читається, контраст %.1f:1 (треба не менше 4.5)" % (i + 1, c, ratio))
+    sw = icon_rows("swap")
+    cols_ = ["".join(r[x] for r in sw) for x in range(16)]
+    check(len(sw) == 16 and max_run("".join(sw[:8])) >= 9 and max(max_run(r) for r in sw[8:]) >= 9 and max(max_run(c) for c in cols_) < 9,
+          "В11: значок Tx <-> Rx -- дві горизонтальні стрілки (вліво-вправо), без вертикальних")
+    top = [r.find("#") for r in sw[:8] if "#" in r]
+    bot = [r.rfind("#") for r in sw[8:] if "#" in r]
+    check(top and bot and min(top) <= 2 and max(bot) >= 13, "В12: верхня стрілка вказує вліво, нижня -- вправо")
 
     # ---- Г
     en = SH[SH.index("enum MENU_SCREENS"):]
@@ -364,18 +471,40 @@ def main():
     check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\nmenuStatus_t uiQuickGrid\(", SH) is not None, "Г4: оголошення під власним #if")
 
     # ---- Д
-    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n[^\n]*\nstatic bool monitorLatched = false;\n#endif", UT) is not None, "Д1: фіксація монітора лише з прапорцем")
-    check(UT.count("monitorLatched = false;") == 3, "Д2: фіксація скидається при вимкненні й при звичайному вмиканні SK2")
-    check("ev->buttons == (BUTTON_SK2_EXTRA_LONG_DOWN | BUTTON_SK2)" in UT and
-          ".buttons = (BUTTON_SK2_EXTRA_LONG_DOWN | BUTTON_SK2)" in UT, "Д3: плитка запускає монітор тим самим шляхом, що утримання SK2")
-    i = QG.index("case QG_T_MON:\n\t\t\tqgClose();")
-    check(i > 0 and QG.index("uiUtilityQgMonitorStart()", i) > i, "Д4: спершу закрити плитки, потім монітор (реверс ретранслятора бачить екран каналу/VFO)")
+    base = int(re.search(r"#define QG_QK_ENTRY_BASE\s+(\d+)", QG).group(1))
+    check(base >= len(ch_items) and base >= len(vf_items) and base + 9 <= 32,
+          "Д1: пункти швидких клавіш плиток (%d..%d) поза пунктами обох списків (%d, %d) і в межах 5 біт" % (base, base + 8, len(ch_items), len(vf_items)))
+    check(QG.count("_Static_assert(") >= 3, "Д2: межі пунктів перевіряє компілятор (_Static_assert)")
+    m = re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n[^\n]*\n\t+if \(\(QUICKKEY_TYPE\(keyFunction\) == QUICKKEY_MENU\) &&\n\t+uiQuickGridQuickKey\(menuFunction, "
+                  r"QUICKKEY_ENTRYID\(keyFunction\), QUICKKEY_FUNCTIONID\(keyFunction\)\)\)\n\t+\{\n(?:\t+[^\n]*\n)+?\t+\}\n\t+else\n#endif\n\t+if \(QUICKKEY_TYPE\(keyFunction\) == QUICKKEY_MENU\)", AM)
+    check(m is not None, "Д3: applicationMain.c віддає клавішу плиткам ДО стокової обробки, під прапорцем; без прапорця -- стокова гілка")
+    check("saveQuickkeyMenuIndex(qgSetKey, (qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU), (uint8_t)(QG_QK_ENTRY_BASE + qgSel), function);" in QG,
+          "Д4: SK2 + цифра в меню зберігає меню екрана й пункт 22 + плитка")
+    check("qgSetKey = ev->keys.key;" in QG and "MELODY_ERROR_BEEP" not in (c_func(QG, "uiQuickGrid") or "").split("SK2 + цифра")[1].split("return")[0],
+          "Д5: SK2 + цифра доступне на кожній плитці (без звуку помилки)")
+    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n(?:[ /*][^\n]*\n)*static uint32_t qgLastBeaconMs;", AP) is not None and
+          re.search(r"m->lastBeaconMs = [^\n]*\n#if defined\(QUICK_GRID_ENABLED\)\n\t+qgLastBeaconMs = m->lastBeaconMs;\n#endif", AP) is not None,
+          "Д6: час маяка для плитки -- власна змінна, під прапорцем, оновлюється разом з маяком")
+    fb = c_func(QG, "qgFormatBeaconAge") or ""
+    check("aprsModeQgLastBeaconAgeSec()" in fb and "aprsModeLastBeaconAgeSec()" not in fb.split("/*")[0] + fb.split("*/")[-1],
+          "Д7: плитка маяка не читає буфер режиму APRS (позичена пам'ять поза режимом)")
+    check("uint32_t aprsModeQgLastBeaconAgeSec(void);" in APH, "Д8: оголошення в aprs_mode.h")
+    an = c_func(QG, "qgAnnounce") or ""
+    check("AUDIO_PROMPT_MODE_VOICE_THRESHOLD" in an and "promptsPlayNotAfterTx();" in an, "Д9: голос лише з голосовими підказками й не після передачі")
+    for t in ("QG_T_FILTER", "QG_T_TSF", "QG_T_SCAN", "QG_T_COPY", "QG_T_SWAP", "QG_T_TALK", "QG_T_VOX", "QG_T_BRIGHT"):
+        check(("case %s:" % t) in an, "Д10: голос для плитки %s" % t)
+    check("default:" in an, "Д10: голос для плитки Тема (default)")
+    rs = c_func(QG, "qgRefreshStatus") or ""
+    check("qgDraw();" in rs and "ticksTimerStart(&statusTimer, 500U);" in rs and "uiNotificationIsVisible() == false" in rs,
+          "Д11: значення на плитках оновлюються раз на секунду (не поверх сповіщення)")
 
     # ---- Е мутанти
-    m_lost = check_no_loss(ch_items, vf_items, ch_hidden | {"CH_SCREEN_QUICK_MENU_AUDIO_MUTE"}, vf_hidden)
-    check(m_lost == ["CH_SCREEN_QUICK_MENU_AUDIO_MUTE"], "Е1: мутант (приховано «Без звуку») ловиться перевіркою А5")
-    m_lost = check_no_loss(ch_items, vf_items, ch_hidden, vf_hidden | {"VFO_SCREEN_QUICK_MENU_TONE_SCAN"})
-    check(m_lost == ["VFO_SCREEN_QUICK_MENU_TONE_SCAN"], "Е2: мутант (приховано «Скан тонів») ловиться перевіркою А5")
+    m_lost = check_no_loss(ch_items, ch_vis - {"CH_SCREEN_QUICK_MENU_DELETE"})
+    check(m_lost == ["CH_SCREEN_QUICK_MENU_DELETE"], "Е1: мутант (сховано «Видалити канал») ловиться перевіркою А4")
+    home2 = dict(HOME)
+    home2.pop("VFO_SCREEN_QUICK_MENU_TONE_SCAN")
+    m_lost = check_no_loss(vf_items, vf_vis, home2)
+    check(m_lost == ["VFO_SCREEN_QUICK_MENU_TONE_SCAN"], "Е2: мутант (плитку «Скан тонів» прибрано) ловиться перевіркою А4")
 
     # ---- Ж клавіші на хості
     if shutil.which("gcc") is None:
@@ -388,9 +517,13 @@ def main():
                 check(False, "Ж %s: %s -- отримано: %s" % (name, msg, got))
             N[0] += len(EXPECT) - len(keys_failures(res))
         mutants = [
-            ("без зупинки сканування", "\tif (qgFromVfo == false)\n\t\t{\n\t\t\tuiChannelModeStopScanning();", "\tif (0)\n\t\t{\n\t\t\tuiChannelModeStopScanning();", "copy_green"),
-            ("ручка на 7 без дії", "\t\tcase QG_T_DUAL:\n#if defined(DUAL_CHANNEL_ENABLED)\n\t\t\tqgDualPending = (qgDualShown() ? 0 : 1);", "\t\tcase 99:\n#if defined(DUAL_CHANNEL_ENABLED)\n\t\t\tqgDualPending = (qgDualShown() ? 0 : 1);", "dual_knob_red"),
-            ("повтор цифри не запускає дію", "if ((t == qgSel) && qgIsActionTile(t))", "if (0 && qgIsActionTile(t))", "dual_77"),
+            ("клавіша плитки 5 каналу діє і на VFO", "if (qgTileIsScreenSpecific(t) && (keyFromVfo != qgFromVfo))", "if (0 && (keyFromVfo != qgFromVfo))", "qk_beacon_on_vfo"),
+            ("SK2 + цифра зберігає номер плитки без зсуву", "(uint8_t)(QG_QK_ENTRY_BASE + qgSel)", "(uint8_t)(qgSel)", "sk2_bright_green"),
+            ("закриття без перевірки меню", "\tif (menuSystemGetCurrentMenuNumber() == MENU_QUICK_GRID)\n\t{\n\t\tmenuSystemPopPreviousMenu();",
+             "\tif (1)\n\t{\n\t\tmenuSystemPopPreviousMenu();", "qk_beacon_green"),
+            ("швидка клавіша не зупиняє сканування", "\tif (qgFromVfo == false)\n\t{\n\t\tuiChannelModeStopScanning();   /* як відкриття меню чи стокового списку */",
+             "\tif (0)\n\t{\n\t\tuiChannelModeStopScanning();", "qk_vox_right"),
+            ("маяк до закриття плиток", "\t\t\tqgClose();\n\t\t\taprsModeBeaconHotkey();", "\t\t\taprsModeBeaconHotkey();\n\t\t\tqgClose();", "beacon_55"),
         ]
         for title, old, mut, scen in mutants:
             ok = old in QG
@@ -408,9 +541,6 @@ def main():
               "З1 (%s): список під 0 після зміни «Без звуку» показує напис" % name)
     check(re.search(r"void uiUtilityQgMuteNotify\(void\)\n\{[^}]*currentLanguage->mute, \(audioAmpIsMuted\(\)", UT) is not None,
           "З2: напис -- як у довгої 0 (назва + Так/Ні з поточного стану підсилювача)")
-    check(re.search(r"void uiChannelModeQgDualSet\(bool on\)\n\{\n\tif \(on != dcIsEnabled\(\)\)\n\t\{\n\t\tdualSetMode\(on, true\);", CH) is not None,
-          "З3: «Подв. прийом» з плиток -- той самий dualSetMode, що довга ▼ і старий список")
-    check("uiChannelModeQgDualToggle" not in CH + QG + QH, "З4: старого перемикача (діяв на завмерлий стан) нема")
 
     print("test_r149quickgrid: %s (%d перевірок)" % ("ПРОВАЛІВ: %d" % len(FAILS) if FAILS else "усе гаразд", N[0]))
     return 1 if FAILS else 0

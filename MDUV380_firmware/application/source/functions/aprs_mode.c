@@ -350,6 +350,17 @@ uint32_t aprsModeLastBeaconAgeSec(void)
 	return (m->lastBeaconMs == 0U) ? 0xFFFFFFFFUL : ((ticksGetMillis() - m->lastBeaconMs) / 1000U);
 }
 
+#if defined(QUICK_GRID_ENABLED)
+/* R149-QUICKGRID: час останнього маяка для плитки швидкого меню. mem() -- позичений буфер (з ENABLE_CALL_REPLAY -- кільце «Повтору
+ * виклику») і читається лише в активному режимі; плитка показується й поза режимом, тому окрема мітка у власній RAM (4 байти). */
+static uint32_t qgLastBeaconMs;
+
+uint32_t aprsModeQgLastBeaconAgeSec(void)
+{
+	return (qgLastBeaconMs == 0U) ? 0xFFFFFFFFUL : ((ticksGetMillis() - qgLastBeaconMs) / 1000U);
+}
+#endif
+
 uint32_t aprsModeNextBeaconSec(void)
 {
 	aprsModeMem_t *m = mem();
@@ -1641,6 +1652,9 @@ void aprsModeTick(void)
 		{
 			m->beacons++;
 			m->lastBeaconMs = (now != 0U) ? now : 1U;
+#if defined(QUICK_GRID_ENABLED)
+			qgLastBeaconMs = m->lastBeaconMs;
+#endif
 		}
 		else if (manual)
 		{

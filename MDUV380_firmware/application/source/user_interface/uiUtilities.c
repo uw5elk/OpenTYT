@@ -4470,11 +4470,6 @@ bool callReplayToggleOnSK1(uiEvent_t *ev)
 }
 #endif // ENABLE_CALL_REPLAY
 
-#if defined(QUICK_GRID_ENABLED)
-// R149: монітор, увімкнений плиткою «Монітор» -- тримається без SK2 і вимикається будь-якою наступною клавішею, кнопкою або ручкою.
-static bool monitorLatched = false;
-#endif
-
 bool handleMonitorMode(uiEvent_t *ev)
 {
 	// Time by which a DMR signal should have been decoded, including locking on to a DMR signal on a different CC
@@ -4484,18 +4479,11 @@ bool handleMonitorMode(uiEvent_t *ev)
 	{
 #if defined(PLATFORM_GD77S)
 		if ((BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) || (BUTTONCHECK_DOWN(ev, BUTTON_SK1) == 0) || BUTTONCHECK_DOWN(ev, BUTTON_ORANGE) || (ev->events & ROTARY_EVENT))
-#elif defined(QUICK_GRID_ENABLED)
-		if ((monitorLatched &&
-				(((ev->events & KEY_EVENT) && (ev->keys.key != 0)) || ((ev->events & BUTTON_EVENT) && (ev->buttons != 0)) || (ev->events & ROTARY_EVENT))) ||
-				((monitorLatched == false) && ((BUTTONCHECK_UNIQUE_DOWN(ev, BUTTON_SK2) && (ev->keys.key == 0)) == false)))
 #else
 		if ((BUTTONCHECK_UNIQUE_DOWN(ev, BUTTON_SK2) && (ev->keys.key == 0)) == false)
 #endif
 		{
 			monitorModeData.isEnabled = false;
-#if defined(QUICK_GRID_ENABLED)
-			monitorLatched = false;
-#endif
 
 			// Blindly set mode and BW, as maybe only FM BW has changed (MonitorMode ends to FM 25kHz if no DMR is detected)
 			// Anyway, trxSetModeAndBandwidth() won't do anything if the current mode and BW are identical,
@@ -4574,9 +4562,6 @@ bool handleMonitorMode(uiEvent_t *ev)
 			monitorModeData.qsoInfoUpdated = true;
 			monitorModeData.triggered = true;
 			monitorModeData.isEnabled = true;
-#if defined(QUICK_GRID_ENABLED)
-			monitorLatched = false;
-#endif
 
 			// Start with DMR autodetection
 			if (monitorModeData.savedRadioMode != RADIO_MODE_DIGITAL)
@@ -4618,24 +4603,6 @@ void uiUtilityQgMuteNotify(void)
 
 	snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (audioAmpIsMuted() ? currentLanguage->yes : currentLanguage->no));
 	uiNotificationShowShort(1000U, buf, true);
-}
-
-// R149: плитка «Монітор» -- той самий запуск, що утримання SK2 (ті самі умови: не під час сканування тонів чи активного сканування), але з фіксацією.
-bool uiUtilityQgMonitorStart(void)
-{
-	uiEvent_t ev = { .buttons = (BUTTON_SK2_EXTRA_LONG_DOWN | BUTTON_SK2), .keys = { .key = 0, .event = 0 }, .rotary = 0, .function = 0, .events = BUTTON_EVENT, .hasEvent = true, .time = ticksGetMillis() };
-
-	if (monitorModeData.isEnabled)
-	{
-		return true;
-	}
-
-	if (handleMonitorMode(&ev))
-	{
-		monitorLatched = true;
-		return true;
-	}
-	return false;
 }
 #endif
 

@@ -472,6 +472,12 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 				scanning();
 			}
 #endif
+#if defined(QUICK_GRID_ENABLED)
+			if (uiDataGlobal.Scan.toneActive)
+			{
+				uiVFOModeQgToneScanStep();   // R149: скан тонів на каналі FM (плитка 3) -- той самий крок, що у VFO
+			}
+#endif
 
 			if ((uiDataGlobal.Scan.active == false) &&
 					settingsLocationIsValid() &&
@@ -535,6 +541,26 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 		}
 		else
 		{
+#if defined(QUICK_GRID_ENABLED)
+			// R149: бар'єр скану тонів на каналі, як на екрані VFO: ▼ (сама) -- змінити напрямок; будь-яка інша клавіша чи помаранчева -- зупинити
+			// (тон, що був до скану, повертається, якщо нічого не знайдено).
+			if (ev->hasEvent && uiDataGlobal.Scan.toneActive)
+			{
+				if ((ev->events & KEY_EVENT) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (ev->keys.key == KEY_FRONT_DOWN))
+				{
+					uiDataGlobal.Scan.direction *= -1;
+					keyboardReset();
+					return menuChannelExitStatus;
+				}
+				if (((ev->events & BUTTON_EVENT) && BUTTONCHECK_SHORTUP(ev, BUTTON_ORANGE)) ||
+						((ev->keys.key != 0) && (ev->keys.event & KEY_MOD_UP)))
+				{
+					uiChannelModeStopScanning();
+					uiChannelModeUpdateScreen(0);
+				}
+				return menuChannelExitStatus;
+			}
+#endif
 			if (ev->hasEvent)
 			{
 				handleEvent(ev);
@@ -737,6 +763,13 @@ void uiChannelModeLoadChannelData(bool useChannelDataInMemory, bool loadVoicePro
 	bool wasLoadingZone = (currentChannelData->rxFreq == 0U);
 #endif
 	int previousSelectedChannelNumber = uiDataGlobal.currentSelectedChannelNumber;
+
+#if defined(QUICK_GRID_ENABLED)
+	if (uiDataGlobal.Scan.toneActive && (currentChannelData == &channelScreenChannelData))
+	{
+		uiVFOModeQgToneScanStop();   // R149: скан тонів на каналі не переходить на інший канал (роумінг тощо): тон старого каналу повертається до перезавантаження
+	}
+#endif
 
 #if defined(DUAL_CHANNEL_ENABLED)
 	if (useChannelDataInMemory && dualOnVfoNow())
@@ -1275,6 +1308,13 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 					ticksTimerReset(&uiDataGlobal.DMRLastTalkerOnScreen.timer);
 					uiDataGlobal.DMRLastTalkerOnScreen.visible = false;
 				}
+#if defined(QUICK_GRID_ENABLED)
+				if (uiDataGlobal.Scan.toneActive)
+				{
+					uiVFOModeQgToneScanText(nameBuf, NAME_BUFFER_LEN);   // R149: скан тонів на каналі -- той самий рядок, що на екрані VFO
+					uiUtilityDisplayInformation(nameBuf, DISPLAY_INFO_CONTACT, -1);
+				}
+#endif
 			}
 
 #if defined(ENABLE_AES)
@@ -2436,40 +2476,31 @@ void uiChannelModeQgCopyToVfo(void)
 	quickMenuCopyChannelToVfo();
 }
 
-void uiChannelModeQgTgStep(int dir)
-{
-	channelTgStep(dir);
-}
-
 #if defined(DUAL_CHANNEL_ENABLED)
 bool uiChannelModeQgDualOnVfo(void)
 {
 	return dualOnVfoNow();
 }
 #else
-void uiChannelModeQgDualSet(bool on)
-{
-	(void)on;
-}
-
 bool uiChannelModeQgDualOnVfo(void)
 {
 	return false;
 }
 #endif
 
-// Пункти старого швидкого меню, що стоять на плитках: «Канал -> VFO» (плитка 4), «Подв. прийом» (7), у DMR -- «Без репітера» (8). Разом з прихованим «Roaming» (R74).
+// Список під 0 на каналі -- лише те, чого нема на плитках і що не має своєї клавіші: «VFO --> Канал», «Видалити канал», «Вийняти з зони».
+// Решту сховано (фільтри, скан CC, TS, «Канал -> VFO», Talkaround -- на плитках; подвійний прийом -- довге ▼; без звуку -- довге 0; «Roaming» -- R74).
+// Номери пунктів не змінюються: старі швидкі клавіші SK2 + цифра працюють, як раніше (відкривають список на своєму пункті).
 bool uiChannelModeQgListItemHidden(int item)
 {
-	return (
-#if defined(ROAMING_STOCK_HIDDEN)
-			(item == CH_SCREEN_QUICK_MENU_ROAMING) ||
+	return ((item != CH_SCREEN_QUICK_MENU_COPY_FROM_VFO)
+#if defined(CH_QUICKMENU_DELETE_ENABLED)
+			&& (item != CH_SCREEN_QUICK_MENU_DELETE)
 #endif
-#if defined(DUAL_CHANNEL_ENABLED)
-			(item == CH_SCREEN_QUICK_MENU_DUAL_CHANNEL) ||
+#if defined(CH_QUICKMENU_ZONE_REMOVE_ENABLED)
+			&& (item != CH_SCREEN_QUICK_MENU_ZONE_REMOVE)
 #endif
-			(item == CH_SCREEN_QUICK_MENU_COPY2VFO) ||
-			((item == CH_SCREEN_QUICK_MENU_TALKAROUND) && (currentChannelData->chMode == RADIO_MODE_DIGITAL)));
+			);
 }
 #endif // QUICK_GRID_ENABLED
 
@@ -2677,6 +2708,24 @@ static int quickMenuVisibleItem(int loopOffset)
 }
 #endif
 
+#if defined(QUICK_GRID_ENABLED)
+// R149: видимих пунктів мало (3): рядок, що повторює вже показаний (поточний або ближчий), лишається порожнім. Порядок: 0, +1, -1, +2, -2.
+static bool quickMenuRowRepeats(int loopOffset)
+{
+	int idx = quickMenuVisibleItem(loopOffset);
+	int a = ((loopOffset < 0) ? -loopOffset : loopOffset);
+
+	for (int k = 0; k < a; k++)
+	{
+		if ((quickMenuVisibleItem(k) == idx) || (quickMenuVisibleItem(-k) == idx))
+		{
+			return true;
+		}
+	}
+	return ((loopOffset < 0) && (quickMenuVisibleItem(a) == idx));
+}
+#endif
+
 static void updateQuickMenuScreen(bool isFirstRun)
 {
 	int mNum = 0;
@@ -2698,6 +2747,12 @@ static void updateQuickMenuScreen(bool isFirstRun)
 			if (mNum >= 0)
 			{
 				mNum = quickMenuVisibleItem(i);   /* R74: сусідні рядки списку теж пропускають прихований пункт */
+#if defined(QUICK_GRID_ENABLED)
+				if ((i != 0) && quickMenuRowRepeats(i))
+				{
+					continue;   /* R149: коротший список -- без повторів */
+				}
+#endif
 			}
 #endif
 			if (mNum == MENU_OFFSET_BEFORE_FIRST_ENTRY)
@@ -3819,6 +3874,9 @@ static void scanStop(bool loadChannel)
 
 void uiChannelModeStopScanning(void)
 {
+#if defined(QUICK_GRID_ENABLED)
+	uiVFOModeQgToneScanStop();   // R149: скан тонів з плитки -- повернути тон, що був до скану (знайдений лишається)
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 	if (dualIsRunning())
 	{
@@ -5519,18 +5577,6 @@ static void dualQuickMenuApply(void)
 
 	dualSetMode(dcMenuValue(), false);
 }
-
-#if defined(QUICK_GRID_ENABLED)
-// «Подвійний прийом» з плитки 7: та сама dualSetMode(), що й довге ▼ (dualHotkeyToggle) і пункт старого списку (dualQuickMenuApply), зі сповіщенням.
-// Викликати вже на екрані каналу. Стан не змінюється -- нічого не робимо (як dualQuickMenuApply).
-void uiChannelModeQgDualSet(bool on)
-{
-	if (on != dcIsEnabled())
-	{
-		dualSetMode(on, true);
-	}
-}
-#endif
 
 // PTT на екрані каналу під час чергування (applicationMain.c): канал передачі -- за станом (прийом/утримання -- де рація зараз,
 // інакше -- за покажчиком); режим НЕ вимикається, передача стартує цим же натисканням, після неї -- утримання «Затр. скан.».

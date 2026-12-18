@@ -1425,6 +1425,21 @@ void applicationMainTask(void)
 				if ((keyFunction != 0) &&
 						((currentMenu == UI_CHANNEL_MODE) || (currentMenu == UI_VFO_MODE) || (currentMenu == menuFunction)))
 				{
+#if defined(QUICK_GRID_ENABLED)
+					// R149-QUICKGRID: швидка клавіша плитки (меню екрана + «пункт» поза списком) -- дію виконують плитки, список не відкривається.
+					if ((QUICKKEY_TYPE(keyFunction) == QUICKKEY_MENU) &&
+							uiQuickGridQuickKey(menuFunction, QUICKKEY_ENTRYID(keyFunction), QUICKKEY_FUNCTIONID(keyFunction)))
+					{
+						buttons = BUTTON_NONE;
+						rotary = 0;
+						key_event = EVENT_KEY_NONE;
+						button_event = EVENT_BUTTON_NONE;
+						rotary_event = EVENT_ROTARY_NONE;
+						keys.key = 0;
+						keys.event = 0;
+					}
+					else
+#endif
 					if (QUICKKEY_TYPE(keyFunction) == QUICKKEY_MENU)
 					{
 						bool inChannelMenu;

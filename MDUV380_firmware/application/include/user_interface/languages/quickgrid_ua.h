@@ -5,33 +5,46 @@
  * Лише під ENABLE_QUICK_GRID + українська збірка (QUICK_GRID_ENABLED, quick_grid.h). Рядки -- прості макроси, а не поля stringsTable_t
  * (мовний файл CPS не змінюється). Назва -- до 13 символів (рядок унизу, шрифт 8x8, лише для вибраної плитки);
  * значення на плитці -- до 5 символів шрифтом 8x8 (довше -- шрифтом 6x8, до 7 символів).
- * Технічні терміни (TG, TS, Squelch, CTCSS/DCS, VOX, VFO, Talkaround, On/Off) -- англійською, як у решті інтерфейсу OpenTYT.
+ * Технічні терміни (TS, CTCSS/DCS, VOX, VFO, DW, APRS, Talkaround, On/Off) -- англійською, як у решті інтерфейсу OpenTYT.
  */
 #ifndef USER_INTERFACE_LANGUAGES_QUICKGRID_UA_H_
 #define USER_INTERFACE_LANGUAGES_QUICKGRID_UA_H_
 
 #define QG_TITLE          "Швидке меню"
-#define QG_POWER          "Потужність"
-#define QG_SQL            "Squelch"
-#define QG_TG             "TG"
 #define QG_TONE           "CTCSS/DCS"
-#define QG_SLOT           "TS"
-#define QG_COPY           "Канал у VFO"
-#define QG_COPY_VAL       "Копія"
+#define QG_COPY           "Канал -> VFO"
 #define QG_NEWCH          "Новий канал"
-#define QG_NEWCH_VAL      "Новий"
-#define QG_MON            "Монітор"
 #define QG_VOX            "VOX"
-#define QG_DUAL           "Подв. прийом"
-#define QG_WIDTH          "Смуга"
 #define QG_TALKAROUND     "Talkaround"
 #define QG_BRIGHT         "Яскравість"
+#define QG_FILTER_FM      "Фільтр FM"
+#define QG_FILTER_DMR     "DMR фільтр"
+#define QG_FILTER_TONE    "Тон"
+#define QG_TSF            "TS фільтр"
+#define QG_CCSCAN         "Скан CC"
+#define QG_TONESCAN       "Скан тонів"
+#define QG_BEACON         "Маяк APRS"
+#define QG_BEACON_VAL     "APRS"
+#define QG_SWAP           "Tx <-> Rx"
+#define QG_RX2TX          "Rx -> Tx"
+#define QG_THEME          "Тема"
+#define QG_DAY            "День"
+#define QG_NIGHT          "Ніч"
 #define QG_ON             "On"
 #define QG_OFF            "Off"
 #define QG_NA             "Н/Д"
 #define QG_NONE           "Немає"
-#define QG_START          "Пуск"
-#define QG_KHZ            "k"
 #define QG_REST           "0 Інші"
+/* Значення на плитках-діях (R149) і причини сірої плитки */
+#define QG_VFO_A          "VFO A"
+#define QG_VFO_B          "VFO B"
+#define QG_CH_SHORT       "Кан"
+#define QG_SIMPLEX        "Симпл"
+#define QG_DW             "DW"
+#define QG_VOX_THR0       "Поріг 0"
+#define QG_SEC            "с"
+#define QG_MIN            "хв"
+#define QG_HOUR           "год"
+#define QG_DAYS           "д"
 
 #endif /* USER_INTERFACE_LANGUAGES_QUICKGRID_UA_H_ */

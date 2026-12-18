@@ -5196,6 +5196,55 @@ static bool validateNewChannel(void)
 	return true;
 }
 
+// R149: стоковий старт сканування тонів (пункт «Скан тонів» швидкого меню), винесений без змін; працює з currentChannelData, тож годиться
+// і для VFO, і для буфера каналу (channelScreenChannelData). always_inline -- збірка без прапорця не змінюється.
+static inline __attribute__((always_inline)) void vfoToneScanStart(void)
+{
+	trxSetAnalogFilterLevel(ANALOG_FILTER_CSS);
+	bool cssTypesDiffer = false;
+	CodeplugCSSTypes_t currentCSSType = codeplugGetCSSType(currentChannelData->rxTone);
+
+	// Check if the current CSS differs from the one set to scan.
+	if (((currentCSSType & CSS_TYPE_NONE) == 0) && ((toneScanCSS & CSS_TYPE_NONE) == 0) && (toneScanCSS != currentCSSType))
+	{
+		cssTypesDiffer = true;
+	}
+
+	//                                          CTCSS or DCS         no CSS
+	toneScanType = (((toneScanCSS & CSS_TYPE_NONE) == 0) ? toneScanCSS : currentCSSType);
+	prevCSSTone = currentChannelData->rxTone;
+
+	if ((currentCSSType == CSS_TYPE_NONE) || cssTypesDiffer)
+	{
+		// CSS type are different, start from index 0
+		scanToneIndex = 0;
+		if (toneScanType == CSS_TYPE_NONE)
+		{
+			toneScanType = CSS_TYPE_CTCSS;
+		}
+		currentChannelData->rxTone = cssGetToneFromIndex(scanToneIndex, toneScanType);
+	}
+	else
+	{
+		// Get the tone index in the current type array.
+		scanToneIndex = cssGetToneIndex(currentChannelData->rxTone, toneScanType);
+
+		// Set the tone to the next one
+		cssIncrement(&currentChannelData->rxTone, &scanToneIndex, 1, &toneScanType, true, (toneScanCSS != CSS_TYPE_NONE));
+	}
+
+	audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
+	trxRxAndTxOff(true);
+	trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
+	trxRxOn(true);
+
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	uiDataGlobal.Scan.toneActive = true;
+	uiDataGlobal.Scan.refreshOnEveryStep = false;
+	uiDataGlobal.Scan.timer.timeout = ((toneScanType == CSS_TYPE_CTCSS) ? (SCAN_TONE_INTERVAL - (scanToneIndex * 2)) : SCAN_TONE_INTERVAL);
+	uiDataGlobal.Scan.direction = 1;
+}
+
 // R149: стокова дія пункту «VFO -> новий канал» швидкого меню, винесена без змін: вікно підтвердження з validateNewChannel. always_inline -- у місці виклику
 // код той самий, що стоковий (збірка без прапорця не змінюється). Також плитка «Новий канал» (uiQuickGrid.c).
 static inline __attribute__((always_inline)) void vfoQuickMenuNewChannelAsk(void)
@@ -5232,52 +5281,119 @@ bool uiVFOModeQgTakeNewChannelHandled(void)
 	return handled;
 }
 
-void uiVFOModeQgDualStart(void)
+// Номер, який отримає «Новий канал» (перший вільний, як у validateNewChannel); 0 -- вільних нема.
+int uiVFOModeQgNewChannelNumber(void)
 {
-#if defined(DUAL_CHANNEL_ENABLED)
-	vfoDualStart();
-#endif
-}
-
-// Крок ТГ у VFO (DMR) -- та сама логіка, що у ▲/▼ на екрані VFO, без перемальовування екрана VFO (поверх плитки).
-void uiVFOModeQgTgStep(int dir)
-{
-	int idxSlot = SETTINGS_VFO_A_MODE + nonVolatileSettings.currentVFONumber;
-
-	if (currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup != 0)
+	for (int idx = CODEPLUG_CHANNELS_MIN; idx <= CODEPLUG_CHANNELS_MAX; idx++)
 	{
-		if ((currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup > 1) && (nonVolatileSettings.overrideTG == 0))
+		if (!codeplugAllChannelsIndexIsInUse(idx))
 		{
-			if (dir > 0)
-			{
-				settingsIncrement(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], 1);
-				checkAndFixIndexInRxGroup();
-			}
-			else
-			{
-				settingsDecrement(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], 1);
-				if (nonVolatileSettings.currentIndexInTRxGroupList[idxSlot] < 0)
-				{
-					settingsSet(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], (int16_t) (currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup - 1));
-				}
-			}
+			return idx;
 		}
-		settingsSet(nonVolatileSettings.overrideTG, 0);// setting the override TG to 0 indicates the TG is not overridden
 	}
-	menuPrivateCallClear();
-	updateTrxID();
-	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
-	announceItem(PROMPT_SEQUENCE_CONTACT_TG_OR_PC, PROMPT_THRESHOLD_3);
+	return 0;
 }
 
-// Пункти старого швидкого меню VFO, що стоять на плитках: «VFO -> новий канал» (плитка 4), «Подв. прийом» (7).
+// Плитки 5 і 6 у VFO -- ті самі дії, що стокові пункти «Tx <-> Rx» і «Rx -> Tx» (обмін частот / передача = прийом).
+void uiVFOModeQgSwapTxRx(void)
+{
+	int tmpFreq = currentChannelData->txFreq;
+
+	currentChannelData->txFreq = currentChannelData->rxFreq;
+	currentChannelData->rxFreq = tmpFreq;
+	trxSetFrequency(currentChannelData->rxFreq, currentChannelData->txFreq, (((currentChannelData->chMode == RADIO_MODE_DIGITAL) && codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO)) ? DMR_MODE_DMO : DMR_MODE_AUTO));
+	settingsSetVFODirty();
+	announceItem(PROMPT_SEQUENCE_CHANNEL_NAME_OR_VFO_FREQ, PROMPT_THRESHOLD_3);
+}
+
+void uiVFOModeQgRxToTx(void)
+{
+	currentChannelData->txFreq = currentChannelData->rxFreq;
+	trxSetFrequency(currentChannelData->rxFreq, currentChannelData->txFreq, (((currentChannelData->chMode == RADIO_MODE_DIGITAL) && codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO)) ? DMR_MODE_DMO : DMR_MODE_AUTO));
+	settingsSetVFODirty();
+	announceItem(PROMPT_SEQUENCE_CHANNEL_NAME_OR_VFO_FREQ, PROMPT_THRESHOLD_3);
+}
+
+// Скан тонів з плитки 3 (VFO і канал FM): тип (Всі/CTCSS/DCS/iDCS) -- той самий toneScanCSS, що в стоковому пункті; старт -- стоковий.
+CodeplugCSSTypes_t uiVFOModeQgToneScanCSS(void)
+{
+	return toneScanCSS;
+}
+
+// Крок типу як ручка в стоковому пункті: Всі -> CTCSS -> DCS -> iDCS, без кільця. false -- далі нема куди.
+bool uiVFOModeQgToneScanCSSStep(int dir)
+{
+	static const CodeplugCSSTypes_t order[] = { CSS_TYPE_NONE, CSS_TYPE_CTCSS, CSS_TYPE_DCS, (CSS_TYPE_DCS | CSS_TYPE_DCS_INVERTED) };
+	int n = (int)(sizeof(order) / sizeof(order[0]));
+	int i = 0;
+
+	while ((i < n) && (order[i] != toneScanCSS))
+	{
+		i++;
+	}
+	if (i >= n)
+	{
+		i = 0;
+	}
+	i += ((dir > 0) ? 1 : -1);
+	if ((i < 0) || (i >= n))
+	{
+		return false;
+	}
+	toneScanCSS = order[i];
+	return true;
+}
+
+// Викликати вже на екрані каналу/VFO (плитки закрито). Канал: знайдений тон живе лише в буфері каналу (у кодплаг не пишеться).
+void uiVFOModeQgToneScanStart(void)
+{
+	if ((trxGetMode() == RADIO_MODE_ANALOG) && (uiDataGlobal.Scan.toneActive == false) && (uiDataGlobal.Scan.active == false))
+	{
+		vfoToneScanStart();
+	}
+}
+
+// Зупинка скану тонів на екрані каналу: як у uiVFOModeStopScanning -- повернути тон, що був до скану (якщо тон не знайдено), і фільтр.
+void uiVFOModeQgToneScanStop(void)
+{
+	if (uiDataGlobal.Scan.toneActive)
+	{
+		if (prevCSSTone != (CODEPLUG_CSS_TONE_NONE - 1))
+		{
+			currentChannelData->rxTone = prevCSSTone;
+			prevCSSTone = (CODEPLUG_CSS_TONE_NONE - 1);
+		}
+
+		trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
+		uiDataGlobal.Scan.toneActive = false;
+		trxSetAnalogFilterLevel(nonVolatileSettings.analogFilterLevel);
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	}
+}
+
+// Рядок скану тонів на екрані каналу -- той самий текст, що на екрані VFO.
+void uiVFOModeQgToneScanText(char *buf, int cap)
+{
+	if (toneScanType == CSS_TYPE_CTCSS)
+	{
+		snprintf(buf, cap, "CTCSS %3d.%dHz", currentChannelData->rxTone / 10, currentChannelData->rxTone % 10);
+	}
+	else if (toneScanType & CSS_TYPE_DCS)
+	{
+		dcsPrintf(buf, cap, "DCS ", currentChannelData->rxTone);
+	}
+	else
+	{
+		snprintf(buf, cap, "%s", "TONE ERROR");
+	}
+}
+
+// Список під 0 у VFO -- лише те, чого нема на плитках і що не має своєї клавіші: «Tx --> Rx» і «TX за RX». Решту сховано
+// (VFO A/B -- своя клавіша, фільтри/скани/обмін/новий канал -- на плитках, подвійний прийом -- довге ▼, без звуку -- довге 0).
+// Номери пунктів не змінюються: старі швидкі клавіші SK2 + цифра працюють, як раніше.
 bool uiVFOModeQgListItemHidden(int item)
 {
-	return (
-#if defined(DUAL_CHANNEL_ENABLED)
-			(item == VFO_SCREEN_QUICK_MENU_DUAL_SCAN) ||
-#endif
-			(item == VFO_SCREEN_QUICK_MENU_VFO_TO_NEW));
+	return ((item != VFO_SCREEN_QUICK_MENU_BOTH_TO_TX) && (item != VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE));
 }
 
 // Номер пункту, що стоїть на `loopOffset` рядків від поточного, пропускаючи приховані (як R74 у швидкому меню каналу).
@@ -5295,6 +5411,22 @@ static int vfoQuickMenuVisibleItem(int loopOffset)
 		} while (uiVFOModeQgListItemHidden(idx));
 	}
 	return idx;
+}
+
+// Видимих пунктів мало (2): рядок, що повторює вже показаний (поточний або ближчий), лишається порожнім. Порядок: 0, +1, -1, +2, -2.
+static bool vfoQuickMenuRowRepeats(int loopOffset)
+{
+	int idx = vfoQuickMenuVisibleItem(loopOffset);
+	int a = ((loopOffset < 0) ? -loopOffset : loopOffset);
+
+	for (int k = 0; k < a; k++)
+	{
+		if ((vfoQuickMenuVisibleItem(k) == idx) || (vfoQuickMenuVisibleItem(-k) == idx))
+		{
+			return true;
+		}
+	}
+	return ((loopOffset < 0) && (vfoQuickMenuVisibleItem(a) == idx));
 }
 #endif // QUICK_GRID_ENABLED
 
@@ -5319,6 +5451,10 @@ static void updateQuickMenuScreen(bool isFirstRun)
 			if (mNum >= 0)
 			{
 				mNum = vfoQuickMenuVisibleItem(i);   /* R149: сусідні рядки списку пропускають пункти, що стоять на плитках */
+				if ((i != 0) && vfoQuickMenuRowRepeats(i))
+				{
+					continue;   /* R149: коротший список -- без повторів */
+				}
 			}
 #endif
 			if (mNum == MENU_OFFSET_BEFORE_FIRST_ENTRY)
@@ -5644,49 +5780,7 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 				case VFO_SCREEN_QUICK_MENU_TONE_SCAN:
 					if (trxGetMode() == RADIO_MODE_ANALOG)
 					{
-						trxSetAnalogFilterLevel(ANALOG_FILTER_CSS);
-						bool cssTypesDiffer = false;
-						CodeplugCSSTypes_t currentCSSType = codeplugGetCSSType(currentChannelData->rxTone);
-
-						// Check if the current CSS differs from the one set to scan.
-						if (((currentCSSType & CSS_TYPE_NONE) == 0) && ((toneScanCSS & CSS_TYPE_NONE) == 0) && (toneScanCSS != currentCSSType))
-						{
-							cssTypesDiffer = true;
-						}
-
-						//                                          CTCSS or DCS         no CSS
-						toneScanType = (((toneScanCSS & CSS_TYPE_NONE) == 0) ? toneScanCSS : currentCSSType);
-						prevCSSTone = currentChannelData->rxTone;
-
-						if ((currentCSSType == CSS_TYPE_NONE) || cssTypesDiffer)
-						{
-							// CSS type are different, start from index 0
-							scanToneIndex = 0;
-							if (toneScanType == CSS_TYPE_NONE)
-							{
-								toneScanType = CSS_TYPE_CTCSS;
-							}
-							currentChannelData->rxTone = cssGetToneFromIndex(scanToneIndex, toneScanType);
-						}
-						else
-						{
-							// Get the tone index in the current type array.
-							scanToneIndex = cssGetToneIndex(currentChannelData->rxTone, toneScanType);
-
-							// Set the tone to the next one
-							cssIncrement(&currentChannelData->rxTone, &scanToneIndex, 1, &toneScanType, true, (toneScanCSS != CSS_TYPE_NONE));
-						}
-
-						audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
-						trxRxAndTxOff(true);
-						trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
-						trxRxOn(true);
-
-						uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
-						uiDataGlobal.Scan.toneActive = true;
-						uiDataGlobal.Scan.refreshOnEveryStep = false;
-						uiDataGlobal.Scan.timer.timeout = ((toneScanType == CSS_TYPE_CTCSS) ? (SCAN_TONE_INTERVAL - (scanToneIndex * 2)) : SCAN_TONE_INTERVAL);
-						uiDataGlobal.Scan.direction = 1;
+						vfoToneScanStart();   // R149: тіло винесене без змін (always_inline) -- його ж викликає плитка «Скан тонів» (VFO і канал FM)
 					}
 					break;
 
@@ -6129,13 +6223,29 @@ bool uiVFOModeFrequencyScanningIsActiveAndEnabled(uint32_t *lowFreq, uint32_t *h
 	return ret;
 }
 
-static void toneScan(void)
+static inline __attribute__((always_inline)) void toneScanRedraw(bool channelScreen)
+{
+#if defined(QUICK_GRID_ENABLED)
+	if (channelScreen)
+	{
+		uiChannelModeUpdateScreen(0);
+		return;
+	}
+#else
+	(void)channelScreen;
+#endif
+	uiVFOModeUpdateScreen(0);
+}
+
+// R149: крок сканування тонів, винесений без змін; channelScreen -- перемальовувати екран каналу (скан тонів на каналі FM з плитки).
+// always_inline зі сталим false у toneScan() -- збірка без прапорця не змінюється.
+static inline __attribute__((always_inline)) void toneScanStep(bool channelScreen)
 {
 	if (audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF)
 	{
 		currentChannelData->txTone = currentChannelData->rxTone;
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
-		uiVFOModeUpdateScreen(0);
+		toneScanRedraw(channelScreen);
 		prevCSSTone = (CODEPLUG_CSS_TONE_NONE - 1);
 		uiDataGlobal.Scan.toneActive = false;
 		return;
@@ -6160,9 +6270,22 @@ static void toneScan(void)
 		uiDataGlobal.Scan.timer.timeout = ((toneScanType == CSS_TYPE_CTCSS) ? (SCAN_TONE_INTERVAL - (scanToneIndex * 2)) : SCAN_TONE_INTERVAL);
 		trxRxOn(true);
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
-		uiVFOModeUpdateScreen(0);
+		toneScanRedraw(channelScreen);
 	}
 }
+
+static void toneScan(void)
+{
+	toneScanStep(false);
+}
+
+#if defined(QUICK_GRID_ENABLED)
+// R149: скан тонів на каналі FM (плитка 3) -- той самий крок, перемальовує екран каналу.
+void uiVFOModeQgToneScanStep(void)
+{
+	toneScanStep(true);
+}
+#endif
 
 static void updateTrxID(void)
 {
