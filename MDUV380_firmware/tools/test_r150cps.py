@@ -214,6 +214,29 @@ def test_ui():
         asked.clear()
         p.import_contacts_file(os.path.join(HERE, "testdata", "radioid_user.csv"))
         check(asked and "База позивних" in str(asked[0]), "У11: RadioID -> підказка про «Базу позивних»")
+        # У12: малі діалоги змінюють розмір, а мінімум не менший за вміст (не стиснути так, щоб обрізались поле чи кнопки)
+        filedialog.askopenfilename, gd.confirm_dialog, messagebox.showinfo, messagebox.showerror = orig
+        for name, opener in (("name", lambda: gd.name_dialog(app, "Нова зона", "Назва зони:", initial="Київщина")),
+                             ("two_field", lambda: gd.two_field_dialog(app, "Контакт", "Назва:", "DMR ID:", None, None, "Їжак", "2550213")),
+                             ("pick", lambda: gd.pick_dialog(app, "Новий список", "Назва:", [(i, "Контакт %d" % i) for i in range(40)], 32)),
+                             ("new_channel", lambda: gd.new_channel_dialog(app, "Новий канал", base_label="Київ 145.500 FM"))):
+            seen = {}
+
+            def probe(seen=seen):
+                tops = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_ismapped() and w.title() not in ("", "tooltip")]
+                if not tops:
+                    app.after(50, probe)
+                    return
+                win = tops[-1]
+                win.update_idletasks()
+                seen["r"] = win.resizable()
+                seen["min"] = win.minsize()
+                seen["req"] = (win.winfo_reqwidth(), win.winfo_reqheight())
+                win.destroy()
+            app.after(100, probe)
+            opener()
+            ok12 = seen.get("r") == (1, 1) and seen["min"][0] >= seen["req"][0] - 2 and seen["min"][1] >= seen["req"][1] - 2
+            check(ok12, "У12: діалог %s змінює розмір, мінімум за вмістом: %r" % (name, seen))
     finally:
         filedialog.askopenfilename, gd.confirm_dialog, messagebox.showinfo, messagebox.showerror = orig
         app.destroy()

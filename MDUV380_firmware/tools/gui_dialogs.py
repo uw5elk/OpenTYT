@@ -197,7 +197,8 @@ def _small_window(parent, title):
     win.title(title)
     win.transient(parent.winfo_toplevel())
     win.resizable(True, True)
-    win.remember = lambda key, minsize=None: remember_window(win, key, minsize)
+    # R150: мінімум -- за вмістом (fit=True), щоб діалог не можна було стиснути так, що обріжуться поле чи кнопки
+    win.remember = lambda key, minsize=None: remember_window(win, key, minsize, fit=True)
     return win
 
 
