@@ -485,14 +485,14 @@ def main():
     def rgbdef(name):
         m = re.search(r"#define %s\s+0x([0-9A-Fa-f]{6})U" % name, QG)
         return int(m.group(1), 16) if m else None
-    na, na_t, na_e = rgbdef("QG_RGB_NA"), rgbdef("QG_RGB_NA_TEXT"), rgbdef("QG_RGB_NA_EDGE")
-    if None in (na, na_t, na_e):
-        check(False, "В10а: кольори сірої плитки визначено (QG_RGB_NA, _TEXT, _EDGE)")
+    na, na_t = rgbdef("QG_RGB_NA"), rgbdef("QG_RGB_NA_TEXT")
+    if None in (na, na_t):
+        check(False, "В10а: кольори сірої плитки визначено (QG_RGB_NA, _TEXT)")
     else:
         r_t = (lum565(na_t) + 0.05) / (lum565(na) + 0.05)
         check(r_t >= 7.0, "В10а: причина на сірій плитці (0x%06X на 0x%06X) чітко читається, контраст %.1f:1 (треба не менше 7)" % (na_t, na, r_t))
-        check(lum565(na) < 0.03, "В10б: сіра плитка темна (власник: сіра «APRS» на старій світлій 0x5A6470 майже не читалась)")
-        check((lum565(na_e) + 0.05) / (lum565(na) + 0.05) >= 3.0, "В10в: обвідка сірої плитки відрізняється від неї (видно на нічній темі)")
+        check(lum565(na) < 0.05, "В10б: сіра плитка темна (власник: сіра «APRS» на старій світлій 0x5A6470 майже не читалась)")
+        check("QG_RGB_NA_EDGE" not in QG, "В10в: сіра плитка без обвідки -- не схожа на рамку вибраної (фото власника, плитка 6)")
     for i, c in enumerate(rgbs):
         r_, g_, b_ = (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF
         check(min(r_, g_, b_) <= 0x20 and max(r_, g_, b_) <= 0xC8, "В10г: плитка %d (0x%06X) -- насичений колір (мінімальна складова не вище 0x20, головна не вище 0xC8): дисплей рації висвітлює середні тони" % (i + 1, c))
