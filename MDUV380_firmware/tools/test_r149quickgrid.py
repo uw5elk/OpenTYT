@@ -388,7 +388,7 @@ def main():
     check(len(vf_items) >= 13, "А0: перелік пунктів швидкого меню VFO прочитано (%d)" % len(vf_items))
     ch_vis = visible_set(CH, "bool uiChannelModeQgListItemHidden")
     vf_vis = visible_set(VF, "bool uiVFOModeQgListItemHidden")
-    check(ch_vis == LIST0[0], "А1: у списку каналу під 0 лишилися рівно «VFO -> Канал», «Видалити канал», «Вийняти з зони»: %s" % sorted(ch_vis))
+    check(ch_vis == LIST0[0], "А1: у списку каналу під 0 лишилися рівно «VFO -> Канал», «Видалити канал», «Вийняти з зони» (два останні -- лише без ENABLE_CODEPLUG_MENU, див. Д12): %s" % sorted(ch_vis))
     check(vf_vis == LIST0[1], "А2: у списку VFO під 0 лишилися рівно «Tx -> Rx» і «TX за RX»: %s" % sorted(vf_vis))
     check(not (set(HOME) & (ch_vis | vf_vis)), "А3: жоден пункт не стоїть одночасно на плитці й у списку під 0 (без дублів)")
     lost = check_no_loss(ch_items, ch_vis) + check_no_loss(vf_items, vf_vis)
@@ -497,6 +497,16 @@ def main():
     rs = c_func(QG, "qgRefreshStatus") or ""
     check("qgDraw();" in rs and "ticksTimerStart(&statusTimer, 500U);" in rs and "uiNotificationIsVisible() == false" in rs,
           "Д11: значення на плитках оновлюються раз на секунду (не поверх сповіщення)")
+    # Д12-Д13: після перевірки на рації (збірка 65dc296)
+    cp = rd(os.path.join(INC, "functions", "codeplug.h"))
+    check(re.search(r"#if defined\(CHANNEL_DELETE_ENABLED\) && !defined\(CODEPLUG_MENU_ENABLED\)\s*#define CH_QUICKMENU_DELETE_ENABLED", cp) is not None
+          and re.search(r"#if defined\(ZONE_EDIT_ENABLED\) && !defined\(CODEPLUG_MENU_ENABLED\)\s*#define CH_QUICKMENU_ZONE_REMOVE_ENABLED", cp) is not None,
+          "Д12: зі збіркою ENABLE_CODEPLUG_MENU «Видалити канал» і «Вийняти з зони» не в швидкому меню (R44) -- під 0 на каналі лише «VFO -> Канал»")
+    vx = QG[QG.index("case QG_T_VOX:"):]
+    vx = vx[:vx.index("break;")]
+    ua = rd(os.path.join(INC, "user_interface", "languages", "quickgrid_ua.h"), "cp1251")
+    check("qgSetDim(val, cap, QG_VOX_APRS, dim);" in vx and "QG_NA" not in vx and re.search(r'#define QG_VOX_APRS\s+"APRS"', ua) is not None,
+          "Д13: сіра плитка VOX на FM-каналі / VFO з налаштуванням APRS пише «APRS», а не «Н/Д»")
 
     # ---- Е мутанти
     m_lost = check_no_loss(ch_items, ch_vis - {"CH_SCREEN_QUICK_MENU_DELETE"})

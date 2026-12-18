@@ -42,6 +42,7 @@
 #define QG_SIMPLEX        "Симпл"
 #define QG_DW             "DW"
 #define QG_VOX_THR0       "Поріг 0"
+#define QG_VOX_APRS       "APRS"      /* VOX недоступний: FM-канал або VFO з налаштуванням APRS */
 #define QG_SEC            "с"
 #define QG_MIN            "хв"
 #define QG_HOUR           "год"

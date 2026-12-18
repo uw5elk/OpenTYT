@@ -551,7 +551,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 			}
 			else if (qgVoxAvailable() == false)
 			{
-				qgSetDim(val, cap, QG_NA, dim);
+				qgSetDim(val, cap, QG_VOX_APRS, dim);   /* FM-канал / VFO з налаштуванням APRS -- причину видно одразу (як «Н/Д» у «Деталях каналу») */
 			}
 			else
 			{
