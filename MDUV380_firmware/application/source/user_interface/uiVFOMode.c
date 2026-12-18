@@ -933,6 +933,13 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 	char buffer[SCREEN_LINE_BUFFER_SIZE];
 	bool isTransmitting = isTransmittingIgnoringAPRSBeaconing();
 
+#if defined(QUICK_GRID_ENABLED)
+	if (menuSystemGetCurrentMenuNumber() == MENU_QUICK_GRID)
+	{
+		return;   // R149: плитки швидкого меню поверх -- крок ТГ та інші дії не малюють екран VFO
+	}
+#endif
+
 #if defined(ENABLE_FAST_SCAN)
 	if (vfoSweepSetOpen)
 	{
@@ -2067,7 +2074,11 @@ static void handleEvent(uiEvent_t *ev)
 			}
 			else
 			{
+#if defined(QUICK_GRID_ENABLED)
+				uiQuickGridOpen(true);   // R149: плитки 3x3; решта старого списку -- цифра 0
+#else
 				menuSystemPushNewMenu(UI_VFO_QUICK_MENU);
+#endif
 
 				// Trick to beep (AudioAssist), since ORANGE button doesn't produce any beep event
 				ev->keys.event |= KEY_MOD_UP;
@@ -5053,6 +5064,12 @@ menuStatus_t uiVFOModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 		uiDataGlobal.QuickMenu.tmpAudioMute = audioAmpIsMuted();
 		
 		menuDataGlobal.numItems = NUM_VFO_SCREEN_QUICK_MENU_ITEMS;
+#if defined(QUICK_GRID_ENABLED)
+		while (uiVFOModeQgListItemHidden(menuDataGlobal.currentItemIndex))   /* R149: пункти, що стоять на плитках, -- до наступного видимого */
+		{
+			menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_VFO_SCREEN_QUICK_MENU_ITEMS);
+		}
+#endif
 
 		menuDataGlobal.menuOptionsSetQuickkey = 0;
 		menuDataGlobal.menuOptionsTimeout = 0;
@@ -5179,6 +5196,108 @@ static bool validateNewChannel(void)
 	return true;
 }
 
+// R149: стокова дія пункту «VFO -> новий канал» швидкого меню, винесена без змін: вікно підтвердження з validateNewChannel. always_inline -- у місці виклику
+// код той самий, що стоковий (збірка без прапорця не змінюється). Також плитка «Новий канал» (uiQuickGrid.c).
+static inline __attribute__((always_inline)) void vfoQuickMenuNewChannelAsk(void)
+{
+	if (quickmenuNewChannelHandled == false)
+	{
+		snprintf(uiDataGlobal.MessageBox.message, MESSAGEBOX_MESSAGE_LEN_MAX, "%s\n%s", currentLanguage->new_channel, currentLanguage->please_confirm);
+		uiDataGlobal.MessageBox.type = MESSAGEBOX_TYPE_INFO;
+		uiDataGlobal.MessageBox.decoration = MESSAGEBOX_DECORATION_FRAME;
+		uiDataGlobal.MessageBox.buttons = MESSAGEBOX_BUTTONS_YESNO;
+		uiDataGlobal.MessageBox.validatorCallback = validateNewChannel;
+		menuSystemPushNewMenu(UI_MESSAGE_BOX);
+
+		voicePromptsInit();
+		voicePromptsAppendLanguageString(currentLanguage->new_channel);
+		voicePromptsAppendLanguageString(currentLanguage->please_confirm);
+		voicePromptsPlay();
+	}
+}
+
+#if defined(QUICK_GRID_ENABLED)
+// R149: плитки швидкого меню (uiQuickGrid.c) -- обгортки над стоковими діями екрана VFO.
+void uiVFOModeQgNewChannel(void)
+{
+	vfoQuickMenuNewChannelAsk();
+}
+
+// Вікно «Новий канал» закрилося «Ні» / червоною: стоковий список у такому разі виходить на екран VFO -- плитки роблять так само.
+bool uiVFOModeQgTakeNewChannelHandled(void)
+{
+	bool handled = quickmenuNewChannelHandled;
+
+	quickmenuNewChannelHandled = false;
+	return handled;
+}
+
+void uiVFOModeQgDualStart(void)
+{
+#if defined(DUAL_CHANNEL_ENABLED)
+	vfoDualStart();
+#endif
+}
+
+// Крок ТГ у VFO (DMR) -- та сама логіка, що у ▲/▼ на екрані VFO, без перемальовування екрана VFO (поверх плитки).
+void uiVFOModeQgTgStep(int dir)
+{
+	int idxSlot = SETTINGS_VFO_A_MODE + nonVolatileSettings.currentVFONumber;
+
+	if (currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup != 0)
+	{
+		if ((currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup > 1) && (nonVolatileSettings.overrideTG == 0))
+		{
+			if (dir > 0)
+			{
+				settingsIncrement(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], 1);
+				checkAndFixIndexInRxGroup();
+			}
+			else
+			{
+				settingsDecrement(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], 1);
+				if (nonVolatileSettings.currentIndexInTRxGroupList[idxSlot] < 0)
+				{
+					settingsSet(nonVolatileSettings.currentIndexInTRxGroupList[idxSlot], (int16_t) (currentRxGroupData.NOT_IN_CODEPLUG_numTGsInGroup - 1));
+				}
+			}
+		}
+		settingsSet(nonVolatileSettings.overrideTG, 0);// setting the override TG to 0 indicates the TG is not overridden
+	}
+	menuPrivateCallClear();
+	updateTrxID();
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	announceItem(PROMPT_SEQUENCE_CONTACT_TG_OR_PC, PROMPT_THRESHOLD_3);
+}
+
+// Пункти старого швидкого меню VFO, що стоять на плитках: «VFO -> новий канал» (плитка 4), «Подв. прийом» (7).
+bool uiVFOModeQgListItemHidden(int item)
+{
+	return (
+#if defined(DUAL_CHANNEL_ENABLED)
+			(item == VFO_SCREEN_QUICK_MENU_DUAL_SCAN) ||
+#endif
+			(item == VFO_SCREEN_QUICK_MENU_VFO_TO_NEW));
+}
+
+// Номер пункту, що стоїть на `loopOffset` рядків від поточного, пропускаючи приховані (як R74 у швидкому меню каналу).
+static int vfoQuickMenuVisibleItem(int loopOffset)
+{
+	int idx = menuDataGlobal.currentItemIndex;
+	int steps = (loopOffset < 0) ? -loopOffset : loopOffset;
+	int dir = (loopOffset < 0) ? (NUM_VFO_SCREEN_QUICK_MENU_ITEMS - 1) : 1;
+
+	while (steps-- > 0)
+	{
+		do
+		{
+			idx = (idx + dir) % NUM_VFO_SCREEN_QUICK_MENU_ITEMS;
+		} while (uiVFOModeQgListItemHidden(idx));
+	}
+	return idx;
+}
+#endif // QUICK_GRID_ENABLED
+
 static void updateQuickMenuScreen(bool isFirstRun)
 {
 	int mNum = 0;
@@ -5196,6 +5315,12 @@ static void updateQuickMenuScreen(bool isFirstRun)
 		if ((settingOption == false) || (i == 0))
 		{
 			mNum = menuGetMenuOffset(NUM_VFO_SCREEN_QUICK_MENU_ITEMS, i);
+#if defined(QUICK_GRID_ENABLED)
+			if (mNum >= 0)
+			{
+				mNum = vfoQuickMenuVisibleItem(i);   /* R149: сусідні рядки списку пропускають пункти, що стоять на плитках */
+			}
+#endif
 			if (mNum == MENU_OFFSET_BEFORE_FIRST_ENTRY)
 			{
 				continue;
@@ -5448,6 +5573,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 		{
 			isDirty = true;
 			menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_VFO_SCREEN_QUICK_MENU_ITEMS);
+#if defined(QUICK_GRID_ENABLED)
+			while (uiVFOModeQgListItemHidden(menuDataGlobal.currentItemIndex))   /* R149: приховані пункти перестрибуємо, нумерація не змінюється */
+			{
+				menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_VFO_SCREEN_QUICK_MENU_ITEMS);
+			}
+#endif
 			menuDataGlobal.newOptionSelected = true;
 			menuQuickVFOExitStatus |= MENU_STATUS_LIST_TYPE;
 		}
@@ -5455,6 +5586,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 		{
 			isDirty = true;
 			menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_VFO_SCREEN_QUICK_MENU_ITEMS);
+#if defined(QUICK_GRID_ENABLED)
+			while (uiVFOModeQgListItemHidden(menuDataGlobal.currentItemIndex))
+			{
+				menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_VFO_SCREEN_QUICK_MENU_ITEMS);
+			}
+#endif
 			menuDataGlobal.newOptionSelected = true;
 			menuQuickVFOExitStatus |= MENU_STATUS_LIST_TYPE;
 		}
@@ -5497,20 +5634,7 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 					break;
 
 				case VFO_SCREEN_QUICK_MENU_VFO_TO_NEW:
-					if (quickmenuNewChannelHandled == false)
-					{
-						snprintf(uiDataGlobal.MessageBox.message, MESSAGEBOX_MESSAGE_LEN_MAX, "%s\n%s", currentLanguage->new_channel, currentLanguage->please_confirm);
-						uiDataGlobal.MessageBox.type = MESSAGEBOX_TYPE_INFO;
-						uiDataGlobal.MessageBox.decoration = MESSAGEBOX_DECORATION_FRAME;
-						uiDataGlobal.MessageBox.buttons = MESSAGEBOX_BUTTONS_YESNO;
-						uiDataGlobal.MessageBox.validatorCallback = validateNewChannel;
-						menuSystemPushNewMenu(UI_MESSAGE_BOX);
-
-						voicePromptsInit();
-						voicePromptsAppendLanguageString(currentLanguage->new_channel);
-						voicePromptsAppendLanguageString(currentLanguage->please_confirm);
-						voicePromptsPlay();
-					}
+					vfoQuickMenuNewChannelAsk();   // R149: тіло винесене без змін (always_inline) -- його ж викликає плитка «Новий канал»
 					return;
 					break;
 

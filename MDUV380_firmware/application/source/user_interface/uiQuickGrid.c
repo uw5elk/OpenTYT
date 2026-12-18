@@ -1,0 +1,674 @@
+/*
+ * uiQuickGrid.c -- R149-QUICKGRID: швидке меню плитками 3x3 (SK1 + зелена на екрані каналу / VFO).
+ *
+ *   1 Потужність        2 Шумодав (FM) / ТГ (DMR)      3 Субтон передачі (FM) / Слот (DMR)
+ *   4 Копія у VFO (канал) / Новий канал (VFO)          5 Монітор (до будь-якої клавіші)
+ *   6 VOX               7 Подвійний прийом              8 Смуга (FM) / «Без репітера» (DMR, канал)
+ *   9 Підсвітка                                          0 -- решта старого швидкого меню (список)
+ *
+ * Цифра вибирає плитку; валкодер (KEY_RIGHT/KEY_LEFT) і ▲▼ змінюють значення вибраної плитки одразу (як клавіші на екрані каналу:
+ * зміни каналу -- у робочій копії до перемикання каналу, VFO -- зберігаються з VFO, потужність без каналу і підсвітка -- у налаштуваннях);
+ * зелена на «Копія», «Новий канал», «Монітор», «Подв. прийом» виконує дію, на інших -- закриває меню; червона закриває.
+ * Перемальовування екрана каналу/VFO на час меню придушено (uiChannelModeUpdateScreen / uiVFOModeUpdateScreen).
+ *
+ * Лише під QUICK_GRID_ENABLED (ENABLE_QUICK_GRID + українська + UV380); без прапорця файл порожній.
+ */
+#include "user_interface/quick_grid.h"   /* лише він -- до #if: без прапорця файл порожній */
+
+#if defined(QUICK_GRID_ENABLED)
+
+#include "user_interface/uiGlobals.h"
+#include "user_interface/menuSystem.h"
+#include "user_interface/uiLocalisation.h"
+#include "user_interface/uiUtilities.h"
+#include "user_interface/menu_grid.h"
+#include "functions/settings.h"
+#include "functions/trx.h"
+#include "functions/codeplug.h"
+#include "functions/sound.h"
+#include "functions/ticks.h"
+#include "functions/channelVox.h"
+#include "interfaces/gpio.h"
+#if defined(DUAL_CHANNEL_ENABLED) || defined(ENABLE_DUAL_CHANNEL)
+#include "functions/dual_channel.h"
+#endif
+#include "utils.h"
+#include <stdio.h>
+#include <string.h>
+#include "user_interface/languages/quickgrid_ua.h"
+
+enum { QG_T_POWER = 0, QG_T_SQL, QG_T_TONE, QG_T_COPY, QG_T_MON, QG_T_VOX, QG_T_DUAL, QG_T_WIDTH, QG_T_BRIGHT, QG_TILES };
+
+/* Геометрія (екран 160x128): статус-рядок 0..15, три ряди плиток 52x32 з проміжком 2, нижній рядок «0 Інші пункти». */
+#define QG_TILE_W      52
+#define QG_TILE_H      32
+#define QG_GAP         2
+#define QG_TOP         17
+#define QG_REST_Y      119
+#define QG_RADIUS      4
+#define QG_RGB_TILE    0x34495EU   /* плитка */
+#define QG_RGB_SEL     0x1A8C7AU   /* вибрана плитка */
+#define QG_RGB_TEXT    0xFFFFFFU
+#define QG_RGB_DIM     0xA6B1BCU   /* «Н/Д» */
+
+static bool    qgFromVfo;
+static uint8_t qgSel;          /* вибрана плитка; зберігається між відкриттями */
+
+static void qgDraw(void);
+
+void uiQuickGridOpen(bool fromVfo)
+{
+	qgFromVfo = fromVfo;
+	menuSystemPushNewMenu(MENU_QUICK_GRID);
+}
+
+static bool qgIsDigital(void)
+{
+	return (currentChannelData->chMode == RADIO_MODE_DIGITAL);
+}
+
+static void qgVfoDirty(void)
+{
+	if (qgFromVfo)
+	{
+		settingsSetVFODirty();
+	}
+}
+
+static uint8_t qgPowerLevel(void)
+{
+	return ((currentChannelData->libreDMR_Power != 0x00) ? (uint8_t)(currentChannelData->libreDMR_Power - 1) : (uint8_t)nonVolatileSettings.txPowerLevel);
+}
+
+/* Стокова логіка increasePowerLevel(false) / decreasePowerLevel() без картки сповіщення (вона закрила б плитки). */
+static void qgPowerStep(int dir)
+{
+	if (currentChannelData->libreDMR_Power != 0x00)
+	{
+		if ((dir > 0) && (currentChannelData->libreDMR_Power < (MAX_POWER_SETTING_NUM - 1 + CODEPLUG_MIN_PER_CHANNEL_POWER)))
+		{
+			currentChannelData->libreDMR_Power++;
+		}
+		else if ((dir < 0) && (currentChannelData->libreDMR_Power > CODEPLUG_MIN_PER_CHANNEL_POWER))
+		{
+			currentChannelData->libreDMR_Power--;
+		}
+		trxSetPowerFromLevel(currentChannelData->libreDMR_Power - 1);
+		qgVfoDirty();
+	}
+	else
+	{
+		if ((dir > 0) && (nonVolatileSettings.txPowerLevel < (MAX_POWER_SETTING_NUM - 1)))
+		{
+			settingsIncrement(nonVolatileSettings.txPowerLevel, 1);
+		}
+		else if ((dir < 0) && (nonVolatileSettings.txPowerLevel > 0))
+		{
+			settingsDecrement(nonVolatileSettings.txPowerLevel, 1);
+		}
+		trxSetPowerFromLevel(nonVolatileSettings.txPowerLevel);
+	}
+	announceItem(PROMPT_SEQUENCE_POWER, PROMPT_THRESHOLD_3);
+}
+
+/* Стокова логіка ▲/▼ шумодава FM: старт від типового для діапазону, якщо sql == 0; межі CODEPLUG_MIN/MAX_VARIABLE_SQUELCH. */
+static void qgSquelchStep(int dir)
+{
+	if (currentChannelData->sql == 0)
+	{
+		currentChannelData->sql = nonVolatileSettings.squelchDefaults[currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]];
+	}
+	if ((dir > 0) && (currentChannelData->sql < CODEPLUG_MAX_VARIABLE_SQUELCH))
+	{
+		currentChannelData->sql++;
+	}
+	else if ((dir < 0) && (currentChannelData->sql > CODEPLUG_MIN_VARIABLE_SQUELCH))
+	{
+		currentChannelData->sql--;
+	}
+	qgVfoDirty();
+	announceItem(PROMPT_SQUENCE_SQUELCH, PROMPT_THRESHOLD_3);
+}
+
+/* Субтон передачі: CTCSS -> DCS -> DCS інв. (як у «Деталях каналу», без кільця); від «Немає» вгору -- перший CTCSS, з першого CTCSS вниз -- «Немає».
+ * Якщо прийом мав той самий тон (режим «тон на прийом і передачу»), прийом іде слідом. */
+static void qgToneStep(int dir)
+{
+	uint16_t oldTx = currentChannelData->txTone;
+	CodeplugCSSTypes_t type = codeplugGetCSSType(oldTx);
+	uint16_t tone = oldTx;
+
+	if (type == CSS_TYPE_NONE)
+	{
+		if (dir < 0)
+		{
+			return;
+		}
+		tone = TRX_CTCSSTones[0];
+	}
+	else
+	{
+		uint8_t index = cssGetToneIndex(oldTx, type);
+
+		if (dir > 0)
+		{
+			cssIncrement(&tone, &index, 1, &type, false, false);
+		}
+		else if ((type == CSS_TYPE_CTCSS) && (index == 0))
+		{
+			tone = CODEPLUG_CSS_TONE_NONE;
+		}
+		else
+		{
+			cssDecrement(&tone, &index, 1, &type, false, false);
+		}
+	}
+
+	currentChannelData->txTone = tone;
+	if ((oldTx != CODEPLUG_CSS_TONE_NONE) && (currentChannelData->rxTone == oldTx))
+	{
+		currentChannelData->rxTone = tone;
+		trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
+	}
+	qgVfoDirty();
+}
+
+/* Стокова логіка * на екрані каналу/VFO в DMR: перемкнути слот, ручне перевизначення слота. */
+static void qgSlotToggle(void)
+{
+	Channel_t chan = (qgFromVfo ? ((Channel_t)nonVolatileSettings.currentVFONumber) : CHANNEL_CHANNEL);
+
+	trxSetDMRTimeSlot(1 - trxGetDMRTimeSlot(), true);
+	tsSetManualOverride(chan, (trxGetDMRTimeSlot() + 1));
+
+	if ((nonVolatileSettings.overrideTG == 0) && (currentContactData.reserve1 & CODEPLUG_CONTACT_FLAG_NO_TS_OVERRIDE) == 0x00)
+	{
+		tsSetContactHasBeenOverriden(chan, true);
+	}
+
+	audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
+	lastHeardClearLastID();
+	announceItem(PROMPT_SEQUENCE_TS, PROMPT_THRESHOLD_3);
+}
+
+/* Стокова логіка * на екрані каналу/VFO у FM: смуга 12,5 / 25 кГц. */
+static void qgWidthToggle(void)
+{
+	uint8_t bw25k = codeplugChannelSetFlag(currentChannelData, CHANNEL_FLAG_BW_25K, !(codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K)));
+
+	trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (bw25k != 0));
+	headerRowIsDirty = true;
+	qgVfoDirty();
+}
+
+static bool qgTalkaroundAvailable(void)
+{
+	return ((qgFromVfo == false) && (currentChannelData->txFreq != currentChannelData->rxFreq));
+}
+
+/* Пункт «Без репітера» старого меню: прапорець uiDataGlobal.talkaround; взаємовиключний з реверсом репітера. */
+static void qgTalkaroundToggle(void)
+{
+	uiDataGlobal.talkaround = !uiDataGlobal.talkaround;
+	if (uiDataGlobal.reverseRepeaterChannel && uiDataGlobal.talkaround)
+	{
+		uiDataGlobal.reverseRepeaterChannel = false;
+	}
+}
+
+static bool qgVoxAvailable(void)
+{
+#if defined(ENABLE_AES)
+	return ((nonVolatileSettings.voxThreshold != 0) && channelVoxIsAllowed(qgIsDigital(), currentChannelData->aprsConfigIndex));
+#else
+	return (nonVolatileSettings.voxThreshold != 0);
+#endif
+}
+
+static void qgVoxToggle(void)
+{
+	codeplugChannelSetFlag(currentChannelData, CHANNEL_FLAG_VOX, !(codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_VOX)));
+	qgVfoDirty();
+}
+
+/* Підсвітка поточного режиму (день/ніч), крок як у «Опціях дисплея»; поріг «вимкненої» підсвітки лишається нижче. */
+static void qgBrightStep(int dir)
+{
+	int idx = DAYTIME_CURRENT;
+	int v = nonVolatileSettings.displayBacklightPercentage[idx];
+
+	if (dir > 0)
+	{
+		v += ((v < 10) ? 1 : 10);
+	}
+	else
+	{
+		v -= ((v <= 10) ? 1 : 10);
+	}
+	v = CLAMP(v, BACKLIGHT_MIN_USABLE_VALUE, 100);
+	settingsSet(nonVolatileSettings.displayBacklightPercentage[idx], (int8_t)v);
+
+	if (nonVolatileSettings.displayBacklightPercentageOff >= v)
+	{
+		settingsSet(nonVolatileSettings.displayBacklightPercentageOff, (int8_t)(v - 1));
+	}
+	displayLightTrigger(true);
+}
+
+/* Підпис і значення плитки; *dim -- значення недоступне (сірим). */
+static void qgTileText(int t, const char **label, char *val, size_t cap, bool *dim)
+{
+	bool digital = qgIsDigital();
+
+	*dim = false;
+	val[0] = 0;
+
+	switch (t)
+	{
+		case QG_T_POWER:
+		{
+			uint8_t lvl = qgPowerLevel();
+
+			*label = QG_POWER;
+			snprintf(val, cap, "%s%s", getPowerLevel(lvl), getPowerLevelUnit(lvl));
+		}
+		break;
+
+		case QG_T_SQL:
+			if (digital)
+			{
+				*label = QG_TG;
+				snprintf(val, cap, "%u", (unsigned)(trxTalkGroupOrPcId & 0x00FFFFFFU));
+			}
+			else
+			{
+				int sql = ((currentChannelData->sql != 0) ? currentChannelData->sql :
+						nonVolatileSettings.squelchDefaults[currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]]);
+				int pct = CLAMP((((sql - CODEPLUG_MIN_VARIABLE_SQUELCH) * 100) / (CODEPLUG_MAX_VARIABLE_SQUELCH - CODEPLUG_MIN_VARIABLE_SQUELCH)), 0, 100);
+
+				*label = QG_SQL;
+				snprintf(val, cap, "%d%%", pct);
+			}
+			break;
+
+		case QG_T_TONE:
+			if (digital)
+			{
+				*label = QG_SLOT;
+				snprintf(val, cap, "%d", (trxGetDMRTimeSlot() + 1));
+			}
+			else
+			{
+				uint16_t tone = currentChannelData->txTone;
+				CodeplugCSSTypes_t type = codeplugGetCSSType(tone);
+
+				*label = QG_TONE;
+				if (type == CSS_TYPE_CTCSS)
+				{
+					snprintf(val, cap, "%u.%u", (unsigned)(tone / 10), (unsigned)(tone % 10));
+				}
+				else if (type & CSS_TYPE_DCS)
+				{
+					dcsPrintf(val, cap, "", tone);
+				}
+				else
+				{
+					snprintf(val, cap, "%s", QG_NONE);
+				}
+			}
+			break;
+
+		case QG_T_COPY:
+			if (qgFromVfo)
+			{
+				*label = QG_NEWCH;
+				snprintf(val, cap, "%s", QG_NEWCH_VAL);
+			}
+			else
+			{
+				*label = QG_COPY;
+				snprintf(val, cap, "%s", QG_COPY_VAL);
+			}
+			break;
+
+		case QG_T_MON:
+			*label = QG_MON;
+			snprintf(val, cap, "%s", QG_OFF);
+			break;
+
+		case QG_T_VOX:
+			*label = QG_VOX;
+			if (qgVoxAvailable())
+			{
+				snprintf(val, cap, "%s", (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_VOX) ? QG_ON : QG_OFF));
+			}
+			else
+			{
+				snprintf(val, cap, "%s", QG_NA);
+				*dim = true;
+			}
+			break;
+
+		case QG_T_DUAL:
+			*label = QG_DUAL;
+#if defined(DUAL_CHANNEL_ENABLED)
+			snprintf(val, cap, "%s", (((qgFromVfo == false) && dcIsEnabled()) ? QG_ON : QG_OFF));
+#else
+			snprintf(val, cap, "%s", QG_NA);
+			*dim = true;
+#endif
+			break;
+
+		case QG_T_WIDTH:
+			if (digital)
+			{
+				*label = QG_TALKAROUND;
+				if (qgTalkaroundAvailable())
+				{
+					snprintf(val, cap, "%s", (uiDataGlobal.talkaround ? QG_ON : QG_OFF));
+				}
+				else
+				{
+					snprintf(val, cap, "%s", QG_NA);
+					*dim = true;
+				}
+			}
+			else
+			{
+				*label = QG_WIDTH;
+				snprintf(val, cap, "%s%s", (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) ? "25" : "12.5"), QG_KHZ);
+			}
+			break;
+
+		default:
+			*label = QG_BRIGHT;
+			snprintf(val, cap, "%d%%", nonVolatileSettings.displayBacklightPercentage[DAYTIME_CURRENT]);
+			break;
+	}
+}
+
+static void qgDrawTile(int t)
+{
+	const char *label;
+	char val[SCREEN_LINE_BUFFER_SIZE];
+	char digit[2] = { (char)('1' + t), 0 };
+	bool dim;
+	int x = (t % 3) * (QG_TILE_W + QG_GAP);
+	int y = QG_TOP + ((t / 3) * (QG_TILE_H + QG_GAP));
+	uint16_t fg, bg;
+	uint16_t tile = displayConvertRGB888ToNative((t == qgSel) ? QG_RGB_SEL : QG_RGB_TILE);
+	int w;
+
+	qgTileText(t, &label, val, sizeof(val), &dim);
+
+	displayThemeResetToDefault();
+	displayGetForegroundAndBackgroundColours(&fg, &bg);
+	displaySetForegroundAndBackgroundColours(tile, bg);
+	displayFillRoundRect(x, y, QG_TILE_W, QG_TILE_H, QG_RADIUS, true);
+
+	displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_TEXT), tile);
+	displayPrintAt(x + 3, y + 3, digit, FONT_SIZE_1);
+	displayPrintAt(x + 10, y + 3, label, FONT_SIZE_1);
+
+	if (dim)
+	{
+		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_DIM), tile);
+	}
+	w = (int)strlen(val) * 8;
+	if (w <= (QG_TILE_W - 4))
+	{
+		displayPrintAt(x + ((QG_TILE_W - w) / 2), y + 13, val, FONT_SIZE_3);
+	}
+	else
+	{
+		w = (int)strlen(val) * 6;
+		displayPrintAt(x + SAFE_MAX(1, ((QG_TILE_W - w) / 2)), y + 18, val, FONT_SIZE_1);
+	}
+	displayThemeResetToDefault();
+}
+
+static void qgDrawStatus(void)
+{
+#if defined(MENU_GRID_ENABLED)
+	uiUtilityRenderMenuStatus();
+#else
+	menuDisplayTitle(QG_TITLE);
+#endif
+}
+
+static void qgDraw(void)
+{
+	displayThemeResetToDefault();
+	displayClearBuf();
+	qgDrawStatus();
+
+	for (int t = 0; t < QG_TILES; t++)
+	{
+		qgDrawTile(t);
+	}
+	displayPrintAt(4, QG_REST_Y, QG_REST, FONT_SIZE_1);
+	displayRender();
+}
+
+/* Статус-рядок раз на 0,5 с (годинник, батарея), як у плитках головного меню; не поверх картки сповіщення. */
+static void qgRefreshStatus(void)
+{
+	static ticksTimer_t statusTimer = { 0, 0 };
+
+	if (ticksTimerHasExpired(&statusTimer) == false)
+	{
+		return;
+	}
+	ticksTimerStart(&statusTimer, 500U);
+
+	if (uiNotificationIsVisible() == false)
+	{
+		qgDrawStatus();
+		displayRenderRows(0, 2);
+	}
+}
+
+/* Зміна значення вибраної плитки (валкодер / ▲▼). Повертає false, якщо змінювати нема чого (звук помилки). */
+static bool qgChange(int dir)
+{
+	bool digital = qgIsDigital();
+
+	switch (qgSel)
+	{
+		case QG_T_POWER:
+			qgPowerStep(dir);
+			return true;
+
+		case QG_T_SQL:
+			if (digital)
+			{
+				if (qgFromVfo)
+				{
+					uiVFOModeQgTgStep(dir);
+				}
+				else
+				{
+					uiChannelModeQgTgStep(dir);
+				}
+			}
+			else
+			{
+				qgSquelchStep(dir);
+			}
+			return true;
+
+		case QG_T_TONE:
+			if (digital)
+			{
+				qgSlotToggle();
+			}
+			else
+			{
+				qgToneStep(dir);
+			}
+			return true;
+
+		case QG_T_VOX:
+			if (qgVoxAvailable() == false)
+			{
+				return false;
+			}
+			qgVoxToggle();
+			return true;
+
+		case QG_T_WIDTH:
+			if (digital)
+			{
+				if (qgTalkaroundAvailable() == false)
+				{
+					return false;
+				}
+				qgTalkaroundToggle();
+			}
+			else
+			{
+				qgWidthToggle();
+			}
+			return true;
+
+		case QG_T_BRIGHT:
+			qgBrightStep(dir);
+			return true;
+
+		default:
+			return false;   /* дії (копія, новий канал, монітор, подв. прийом) -- зеленою */
+	}
+}
+
+/* Зелена на плитках-діях. Повертає true, якщо меню вже закрито (дію виконано або почато). */
+static bool qgAction(void)
+{
+	switch (qgSel)
+	{
+		case QG_T_COPY:
+			if (qgFromVfo)
+			{
+				uiVFOModeQgNewChannel();   /* вікно підтвердження поверх плиток; після нього -- uiVFOModeQgTakeNewChannelHandled() */
+				return true;
+			}
+#if defined(DUAL_CHANNEL_ENABLED)
+			if (uiChannelModeQgDualOnVfo())
+			{
+				soundSetMelody(MELODY_ERROR_BEEP);
+				return false;
+			}
+#endif
+			uiChannelModeQgCopyToVfo();
+			return true;
+
+		case QG_T_MON:
+			menuSystemPopPreviousMenu();
+			if (uiUtilityQgMonitorStart() == false)
+			{
+				soundSetMelody(MELODY_ERROR_BEEP);
+			}
+			return true;
+
+		case QG_T_DUAL:
+#if defined(DUAL_CHANNEL_ENABLED)
+			menuSystemPopPreviousMenu();
+			if (qgFromVfo)
+			{
+				uiVFOModeQgDualStart();
+			}
+			else
+			{
+				uiChannelModeQgDualToggle();
+			}
+			return true;
+#else
+			soundSetMelody(MELODY_ERROR_BEEP);
+			return false;
+#endif
+
+		default:
+			menuSystemPopPreviousMenu();
+			return true;
+	}
+}
+
+menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun)
+{
+	if (isFirstRun)
+	{
+		if (qgFromVfo && uiVFOModeQgTakeNewChannelHandled())
+		{
+			menuSystemPopAllAndDisplayRootMenu();   /* повернулися з вікна «новий канал» -- як стоковий список */
+			return MENU_STATUS_SUCCESS;
+		}
+		if (qgSel >= QG_TILES)
+		{
+			qgSel = 0;
+		}
+		qgDraw();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (ev->hasEvent == false)
+	{
+		qgRefreshStatus();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if ((ev->events & FUNCTION_EVENT) && (ev->function == FUNC_REDRAW))
+	{
+		qgDraw();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if ((ev->events & KEY_EVENT) == 0)
+	{
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	{
+		menuSystemPopPreviousMenu();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
+	{
+		if (qgAction() == false)
+		{
+			qgDraw();
+		}
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (KEYCHECK_SHORTUP_NUMBER(ev->keys))
+	{
+		if (ev->keys.key == '0')
+		{
+			/* Решта старого швидкого меню: замість плиток -- стоковий список (зелена/червона в ньому повертають на екран каналу/VFO). */
+			menuSystemPopPreviousMenu();
+			menuSystemPushNewMenu(qgFromVfo ? UI_VFO_QUICK_MENU : UI_CHANNEL_QUICK_MENU);
+			return MENU_STATUS_SUCCESS;
+		}
+		qgSel = (uint8_t)(ev->keys.key - '1');
+		qgDraw();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_PRESS(ev->keys, KEY_UP) ||
+			KEYCHECK_PRESS(ev->keys, KEY_LEFT) || KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	{
+		int dir = ((KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_PRESS(ev->keys, KEY_UP)) ? 1 : -1);
+
+		if (qgChange(dir) == false)
+		{
+			soundSetMelody(MELODY_ERROR_BEEP);
+		}
+		qgDraw();
+		return MENU_STATUS_SUCCESS;
+	}
+
+	return MENU_STATUS_SUCCESS;
+}
+
+#endif /* QUICK_GRID_ENABLED */

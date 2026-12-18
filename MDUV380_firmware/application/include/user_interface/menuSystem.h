@@ -36,6 +36,7 @@
 #include "functions/aprs_rx_cfg.h"   /* R8-fix: APRS_RX -- MENU_APRS_HUB нижче */
 #include "user_interface/rxgroup_ui.h"   /* R65B: RXGROUP_UI_ENABLED -- MENU_RXGROUPS нижче */
 #include "functions/tone_reply.h"   /* R100: TONE_REPLY_ENABLED -- MENU_TONE_REPLY нижче */
+#include "user_interface/quick_grid.h"   /* R149: QUICK_GRID_ENABLED -- MENU_QUICK_GRID нижче */
 
 
 #if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -456,6 +457,9 @@ enum MENU_SCREENS
 #if defined(TONE_REPLY_ENABLED)
 	MENU_TONE_REPLY,          // R100: головне меню -> «Тон-відгук» (останній пункт). ПІСЛЯ межі швидких клавіш: ID 0..31 не зсуваються; швидкої клавіші на нього нема
 #endif
+#if defined(QUICK_GRID_ENABLED)
+	MENU_QUICK_GRID,          // R149: швидке меню плитками 3x3 (SK1 + зелена). ПІСЛЯ межі швидких клавіш: ID 0..31 не зсуваються; швидкої клавіші на нього нема
+#endif
 	NUM_MENU_ENTRIES
 };
 
@@ -625,6 +629,9 @@ menuStatus_t menuRxGroups(uiEvent_t *ev, bool isFirstRun);   /* R65B: «Спис
 #endif
 #if defined(TONE_REPLY_ENABLED)
 menuStatus_t menuToneReply(uiEvent_t *ev, bool isFirstRun);   /* R100: «Тон-відгук» (menuToneReply.c) */
+#endif
+#if defined(QUICK_GRID_ENABLED)
+menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);     /* R149: швидке меню плитками (uiQuickGrid.c) */
 #endif
 #if defined(HAS_COLOURS)
 menuStatus_t menuThemeOptions(uiEvent_t *ev, bool isFirstRun);
