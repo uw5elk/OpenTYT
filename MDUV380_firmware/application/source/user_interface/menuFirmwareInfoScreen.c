@@ -65,7 +65,8 @@ static void updateScreen(bool playVP);
 static void handleEvent(uiEvent_t *ev);
 static int displayMode = FIRMWARE_INFO_BUILD_DETAILS;
 static uint32_t menuFirmwareInfoNextUpdateTime;
-// R151-FWINFO: відкрито з «Параметрів» (▼ з останньої сторінки) -- ▲ з першої сторінки повертає туди;
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+// R151-FWINFO (лише українська збірка -- типова збірка без змін, tools/default_build.sha256): відкрито з «Параметрів» (▼ з останньої сторінки) -- ▲ з першої сторінки повертає туди;
 // відпускання ▼, яким відкрили, не гортає сторінку.
 static bool fromRadioInfosPending = false;
 static bool fromRadioInfos = false;
@@ -77,15 +78,18 @@ void menuFirmwareInfoOpenFromRadioInfos(void)
 	displayMode = FIRMWARE_INFO_BUILD_DETAILS;
 	menuSystemPushNewMenu(MENU_FIRMWARE_INFO);
 }
+#endif
 static bool blink = false;
 
 menuStatus_t menuFirmwareInfoScreen(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
 		fromRadioInfos = fromRadioInfosPending;
 		skipDownRelease = fromRadioInfosPending;
 		fromRadioInfosPending = false;
+#endif
 		menuDataGlobal.numItems = 0;
 		updateScreen(isFirstRun);
 	}
@@ -143,7 +147,9 @@ static void handleEvent(uiEvent_t *ev)
 		switch(ev->keys.key)
 		{
 			case KEY_RED:
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
 				fromRadioInfos = false;
+#endif
 				menuSystemPopPreviousMenu();
 				return;
 				break;
@@ -152,30 +158,36 @@ static void handleEvent(uiEvent_t *ev)
 			case KEY_LEFT:   // R140: валкодер гортає сторінки, як ▲/▼
 #endif
 			case KEY_UP:
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
 				skipDownRelease = false;
+#endif
 				if (displayMode > FIRMWARE_INFO_BUILD_DETAILS)
 				{
 					displayMode--;
 					updateScreen(true);
 				}
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
 				else if (fromRadioInfos)
 				{
 					fromRadioInfos = false;   // R151-FWINFO: назад на останню сторінку «Параметрів»
 					menuSystemPopPreviousMenu();
 					return;
 				}
+#endif
 				break;
 
 #if defined(MENU_GRID_ENABLED)
 			case KEY_RIGHT:
 #endif
 			case KEY_DOWN:
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
 				if (skipDownRelease && (ev->keys.key == KEY_DOWN))
 				{
 					skipDownRelease = false;   // R151-FWINFO: це відпускання ▼, яким «Про прошивку» відкрили з «Параметрів»
 					break;
 				}
 				skipDownRelease = false;
+#endif
 				if (displayMode < maxCreditsPages)
 				{
 					displayMode++;
