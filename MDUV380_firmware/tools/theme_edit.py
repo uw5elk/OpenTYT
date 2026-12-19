@@ -360,28 +360,28 @@ _D_HC = {
 }
 
 # R150-VIVID: «Яскрава» -- ТІ САМІ значення, що themeDefaults у прошивці з ENABLE_VIVID_THEME (звіряє test_r28.py). Ніч: темно-синє тло,
-# шапка синьою смугою з жовтим текстом, RX зелена, TX червона (за темою власника з фото). День: біле тло, насичені акценти.
+# шапка темно-синьою смугою з жовтим текстом, кожен елемент своїм насиченим кольором (за темою власника з фото), текст не нижче 7:1. День: біле тло.
 _N_VIVID = {
-    "FG_DEFAULT": 0xFFFFFF, "BG": 0x000030, "FG_DECORATION": 0x5090FF, "FG_TEXT_INPUT": 0xFFFFFF,
-    "FG_SPLASHSCREEN": 0xFFE040, "BG_SPLASHSCREEN": 0x000030, "FG_NOTIFICATION": 0x40C0FF, "FG_WARNING_NOTIFICATION": 0xFFD000,
-    "FG_ERROR_NOTIFICATION": 0xFF4848, "BG_NOTIFICATION": 0x000030, "FG_MENU_NAME": 0xFFFFFF, "BG_MENU_NAME": 0x0040C0,
-    "FG_MENU_ITEM": 0xFFFFFF, "BG_MENU_ITEM_SELECTED": 0xFFD000, "FG_OPTIONS_VALUE": 0xFFD000, "FG_HEADER_TEXT": 0xFFE040,
-    "BG_HEADER_TEXT": 0x141470, "FG_RSSI_BAR": 0x00E000, "FG_RSSI_BAR_S9P": 0xFF4020, "FG_CHANNEL_NAME": 0xFFE040,
-    "FG_CHANNEL_CONTACT": 0x40C0FF, "FG_CHANNEL_CONTACT_INFO": 0x40C0FF, "FG_ZONE_NAME": 0xC0C8FF, "FG_RX_FREQ": 0x30E030,
-    "FG_TX_FREQ": 0xFF4040, "FG_CSS_SQL_VALUES": 0x40C0FF, "FG_TX_COUNTER": 0xFF6060, "FG_POLAR_DRAWING": 0x5090FF,
-    "FG_SATELLITE_COLOUR": 0x30E030, "FG_GPS_NUMBER": 0xFFFFFF, "FG_GPS_COLOUR": 0x40C0FF, "FG_BD_COLOUR": 0xFF4848,
+    "FG_DEFAULT": 0xFFFFFF, "BG": 0x000010, "FG_DECORATION": 0x00C8FF, "FG_TEXT_INPUT": 0xFFFFFF,
+    "FG_SPLASHSCREEN": 0xFFFF00, "BG_SPLASHSCREEN": 0x000010, "FG_NOTIFICATION": 0x00E5FF, "FG_WARNING_NOTIFICATION": 0xFFB000,
+    "FG_ERROR_NOTIFICATION": 0xFF6A6A, "BG_NOTIFICATION": 0x000010, "FG_MENU_NAME": 0xFFFF00, "BG_MENU_NAME": 0x0C0C70,
+    "FG_MENU_ITEM": 0xFFFFFF, "BG_MENU_ITEM_SELECTED": 0xFFFF00, "FG_OPTIONS_VALUE": 0x00E5FF, "FG_HEADER_TEXT": 0xFFFF00,
+    "BG_HEADER_TEXT": 0x08084C, "FG_RSSI_BAR": 0x30FF30, "FG_RSSI_BAR_S9P": 0xFF3030, "FG_CHANNEL_NAME": 0xFFFF00,
+    "FG_CHANNEL_CONTACT": 0x00E5FF, "FG_CHANNEL_CONTACT_INFO": 0xFFA040, "FG_ZONE_NAME": 0xD0D0FF, "FG_RX_FREQ": 0x40FF40,
+    "FG_TX_FREQ": 0xFF6A6A, "FG_CSS_SQL_VALUES": 0x00E5FF, "FG_TX_COUNTER": 0xFF8080, "FG_POLAR_DRAWING": 0x00C8FF,
+    "FG_SATELLITE_COLOUR": 0x40FF40, "FG_GPS_NUMBER": 0xFFFFFF, "FG_GPS_COLOUR": 0x00E5FF, "FG_BD_COLOUR": 0xFF6A6A,
 }
 
 
 _D_VIVID = {
-    "FG_DEFAULT": 0x000000, "BG": 0xFFFFFF, "FG_DECORATION": 0x0040A0, "FG_TEXT_INPUT": 0x000000,
-    "FG_SPLASHSCREEN": 0x0038B0, "BG_SPLASHSCREEN": 0xFFFFFF, "FG_NOTIFICATION": 0x0038B0, "FG_WARNING_NOTIFICATION": 0x904000,
-    "FG_ERROR_NOTIFICATION": 0xC00000, "BG_NOTIFICATION": 0xFFFFFF, "FG_MENU_NAME": 0xFFFFFF, "BG_MENU_NAME": 0x0040C0,
-    "FG_MENU_ITEM": 0x000000, "BG_MENU_ITEM_SELECTED": 0x0040C0, "FG_OPTIONS_VALUE": 0x0040C0, "FG_HEADER_TEXT": 0x002A90,
-    "BG_HEADER_TEXT": 0xD8E4FF, "FG_RSSI_BAR": 0x008C00, "FG_RSSI_BAR_S9P": 0xD00000, "FG_CHANNEL_NAME": 0x0040C0,
-    "FG_CHANNEL_CONTACT": 0xB04000, "FG_CHANNEL_CONTACT_INFO": 0xB04000, "FG_ZONE_NAME": 0x404060, "FG_RX_FREQ": 0x007A00,
-    "FG_TX_FREQ": 0xC00000, "FG_CSS_SQL_VALUES": 0x0040C0, "FG_TX_COUNTER": 0xC00000, "FG_POLAR_DRAWING": 0x404040,
-    "FG_SATELLITE_COLOUR": 0x007A00, "FG_GPS_NUMBER": 0x000000, "FG_GPS_COLOUR": 0x0040C0, "FG_BD_COLOUR": 0xC00000,
+    "FG_DEFAULT": 0x000000, "BG": 0xFFFFFF, "FG_DECORATION": 0x0028B0, "FG_TEXT_INPUT": 0x000000,
+    "FG_SPLASHSCREEN": 0x0000C0, "BG_SPLASHSCREEN": 0xFFFFFF, "FG_NOTIFICATION": 0x0000C0, "FG_WARNING_NOTIFICATION": 0x703400,
+    "FG_ERROR_NOTIFICATION": 0x900000, "BG_NOTIFICATION": 0xFFFFFF, "FG_MENU_NAME": 0xFFFF00, "BG_MENU_NAME": 0x0000A0,
+    "FG_MENU_ITEM": 0x000000, "BG_MENU_ITEM_SELECTED": 0x0000A0, "FG_OPTIONS_VALUE": 0x0000C0, "FG_HEADER_TEXT": 0x000080,
+    "BG_HEADER_TEXT": 0xD8F6FF, "FG_RSSI_BAR": 0x007800, "FG_RSSI_BAR_S9P": 0xD00000, "FG_CHANNEL_NAME": 0x0000C0,
+    "FG_CHANNEL_CONTACT": 0x004A5A, "FG_CHANNEL_CONTACT_INFO": 0x7A2E00, "FG_ZONE_NAME": 0x3A1A9A, "FG_RX_FREQ": 0x005000,
+    "FG_TX_FREQ": 0x900000, "FG_CSS_SQL_VALUES": 0x0000C0, "FG_TX_COUNTER": 0x900000, "FG_POLAR_DRAWING": 0x000000,
+    "FG_SATELLITE_COLOUR": 0x005000, "FG_GPS_NUMBER": 0x000000, "FG_GPS_COLOUR": 0x0000C0, "FG_BD_COLOUR": 0x900000,
 }
 
 # ключ набору -> (назва, на які теми, опис, мінімум контрасту, який набір ГАРАНТУЄ для всіх текстових пар, кольори)
@@ -391,9 +391,9 @@ READY_SETS = {
     "night_hc": ("Ніч: високий контраст", ("night",),
                  "чисто чорне тло, яскравий білий/жовтий/блакитний текст; не нижче 7:1", HIGH_MIN, _from_roles(_N_HC)),
     "night_vivid": ("Ніч: яскрава (OpenTYT)", ("night",),
-                    "темно-синє тло, жовта шапка, зелена RX, червона TX; як «Скинути тему» в прошивці з яскравими темами; не нижче 4.5:1", TEXT_MIN, _from_roles(_N_VIVID)),
+                    "темне синє тло, жовта шапка й назва каналу, блакитна TG, зелена RX, червона TX; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_N_VIVID)),
     "day_vivid": ("День: яскрава (OpenTYT)", ("day",),
-                  "біле тло, насичені сині, зелені й червоні акценти; як «Скинути тему» в прошивці з яскравими темами; не нижче 4.5:1", TEXT_MIN, _from_roles(_D_VIVID)),
+                  "біле тло, темні насичені сині, зелені, червоні й бірюзові кольори; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_D_VIVID)),
     "day_hc": ("День: високий контраст на сонці", ("day",),
                "біле тло, чорний і темні насичені кольори; не нижче 7:1", HIGH_MIN, _from_roles(_D_HC)),
 }

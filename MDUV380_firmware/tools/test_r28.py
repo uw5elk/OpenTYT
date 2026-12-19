@@ -107,7 +107,7 @@ def test_firmware_constants():
         check([k for k, _v in pv[dt]] == list(th.KEYS), "T1.3в: яскрава/%s: таблиця в C має ті самі 32 ключі в тому ж порядку" % dt)
         want = [th.rgb888_to_565(v) for _k, v in pv[dt]]
         check(want == list(th.READY_SETS[key][4]), "T1.3в: яскрава/%s: набір «%s» у CPS == themeDefaults ENABLE_VIVID_THEME у C" % (dt, th.READY_SETS[key][0]))
-        check(th.weak_pairs(want) == [], "T1.3в: яскрава/%s: усі пари не нижчі за норму після RGB565: %s" % (dt, th.weak_pairs(want)))
+        check(th.weak_pairs(want, text_min=th.HIGH_MIN) == [], "T1.3в: яскрава/%s: текст не нижче 7:1, графіка 3:1 після RGB565: %s" % (dt, th.weak_pairs(want, text_min=th.HIGH_MIN)))
 
 
 
