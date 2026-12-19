@@ -472,6 +472,12 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 				scanning();
 			}
 #endif
+#if defined(QUICK_GRID_ENABLED)
+			if (uiDataGlobal.Scan.toneActive)
+			{
+				uiVFOModeQgToneScanStep();   // R149: скан тонів на каналі FM (плитка 3) -- той самий крок, що у VFO
+			}
+#endif
 
 			if ((uiDataGlobal.Scan.active == false) &&
 					settingsLocationIsValid() &&
@@ -535,6 +541,26 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 		}
 		else
 		{
+#if defined(QUICK_GRID_ENABLED)
+			// R149: бар'єр скану тонів на каналі, як на екрані VFO: ▼ (сама) -- змінити напрямок; будь-яка інша клавіша чи помаранчева -- зупинити
+			// (тон, що був до скану, повертається, якщо нічого не знайдено).
+			if (ev->hasEvent && uiDataGlobal.Scan.toneActive)
+			{
+				if ((ev->events & KEY_EVENT) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (ev->keys.key == KEY_FRONT_DOWN))
+				{
+					uiDataGlobal.Scan.direction *= -1;
+					keyboardReset();
+					return menuChannelExitStatus;
+				}
+				if (((ev->events & BUTTON_EVENT) && BUTTONCHECK_SHORTUP(ev, BUTTON_ORANGE)) ||
+						((ev->keys.key != 0) && (ev->keys.event & KEY_MOD_UP)))
+				{
+					uiChannelModeStopScanning();
+					uiChannelModeUpdateScreen(0);
+				}
+				return menuChannelExitStatus;
+			}
+#endif
 			if (ev->hasEvent)
 			{
 				handleEvent(ev);
@@ -737,6 +763,13 @@ void uiChannelModeLoadChannelData(bool useChannelDataInMemory, bool loadVoicePro
 	bool wasLoadingZone = (currentChannelData->rxFreq == 0U);
 #endif
 	int previousSelectedChannelNumber = uiDataGlobal.currentSelectedChannelNumber;
+
+#if defined(QUICK_GRID_ENABLED)
+	if (uiDataGlobal.Scan.toneActive && (currentChannelData == &channelScreenChannelData))
+	{
+		uiVFOModeQgToneScanStop();   // R149: скан тонів на каналі не переходить на інший канал (роумінг тощо): тон старого каналу повертається до перезавантаження
+	}
+#endif
 
 #if defined(DUAL_CHANNEL_ENABLED)
 	if (useChannelDataInMemory && dualOnVfoNow())
@@ -953,6 +986,12 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 	if (s_dualQuiet)
 	{
 		return;
+	}
+#endif
+#if defined(QUICK_GRID_ENABLED)
+	if (menuSystemGetCurrentMenuNumber() == MENU_QUICK_GRID)
+	{
+		return;   // R149: плитки швидкого меню поверх -- крок ТГ та інші дії не малюють екран каналу
 	}
 #endif
 #if defined(PLATFORM_VARIANT_DM1701)
@@ -1269,6 +1308,13 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 					ticksTimerReset(&uiDataGlobal.DMRLastTalkerOnScreen.timer);
 					uiDataGlobal.DMRLastTalkerOnScreen.visible = false;
 				}
+#if defined(QUICK_GRID_ENABLED)
+				if (uiDataGlobal.Scan.toneActive)
+				{
+					uiVFOModeQgToneScanText(nameBuf, NAME_BUFFER_LEN);   // R149: скан тонів на каналі -- той самий рядок, що на екрані VFO
+					uiUtilityDisplayInformation(nameBuf, DISPLAY_INFO_CONTACT, -1);
+				}
+#endif
 			}
 
 #if defined(ENABLE_AES)
@@ -1655,6 +1701,9 @@ static void handleEvent(uiEvent_t *ev)
 			else
 			{
 				// Quick Menu
+#if defined(QUICK_GRID_ENABLED)
+				// R149: швидке меню тепер відкриває утримання зеленої (див. нижче); SK1 + зелена тут нічого не відкриває, щоб не було двох шляхів
+#else
 				menuSystemPushNewMenu(UI_CHANNEL_QUICK_MENU);
 
 				// Trick to beep (AudioAssist), since ORANGE button doesn't produce any beep event
@@ -1662,6 +1711,7 @@ static void handleEvent(uiEvent_t *ev)
 				ev->keys.key = 127;
 				menuChannelExitStatus |= (MENU_STATUS_LIST_TYPE | MENU_STATUS_FORCE_FIRST);
 				// End Trick
+#endif
 			}
 
 			return;
@@ -1671,6 +1721,20 @@ static void handleEvent(uiEvent_t *ev)
 
 	if (ev->events & KEY_EVENT)
 	{
+#if defined(QUICK_GRID_ENABLED)
+		// R149: утримання зеленої -- швидке меню плитками (довге натискання зеленої тут більше нічого не робить).
+		// Не під час набору номера каналу і не з SK2 (SK2 + зелена -- деталі каналу). Коротке натискання -- меню, як і раніше.
+		if (KEYCHECK_LONGDOWN(ev->keys, KEY_GREEN) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (directChannelNumber == 0))
+		{
+			uiQuickGridOpen(false);   // решта старого списку -- цифра 0
+
+			// Trick to beep (AudioAssist), як у стоковому виклику швидкого меню
+			ev->keys.event |= KEY_MOD_UP;
+			ev->keys.key = 127;
+			menuChannelExitStatus |= (MENU_STATUS_LIST_TYPE | MENU_STATUS_FORCE_FIRST);
+			return;
+		}
+#endif
 #if defined(PLATFORM_MD9600)
 		if (KEYCHECK_LONGDOWN(ev->keys, KEY_GREEN))
 		{
@@ -2396,6 +2460,64 @@ static void handleDownKey(uiEvent_t *ev)
 
 
 // ---------------------------------------- Quick Menu functions -------------------------------------------------------------------
+// R149: стокова дія пункту «Канал -> VFO» швидкого меню, винесена без змін: копія каналу (без назви) у поточний VFO, тони, перевизначення ТГ і слота, перехід
+// на екран VFO. always_inline -- у місці виклику код той самий, що стоковий (збірка без прапорця не змінюється). Також плитка «Копія у VFO» (uiQuickGrid.c).
+static inline __attribute__((always_inline)) void quickMenuCopyChannelToVfo(void)
+{
+	int8_t currentTS = trxGetDMRTimeSlot();
+
+	memcpy(&settingsVFOChannel[nonVolatileSettings.currentVFONumber].rxFreq, &currentChannelData->rxFreq, CODEPLUG_CHANNEL_DATA_STRUCT_SIZE - 16);// Don't copy the name of channel, which are in the first 16 bytes
+	settingsVFOChannel[nonVolatileSettings.currentVFONumber].rxTone = currentChannelData->rxTone;
+	settingsVFOChannel[nonVolatileSettings.currentVFONumber].txTone = currentChannelData->txTone;
+
+	if (nonVolatileSettings.overrideTG == 0)
+	{
+		nonVolatileSettings.overrideTG = trxTalkGroupOrPcId;
+	}
+
+	// Set TS override
+	tsSetManualOverride(((Channel_t)nonVolatileSettings.currentVFONumber), currentTS + 1);
+
+	codeplugChannelSetFlag(&settingsVFOChannel[nonVolatileSettings.currentVFONumber], CHANNEL_FLAG_TIMESLOT_TWO, ((currentTS == 0) ? 0 : 1));
+
+	menuSystemPopAllAndDisplaySpecificRootMenu(UI_VFO_MODE, true);
+}
+
+#if defined(QUICK_GRID_ENABLED)
+// R149: плитки швидкого меню (uiQuickGrid.c) -- обгортки над стоковими діями екрана каналу.
+void uiChannelModeQgCopyToVfo(void)
+{
+	quickMenuCopyChannelToVfo();
+}
+
+#if defined(DUAL_CHANNEL_ENABLED)
+bool uiChannelModeQgDualOnVfo(void)
+{
+	return dualOnVfoNow();
+}
+#else
+bool uiChannelModeQgDualOnVfo(void)
+{
+	return false;
+}
+#endif
+
+// Список під 0 на каналі -- лише те, чого нема на плитках і що не має своєї клавіші: «VFO --> Канал», «Видалити канал», «Вийняти з зони».
+// Решту сховано (фільтри, скан CC, TS, «Канал -> VFO», Talkaround -- на плитках; подвійний прийом -- довге ▼; без звуку -- довге 0; «Roaming» -- R74).
+// Номери пунктів не змінюються: старі швидкі клавіші SK2 + цифра працюють, як раніше (відкривають список на своєму пункті).
+bool uiChannelModeQgListItemHidden(int item)
+{
+	return ((item != CH_SCREEN_QUICK_MENU_COPY_FROM_VFO)
+#if defined(CH_QUICKMENU_DELETE_ENABLED)
+			&& (item != CH_SCREEN_QUICK_MENU_DELETE)
+#endif
+#if defined(CH_QUICKMENU_ZONE_REMOVE_ENABLED)
+			&& (item != CH_SCREEN_QUICK_MENU_ZONE_REMOVE)
+#endif
+			);
+}
+#endif // QUICK_GRID_ENABLED
+
 menuStatus_t uiChannelModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
@@ -2419,7 +2541,12 @@ menuStatus_t uiChannelModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 #endif
 
 		menuDataGlobal.numItems = NUM_CH_SCREEN_QUICK_MENU_ITEMS;
-#if defined(ROAMING_STOCK_HIDDEN)
+#if defined(QUICK_GRID_ENABLED)
+		while (uiChannelModeQgListItemHidden(menuDataGlobal.currentItemIndex))   /* R149: пункти, що стоять на плитках, і прихований «Roaming» -- до наступного видимого */
+		{
+			menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
+		}
+#elif defined(ROAMING_STOCK_HIDDEN)
 		if (menuDataGlobal.currentItemIndex == CH_SCREEN_QUICK_MENU_ROAMING)   /* R74: на прихованому пункті стояти не можна */
 		{
 			menuDataGlobal.currentItemIndex = CH_SCREEN_QUICK_MENU_AUDIO_MUTE;
@@ -2571,7 +2698,7 @@ static bool validateZoneRemoveChannel(void)
 }
 #endif // CH_QUICKMENU_ZONE_REMOVE_ENABLED
 
-#if defined(ROAMING_STOCK_HIDDEN)
+#if defined(ROAMING_STOCK_HIDDEN) || defined(QUICK_GRID_ENABLED)
 /* R74: номер пункту швидкого меню, що стоїть на `loopOffset` рядків від поточного, ПРОПУСКАЮЧИ прихований стоковий «Roaming». Нумерація (enum) не змінюється --
  * швидкі клавіші зберігають саме номер пункту (QUICKKEY_ENTRYID, див. обробник нижче), тож пункти після колишнього «Roaming» викликаються як і раніше. */
 static int quickMenuVisibleItem(int loopOffset)
@@ -2585,9 +2712,31 @@ static int quickMenuVisibleItem(int loopOffset)
 		do
 		{
 			idx = (idx + dir) % NUM_CH_SCREEN_QUICK_MENU_ITEMS;
+#if defined(QUICK_GRID_ENABLED)
+		} while (uiChannelModeQgListItemHidden(idx));   /* R149: і пункти, що стоять на плитках */
+#else
 		} while (idx == CH_SCREEN_QUICK_MENU_ROAMING);
+#endif
 	}
 	return idx;
+}
+#endif
+
+#if defined(QUICK_GRID_ENABLED)
+// R149: видимих пунктів мало (3): рядок, що повторює вже показаний (поточний або ближчий), лишається порожнім. Порядок: 0, +1, -1, +2, -2.
+static bool quickMenuRowRepeats(int loopOffset)
+{
+	int idx = quickMenuVisibleItem(loopOffset);
+	int a = ((loopOffset < 0) ? -loopOffset : loopOffset);
+
+	for (int k = 0; k < a; k++)
+	{
+		if ((quickMenuVisibleItem(k) == idx) || (quickMenuVisibleItem(-k) == idx))
+		{
+			return true;
+		}
+	}
+	return ((loopOffset < 0) && (quickMenuVisibleItem(a) == idx));
 }
 #endif
 
@@ -2608,10 +2757,16 @@ static void updateQuickMenuScreen(bool isFirstRun)
 		if ((settingOption == false) || (i == 0))
 		{
 			mNum = menuGetMenuOffset(NUM_CH_SCREEN_QUICK_MENU_ITEMS, i);
-#if defined(ROAMING_STOCK_HIDDEN)
+#if defined(ROAMING_STOCK_HIDDEN) || defined(QUICK_GRID_ENABLED)
 			if (mNum >= 0)
 			{
 				mNum = quickMenuVisibleItem(i);   /* R74: сусідні рядки списку теж пропускають прихований пункт */
+#if defined(QUICK_GRID_ENABLED)
+				if ((i != 0) && quickMenuRowRepeats(i))
+				{
+					continue;   /* R149: коротший список -- без повторів */
+				}
+#endif
 			}
 #endif
 			if (mNum == MENU_OFFSET_BEFORE_FIRST_ENTRY)
@@ -2810,6 +2965,9 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 {
 	bool isDirty = false;
 	bool executingQuickKey = false;
+#if defined(QUICK_GRID_ENABLED)
+	bool qgMuteChanged = false;
+#endif
 
 	if ((menuDataGlobal.menuOptionsTimeout > 0) && (!BUTTONCHECK_DOWN(ev, BUTTON_SK2)))
 	{
@@ -2884,7 +3042,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 		{
 			isDirty = true;
 			menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
-#if defined(ROAMING_STOCK_HIDDEN)
+#if defined(QUICK_GRID_ENABLED)
+			while (uiChannelModeQgListItemHidden(menuDataGlobal.currentItemIndex))   /* R149: приховані пункти перестрибуємо, нумерація не змінюється */
+			{
+				menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
+			}
+#elif defined(ROAMING_STOCK_HIDDEN)
 			if (menuDataGlobal.currentItemIndex == CH_SCREEN_QUICK_MENU_ROAMING)   /* R74: прихований пункт перестрибуємо, нумерація не змінюється */
 			{
 				menuSystemMenuIncrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
@@ -2897,7 +3060,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 		{
 			isDirty = true;
 			menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
-#if defined(ROAMING_STOCK_HIDDEN)
+#if defined(QUICK_GRID_ENABLED)
+			while (uiChannelModeQgListItemHidden(menuDataGlobal.currentItemIndex))
+			{
+				menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
+			}
+#elif defined(ROAMING_STOCK_HIDDEN)
 			if (menuDataGlobal.currentItemIndex == CH_SCREEN_QUICK_MENU_ROAMING)
 			{
 				menuSystemMenuDecrement(&menuDataGlobal.currentItemIndex, NUM_CH_SCREEN_QUICK_MENU_ITEMS);
@@ -2940,23 +3108,7 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 			{
 				case CH_SCREEN_QUICK_MENU_COPY2VFO:
 				{
-					int8_t currentTS = trxGetDMRTimeSlot();
-
-					memcpy(&settingsVFOChannel[nonVolatileSettings.currentVFONumber].rxFreq, &currentChannelData->rxFreq, CODEPLUG_CHANNEL_DATA_STRUCT_SIZE - 16);// Don't copy the name of channel, which are in the first 16 bytes
-					settingsVFOChannel[nonVolatileSettings.currentVFONumber].rxTone = currentChannelData->rxTone;
-					settingsVFOChannel[nonVolatileSettings.currentVFONumber].txTone = currentChannelData->txTone;
-
-					if (nonVolatileSettings.overrideTG == 0)
-					{
-						nonVolatileSettings.overrideTG = trxTalkGroupOrPcId;
-					}
-
-					// Set TS override
-					tsSetManualOverride(((Channel_t)nonVolatileSettings.currentVFONumber), currentTS + 1);
-
-					codeplugChannelSetFlag(&settingsVFOChannel[nonVolatileSettings.currentVFONumber], CHANNEL_FLAG_TIMESLOT_TWO, ((currentTS == 0) ? 0 : 1));
-
-					menuSystemPopAllAndDisplaySpecificRootMenu(UI_VFO_MODE, true);
+					quickMenuCopyChannelToVfo();   // R149: тіло винесене без змін (always_inline) -- його ж викликає плитка «Копія у VFO»
 					return;
 				}
 				break;
@@ -3209,6 +3361,9 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 					if (audioAmpIsMuted() != uiDataGlobal.QuickMenu.tmpAudioMute)
 					{
 						audioAmpMute(uiDataGlobal.QuickMenu.tmpAudioMute);
+#if defined(QUICK_GRID_ENABLED)
+						qgMuteChanged = true;
+#endif
 					}
 					break;
 			}
@@ -3221,6 +3376,12 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 			{
 				menuSystemPopPreviousMenu();
 			}
+#if defined(QUICK_GRID_ENABLED)
+			if (qgMuteChanged)
+			{
+				uiUtilityQgMuteNotify();   // R149: «Без звуку» зі списку -- те саме сповіщення, що й довге 0 (раніше зміну не було видно)
+			}
+#endif
 			return;
 		}
 		else if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
@@ -3727,6 +3888,9 @@ static void scanStop(bool loadChannel)
 
 void uiChannelModeStopScanning(void)
 {
+#if defined(QUICK_GRID_ENABLED)
+	uiVFOModeQgToneScanStop();   // R149: скан тонів з плитки -- повернути тон, що був до скану (знайдений лишається)
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 	if (dualIsRunning())
 	{

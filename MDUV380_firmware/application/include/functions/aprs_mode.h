@@ -150,6 +150,10 @@ bool aprsBeaconCfgStore(void);                   /* працюючі налаш�
 void aprsModeRequestBeacon(void);                /* ручний маяк (GREEN на «Моніторі») */
 uint32_t aprsModeBeaconCount(void);
 uint32_t aprsModeLastBeaconAgeSec(void);         /* 0xFFFFFFFF -- ще не було */
+#include "user_interface/quick_grid.h"   /* R149: QUICK_GRID_ENABLED */
+#if defined(QUICK_GRID_ENABLED)
+uint32_t aprsModeQgLastBeaconAgeSec(void);       /* R149: те саме з власної мітки -- безпечно й поза режимом APRS (плитка швидкого меню) */
+#endif
 uint32_t aprsModeNextBeaconSec(void);            /* 0xFFFFFFFF -- періодичного нема */
 aprsModeBcnState_t aprsModeBeaconState(void);
 bool aprsModeIsTransmitting(void);

@@ -4595,6 +4595,17 @@ bool handleMonitorMode(uiEvent_t *ev)
 	return false;
 }
 
+#if defined(QUICK_GRID_ENABLED)
+// R149: «Без звуку» застосовано зі списку швидкого меню -- те саме сповіщення, що показує довге 0 на екрані каналу/VFO.
+void uiUtilityQgMuteNotify(void)
+{
+	char buf[SCREEN_LINE_BUFFER_SIZE];
+
+	snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (audioAmpIsMuted() ? currentLanguage->yes : currentLanguage->no));
+	uiNotificationShowShort(1000U, buf, true);
+}
+#endif
+
 // Helper function that manages the returned value from the codeplug quickkey code
 static bool setQuickkeyFunctionID(char key, uint16_t functionId, bool silent)
 {

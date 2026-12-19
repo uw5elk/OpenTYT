@@ -136,6 +136,9 @@ menuDataGlobal_t menuDataGlobal =
 #if defined(TONE_REPLY_ENABLED)
 				[MENU_TONE_REPLY] = NULL,// R100: головне меню -> «Тон-відгук» (власної таблиці нема -- малює menuToneReply); явний індекс, як і вище
 #endif
+#if defined(QUICK_GRID_ENABLED)
+				[MENU_QUICK_GRID] = NULL,// R149: швидке меню плитками (власної таблиці нема -- малює uiQuickGrid); явний індекс, як і вище
+#endif
 		}
 };
 
@@ -219,6 +222,9 @@ static menuFunctionData_t menuFunctions[] =
 #endif
 #if defined(TONE_REPLY_ENABLED)
 		{ menuToneReply,            NULL, NULL, 0 },// R100: головне меню -> «Тон-відгук»
+#endif
+#if defined(QUICK_GRID_ENABLED)
+		{ uiQuickGrid,              NULL, NULL, 0 },// R149: швидке меню плитками 3x3
 #endif
 };
 

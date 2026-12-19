@@ -1563,7 +1563,87 @@ void themeInitToDefaultValues(DayTime_t daytime, bool invert)
 	// ДЕНЬ: глибші насичені акценти на білому; НІЧ: чисто-чорне тло (0x000000) + яскраві
 	// насичені акценти. Інлайн-коментарі з числами контрасту нижче можуть бути застарілі
 	// (вони від попереднього проходу); чинні значення -- самі константи.
-#if defined(LANGUAGE_BUILD_UKRAINIAN)
+#if defined(ENABLE_VIVID_THEME) && defined(LANGUAGE_BUILD_UKRAINIAN)
+	// R150-VIVID (ENABLE_VIVID_THEME): яскраві контрастні типові теми для української збірки (власник: після «Скинути тему» кольори R19 Е8 бляклі;
+	// приглушені варіанти з одним акцентом відкинув -- «втратимо контрастність»). Дисплей рації сильно висвітлює середні тони, тому кожен важливий
+	// елемент -- своїм чистим насиченим кольором, як у власній темі власника з фото: ніч -- чисто чорне тло (власник: «майже не треба»), шапка й заголовки меню темно-синьою
+	// смугою з жовтим текстом, назва каналу жовта, TG блакитна, абонент помаранчевий, RX зелена, TX червона, значення блакитні, виділення жовте.
+	// День -- біле тло з темними насиченими відповідниками. Кожна текстова пара не нижча за 7:1 після квантування в RGB565 (tools/test_r28.py).
+	// Діє лише на типові значення й «Скинути тему»; збережену в флеші тему користувача не чіпає.
+	static const uint32_t themeDefaults[NIGHT + 1][THEME_ITEM_MAX] =
+	{
+		[DAY] =
+		{
+			[THEME_ITEM_FG_DEFAULT]                = 0x000000U, // Звичайний текст
+			[THEME_ITEM_BG]                        = 0xFFFFFFU, // Тло екрана
+			[THEME_ITEM_FG_DECORATION]             = 0x0028B0U, // Рамки й роздільники
+			[THEME_ITEM_FG_TEXT_INPUT]             = 0x000000U, // Введення тексту
+			[THEME_ITEM_FG_SPLASHSCREEN]           = 0x0000C0U, // Заставка: текст
+			[THEME_ITEM_BG_SPLASHSCREEN]           = 0xFFFFFFU, // Заставка: тло
+			[THEME_ITEM_FG_NOTIFICATION]           = 0x0000C0U, // Сповіщення: текст
+			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0x703400U, // Попередження
+			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0x900000U, // Помилка
+			[THEME_ITEM_BG_NOTIFICATION]           = 0xFFFFFFU, // Сповіщення: тло
+			[THEME_ITEM_FG_MENU_NAME]              = 0xFFFF00U, // Заголовок меню: текст
+			[THEME_ITEM_BG_MENU_NAME]              = 0x0000A0U, // Заголовок меню: тло
+			[THEME_ITEM_FG_MENU_ITEM]              = 0x000000U, // Пункти меню
+			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0x0000A0U, // Виділений пункт: заливка
+			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x0000C0U, // Значення налаштувань
+			[THEME_ITEM_FG_HEADER_TEXT]            = 0x000080U, // Рядок стану: текст
+			[THEME_ITEM_BG_HEADER_TEXT]            = 0xD8F6FFU, // Рядок стану: тло
+			[THEME_ITEM_FG_RSSI_BAR]               = 0x007800U, // Смуга сигналу до S9
+			[THEME_ITEM_FG_RSSI_BAR_S9P]           = 0xD00000U, // Смуга сигналу понад S9
+			[THEME_ITEM_FG_CHANNEL_NAME]           = 0x0000C0U, // Назва каналу
+			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x004A5AU, // Контакт (TG/PC)
+			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0x7A2E00U, // Інфо контакту
+			[THEME_ITEM_FG_ZONE_NAME]              = 0x3A1A9AU, // Назва зони
+			[THEME_ITEM_FG_RX_FREQ]                = 0x005000U, // Частота прийому
+			[THEME_ITEM_FG_TX_FREQ]                = 0x900000U, // Частота передачі
+			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x0000C0U, // Тони й шумодав
+			[THEME_ITEM_FG_TX_COUNTER]             = 0x900000U, // Таймер передачі
+			[THEME_ITEM_FG_POLAR_DRAWING]          = 0x000000U, // Полярна сітка
+			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0x005000U, // Точки супутників
+			[THEME_ITEM_FG_GPS_NUMBER]             = 0x000000U, // Номери GPS
+			[THEME_ITEM_FG_GPS_COLOUR]             = 0x0000C0U, // Смуги й точки GPS
+			[THEME_ITEM_FG_BD_COLOUR]              = 0x900000U, // Смуги й точки BeiDou
+		},
+		[NIGHT] =
+		{
+			[THEME_ITEM_FG_DEFAULT]                = 0xFFFFFFU, // Звичайний текст
+			[THEME_ITEM_BG]                        = 0x000000U, // Тло екрана
+			[THEME_ITEM_FG_DECORATION]             = 0x00C8FFU, // Рамки й роздільники
+			[THEME_ITEM_FG_TEXT_INPUT]             = 0xFFFFFFU, // Введення тексту
+			[THEME_ITEM_FG_SPLASHSCREEN]           = 0xFFFF00U, // Заставка: текст
+			[THEME_ITEM_BG_SPLASHSCREEN]           = 0x000000U, // Заставка: тло
+			[THEME_ITEM_FG_NOTIFICATION]           = 0x00E5FFU, // Сповіщення: текст
+			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0xFFB000U, // Попередження
+			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0xFF6A6AU, // Помилка
+			[THEME_ITEM_BG_NOTIFICATION]           = 0x000000U, // Сповіщення: тло
+			[THEME_ITEM_FG_MENU_NAME]              = 0xFFFF00U, // Заголовок меню: текст
+			[THEME_ITEM_BG_MENU_NAME]              = 0x0C0C70U, // Заголовок меню: тло
+			[THEME_ITEM_FG_MENU_ITEM]              = 0xFFFFFFU, // Пункти меню
+			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0xFFFF00U, // Виділений пункт: заливка
+			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x00E5FFU, // Значення налаштувань
+			[THEME_ITEM_FG_HEADER_TEXT]            = 0xFFFF00U, // Рядок стану: текст
+			[THEME_ITEM_BG_HEADER_TEXT]            = 0x08084CU, // Рядок стану: тло
+			[THEME_ITEM_FG_RSSI_BAR]               = 0x30FF30U, // Смуга сигналу до S9
+			[THEME_ITEM_FG_RSSI_BAR_S9P]           = 0xFF3030U, // Смуга сигналу понад S9
+			[THEME_ITEM_FG_CHANNEL_NAME]           = 0xFFFF00U, // Назва каналу
+			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x00E5FFU, // Контакт (TG/PC)
+			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0xFFA040U, // Інфо контакту
+			[THEME_ITEM_FG_ZONE_NAME]              = 0xD0D0FFU, // Назва зони
+			[THEME_ITEM_FG_RX_FREQ]                = 0x40FF40U, // Частота прийому
+			[THEME_ITEM_FG_TX_FREQ]                = 0xFF6A6AU, // Частота передачі
+			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x00E5FFU, // Тони й шумодав
+			[THEME_ITEM_FG_TX_COUNTER]             = 0xFF8080U, // Таймер передачі
+			[THEME_ITEM_FG_POLAR_DRAWING]          = 0x00C8FFU, // Полярна сітка
+			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0x40FF40U, // Точки супутників
+			[THEME_ITEM_FG_GPS_NUMBER]             = 0xFFFFFFU, // Номери GPS
+			[THEME_ITEM_FG_GPS_COLOUR]             = 0x00E5FFU, // Смуги й точки GPS
+			[THEME_ITEM_FG_BD_COLOUR]              = 0xFF6A6AU, // Смуги й точки BeiDou
+		},
+	};
+#elif defined(LANGUAGE_BUILD_UKRAINIAN)
 	// R19 Е8 (форк): ВЛАСНА палітра за замовчуванням для української збірки. Не чіпає збережену в кодплазі тему користувача (themeInit() читає її після цього) --
 	// лише типові значення та «Скинути тему». Принципи: високий контраст на сонці (мінімум 4.5:1 для тексту після квантування в RGB565, перевірено скриптом
 	// theme_contrast.py: ДЕНЬ найменше 5.44, НІЧ найменше 5.26), нічна тема -- темне синювате тло й приглушені кольори замість кислотних. НЕ змінено кольори, що в форку

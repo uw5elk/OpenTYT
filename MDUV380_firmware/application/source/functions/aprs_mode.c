@@ -350,6 +350,17 @@ uint32_t aprsModeLastBeaconAgeSec(void)
 	return (m->lastBeaconMs == 0U) ? 0xFFFFFFFFUL : ((ticksGetMillis() - m->lastBeaconMs) / 1000U);
 }
 
+#if defined(QUICK_GRID_ENABLED)
+/* R149-QUICKGRID: час останнього маяка для плитки швидкого меню. mem() -- позичений буфер (з ENABLE_CALL_REPLAY -- кільце «Повтору
+ * виклику») і читається лише в активному режимі; плитка показується й поза режимом, тому окрема мітка у власній RAM (4 байти). */
+static uint32_t qgLastBeaconMs;
+
+uint32_t aprsModeQgLastBeaconAgeSec(void)
+{
+	return (qgLastBeaconMs == 0U) ? 0xFFFFFFFFUL : ((ticksGetMillis() - qgLastBeaconMs) / 1000U);
+}
+#endif
+
 uint32_t aprsModeNextBeaconSec(void)
 {
 	aprsModeMem_t *m = mem();
@@ -1140,7 +1151,11 @@ bool aprsModeBeaconOnceBusy(void)
 /* APRS-ui M4: головний екран (канал / VFO) -- чи це він. */
 static bool isMainScreenMenu(int menuNumber)
 {
-	return (menuNumber == UI_CHANNEL_MODE) || (menuNumber == UI_VFO_MODE);
+	return (menuNumber == UI_CHANNEL_MODE) || (menuNumber == UI_VFO_MODE)
+#if defined(QUICK_GRID_ENABLED)
+			|| (menuNumber == MENU_QUICK_GRID)   /* R149: разовий маяк з плитки 5 -- плитки лишаються відкритими (екран каналу/VFO під ними) */
+#endif
+			;
 }
 
 /* APRS-ui M4: явний перемалюнок головного екрана після разового маяка (SK1+3).
@@ -1530,7 +1545,7 @@ void aprsModeTick(void)
 	 * поки він не завершився: меню «Слухати» нема, режим вмикається тільки заради цього маяка. */
 	{
 		int curMenu = menuSystemGetCurrentMenuNumber();
-		bool oneShotOnMain = (m->oneShot != 0U) && ((curMenu == UI_CHANNEL_MODE) || (curMenu == UI_VFO_MODE));
+		bool oneShotOnMain = (m->oneShot != 0U) && isMainScreenMenu(curMenu);   /* R149: з плитками -- теж (isMainScreenMenu()); без прапорця -- канал/VFO, як було */
 
 		if (((curMenu != MENU_APRS_HUB) && (oneShotOnMain == false)) || (settingsUsbMode == USB_MODE_HOTSPOT))
 		{
@@ -1641,6 +1656,9 @@ void aprsModeTick(void)
 		{
 			m->beacons++;
 			m->lastBeaconMs = (now != 0U) ? now : 1U;
+#if defined(QUICK_GRID_ENABLED)
+			qgLastBeaconMs = m->lastBeaconMs;
+#endif
 		}
 		else if (manual)
 		{

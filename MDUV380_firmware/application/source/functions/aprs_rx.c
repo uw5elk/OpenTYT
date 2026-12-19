@@ -700,8 +700,12 @@ static bool bannerAllowed(void)
 	int m = menuSystemGetCurrentMenuNumber();
 
 	/* Лише головні екрани (канал/VFO): у меню налаштувань, на екрані TX, під час підказок банер
-	 * заважав би. Чужий банер (SMS, гучність...) не перекриваємо. */
-	if ((m != UI_CHANNEL_MODE) && (m != UI_VFO_MODE))
+	 * заважав би. Чужий банер (SMS, гучність...) не перекриваємо. R149: плитки швидкого меню -- теж головний екран (власник). */
+	if ((m != UI_CHANNEL_MODE) && (m != UI_VFO_MODE)
+#if defined(QUICK_GRID_ENABLED)
+			&& (m != MENU_QUICK_GRID)
+#endif
+			)
 	{
 		return false;
 	}
@@ -766,7 +770,11 @@ static bool winAllowed(void)
 {
 	int m = menuSystemGetCurrentMenuNumber();
 
-	if ((m != UI_CHANNEL_MODE) && (m != UI_VFO_MODE))
+	if ((m != UI_CHANNEL_MODE) && (m != UI_VFO_MODE)
+#if defined(QUICK_GRID_ENABLED)
+			&& (m != MENU_QUICK_GRID)   /* R149: вікно маяка й поверх плиток швидкого меню (рішення власника) */
+#endif
+			)
 	{
 		return false;
 	}
