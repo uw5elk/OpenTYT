@@ -84,7 +84,8 @@ def test_firmware_constants():
     check("((x & 0xf80000) >> 8) + ((x & 0xfc00) >> 5) + ((x & 0xf8) >> 3)" in hdr, "T1: формула RGB888 -> RGB565 у HX8353E.h")
 
     # стокові таблиці: UA-гілка і «інакше»
-    a = disp.index("#if defined(LANGUAGE_BUILD_UKRAINIAN)\n\t// R19")
+    a = disp.index("#elif defined(LANGUAGE_BUILD_UKRAINIAN)\n\t// R19")
+    v0 = disp.index("#if defined(ENABLE_VIVID_THEME) && defined(LANGUAGE_BUILD_UKRAINIAN)\n")
     b = disp.index("#else\n\tstatic const uint32_t themeDefaults")
     c = disp.index("#endif", b)
 
@@ -101,6 +102,13 @@ def test_firmware_constants():
             keys = [k for k, _v in p[dt]]
             check(keys == list(th.KEYS), "T1.3: %s/%s: таблиця в C має ті самі 32 ключі в тому ж порядку" % (variant, dt))
             check([v for _k, v in p[dt]] == list(th._TABLES[variant][dt]), "T1.3: %s/%s: стокові значення theme_edit == themeDefaults у C" % (variant, dt))
+    pv = parse(disp[v0:a])
+    for dt, key in (("day", "day_vivid"), ("night", "night_vivid")):
+        check([k for k, _v in pv[dt]] == list(th.KEYS), "T1.3в: яскрава/%s: таблиця в C має ті самі 32 ключі в тому ж порядку" % dt)
+        want = [th.rgb888_to_565(v) for _k, v in pv[dt]]
+        check(want == list(th.READY_SETS[key][4]), "T1.3в: яскрава/%s: набір «%s» у CPS == themeDefaults ENABLE_VIVID_THEME у C" % (dt, th.READY_SETS[key][0]))
+        check(th.weak_pairs(want) == [], "T1.3в: яскрава/%s: усі пари не нижчі за норму після RGB565: %s" % (dt, th.weak_pairs(want)))
+
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -198,7 +206,7 @@ def test_file_roundtrip():
 
 def test_ready_sets():
     """Z3: кожен готовий набір дає саме ті байти, яких чекає формат (рахуємо незалежно від encode_block), і читабельний на кожній парі."""
-    roles = {"night_red": th._N_RED, "night_hc": th._N_HC, "day_hc": th._D_HC}
+    roles = {"night_red": th._N_RED, "night_hc": th._N_HC, "day_hc": th._D_HC, "night_vivid": th._N_VIVID, "day_vivid": th._D_VIVID}
     for key, (name, dts, desc, mn, cols) in th.READY_SETS.items():
         expect = b"".join(c_macro(roles[key][k]) for k in th.KEYS)
         check(th.encode_block(cols) == expect and len(expect) == 64, "Z3: набір «%s»: 64 байти == формат прошивки" % name)
