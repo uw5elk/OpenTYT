@@ -444,8 +444,18 @@ class CpsApp(DocActions, tk.Tk):
             for gkey, gtitle, classes in SECTIONS:
                 px = max(px, fb.measure(gtitle) + 16)
                 for cls in classes:
-                    px = max(px, f.measure(cls.title) + 36)
-            self.tree.column("#0", minwidth=int(px))
+                    # R150: у пунктів є значок (ширина картинки з прозорим запасом), відступу дерева нема (indent=0)
+                    img = self._nav_icon(cps_art.SECTION_ICONS.get(cls.key))
+                    iw = img.width() if img is not None else 0
+                    px = max(px, f.measure(cls.title) + iw + 20)
+            self._tree_need = int(px)
+            self.tree.column("#0", minwidth=int(px), width=int(px))
+            # R150: при запуску бічна панель така, щоб назви з значками вміщались без горизонтальної смуги (на вузькому вікні межа сама
+            # не дасть правій частині стати вужчою за мінімум, тоді смуга лишається); далі ширину задає користувач, тягнучи межу
+            self.update_idletasks()
+            want = int(px) + 8 + max(1, self.tree_vsb.winfo_reqwidth()) + 4
+            if self.pane_tree.position() < want:
+                self.pane_tree.set(want)
         except tk.TclError:
             pass
 
