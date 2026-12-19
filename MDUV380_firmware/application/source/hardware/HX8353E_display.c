@@ -1564,11 +1564,11 @@ void themeInitToDefaultValues(DayTime_t daytime, bool invert)
 	// насичені акценти. Інлайн-коментарі з числами контрасту нижче можуть бути застарілі
 	// (вони від попереднього проходу); чинні значення -- самі константи.
 #if defined(ENABLE_VIVID_THEME) && defined(LANGUAGE_BUILD_UKRAINIAN)
-	// R150-VIVID (ENABLE_VIVID_THEME): яскраві контрастні типові теми для української збірки (власник: після «Скинути тему» кольори R19 Е8 бляклі;
-	// приглушені варіанти з одним акцентом відкинув -- «втратимо контрастність»). Дисплей рації сильно висвітлює середні тони, тому кожен важливий
-	// елемент -- своїм чистим насиченим кольором, як у власній темі власника з фото: ніч -- чисто чорне тло (власник: «майже не треба»), шапка й заголовки меню темно-синьою
-	// смугою з жовтим текстом, назва каналу жовта, TG блакитна, абонент помаранчевий, RX зелена, TX червона, значення блакитні, виділення жовте.
-	// День -- біле тло з темними насиченими відповідниками. Кожна текстова пара не нижча за 7:1 після квантування в RGB565 (tools/test_r28.py).
+	// R150-VIVID (ENABLE_VIVID_THEME): типові теми української збірки -- ВЛАСНІ теми власника (його файли d.gtm і n.gtm, 2026-12-19) з правками,
+	// які він прийняв: ніч -- тло чисто чорне замість 0x101410, TG і абонент яскравіший синій 0x00B4FF, GPS 0x6090FF замість чистого синього,
+	// RX 0x00C800, попередження бурштинове 0xFFA000; червоні TX, таймер TX і помилка лишились чисто червоні 0xFF0000 (власник: «Рожевого не треба»).
+	// День -- тло біле; TX і помилка 0xB00000, попередження 0x8A3C00, смуга стану світліша 0xE0E0E0, таймер TX 0x900000, S9+ 0xD00000.
+	// Решта кольорів -- як у файлах власника (RGB565 з .gtm, розгорнуті в RGB888). Звіряє tools/test_r28.py T1.3в.
 	// Діє лише на типові значення й «Скинути тему»; збережену в флеші тему користувача не чіпає.
 	static const uint32_t themeDefaults[NIGHT + 1][THEME_ITEM_MAX] =
 	{
@@ -1576,71 +1576,71 @@ void themeInitToDefaultValues(DayTime_t daytime, bool invert)
 		{
 			[THEME_ITEM_FG_DEFAULT]                = 0x000000U, // Звичайний текст
 			[THEME_ITEM_BG]                        = 0xFFFFFFU, // Тло екрана
-			[THEME_ITEM_FG_DECORATION]             = 0x0028B0U, // Рамки й роздільники
+			[THEME_ITEM_FG_DECORATION]             = 0x101010U, // Рамки й роздільники
 			[THEME_ITEM_FG_TEXT_INPUT]             = 0x000000U, // Введення тексту
-			[THEME_ITEM_FG_SPLASHSCREEN]           = 0x0000C0U, // Заставка: текст
-			[THEME_ITEM_BG_SPLASHSCREEN]           = 0xFFFFFFU, // Заставка: тло
-			[THEME_ITEM_FG_NOTIFICATION]           = 0x0000C0U, // Сповіщення: текст
-			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0x703400U, // Попередження
-			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0x900000U, // Помилка
+			[THEME_ITEM_FG_SPLASHSCREEN]           = 0x000042U, // Заставка: текст
+			[THEME_ITEM_BG_SPLASHSCREEN]           = 0xFFFF18U, // Заставка: тло
+			[THEME_ITEM_FG_NOTIFICATION]           = 0x000042U, // Сповіщення: текст
+			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0x8A3C00U, // Попередження
+			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0xB00000U, // Помилка
 			[THEME_ITEM_BG_NOTIFICATION]           = 0xFFFFFFU, // Сповіщення: тло
 			[THEME_ITEM_FG_MENU_NAME]              = 0xFFFF00U, // Заголовок меню: текст
-			[THEME_ITEM_BG_MENU_NAME]              = 0x0000A0U, // Заголовок меню: тло
+			[THEME_ITEM_BG_MENU_NAME]              = 0x000042U, // Заголовок меню: тло
 			[THEME_ITEM_FG_MENU_ITEM]              = 0x000000U, // Пункти меню
-			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0x0000A0U, // Виділений пункт: заливка
-			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x0000C0U, // Значення налаштувань
-			[THEME_ITEM_FG_HEADER_TEXT]            = 0x000080U, // Рядок стану: текст
-			[THEME_ITEM_BG_HEADER_TEXT]            = 0xD8F6FFU, // Рядок стану: тло
-			[THEME_ITEM_FG_RSSI_BAR]               = 0x007800U, // Смуга сигналу до S9
+			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0x00416BU, // Виділений пункт: заливка
+			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x00416BU, // Значення налаштувань
+			[THEME_ITEM_FG_HEADER_TEXT]            = 0x000000U, // Рядок стану: текст
+			[THEME_ITEM_BG_HEADER_TEXT]            = 0xE0E0E0U, // Рядок стану: тло
+			[THEME_ITEM_FG_RSSI_BAR]               = 0x006500U, // Смуга сигналу до S9
 			[THEME_ITEM_FG_RSSI_BAR_S9P]           = 0xD00000U, // Смуга сигналу понад S9
-			[THEME_ITEM_FG_CHANNEL_NAME]           = 0x0000C0U, // Назва каналу
-			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x004A5AU, // Контакт (TG/PC)
-			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0x7A2E00U, // Інфо контакту
-			[THEME_ITEM_FG_ZONE_NAME]              = 0x3A1A9AU, // Назва зони
-			[THEME_ITEM_FG_RX_FREQ]                = 0x005000U, // Частота прийому
-			[THEME_ITEM_FG_TX_FREQ]                = 0x900000U, // Частота передачі
-			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x0000C0U, // Тони й шумодав
+			[THEME_ITEM_FG_CHANNEL_NAME]           = 0x000084U, // Назва каналу
+			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x8C0800U, // Контакт (TG/PC)
+			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0x420000U, // Інфо контакту
+			[THEME_ITEM_FG_ZONE_NAME]              = 0x420000U, // Назва зони
+			[THEME_ITEM_FG_RX_FREQ]                = 0x000000U, // Частота прийому
+			[THEME_ITEM_FG_TX_FREQ]                = 0xB00000U, // Частота передачі
+			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x00416BU, // Тони й шумодав
 			[THEME_ITEM_FG_TX_COUNTER]             = 0x900000U, // Таймер передачі
-			[THEME_ITEM_FG_POLAR_DRAWING]          = 0x000000U, // Полярна сітка
-			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0x005000U, // Точки супутників
+			[THEME_ITEM_FG_POLAR_DRAWING]          = 0x424142U, // Полярна сітка
+			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0x006500U, // Точки супутників
 			[THEME_ITEM_FG_GPS_NUMBER]             = 0x000000U, // Номери GPS
-			[THEME_ITEM_FG_GPS_COLOUR]             = 0x0000C0U, // Смуги й точки GPS
-			[THEME_ITEM_FG_BD_COLOUR]              = 0x900000U, // Смуги й точки BeiDou
+			[THEME_ITEM_FG_GPS_COLOUR]             = 0x0000B5U, // Смуги й точки GPS
+			[THEME_ITEM_FG_BD_COLOUR]              = 0xCE0000U, // Смуги й точки BeiDou
 		},
 		[NIGHT] =
 		{
-			[THEME_ITEM_FG_DEFAULT]                = 0xFFFFFFU, // Звичайний текст
+			[THEME_ITEM_FG_DEFAULT]                = 0x84FFFFU, // Звичайний текст
 			[THEME_ITEM_BG]                        = 0x000000U, // Тло екрана
-			[THEME_ITEM_FG_DECORATION]             = 0x00C8FFU, // Рамки й роздільники
-			[THEME_ITEM_FG_TEXT_INPUT]             = 0xFFFFFFU, // Введення тексту
+			[THEME_ITEM_FG_DECORATION]             = 0x84FFFFU, // Рамки й роздільники
+			[THEME_ITEM_FG_TEXT_INPUT]             = 0x84FFFFU, // Введення тексту
 			[THEME_ITEM_FG_SPLASHSCREEN]           = 0xFFFF00U, // Заставка: текст
-			[THEME_ITEM_BG_SPLASHSCREEN]           = 0x000000U, // Заставка: тло
-			[THEME_ITEM_FG_NOTIFICATION]           = 0x00E5FFU, // Сповіщення: текст
-			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0xFFB000U, // Попередження
-			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0xFF6A6AU, // Помилка
+			[THEME_ITEM_BG_SPLASHSCREEN]           = 0x00004AU, // Заставка: тло
+			[THEME_ITEM_FG_NOTIFICATION]           = 0x00F300U, // Сповіщення: текст
+			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0xFFA000U, // Попередження
+			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0xFF0000U, // Помилка
 			[THEME_ITEM_BG_NOTIFICATION]           = 0x000000U, // Сповіщення: тло
-			[THEME_ITEM_FG_MENU_NAME]              = 0xFFFF00U, // Заголовок меню: текст
-			[THEME_ITEM_BG_MENU_NAME]              = 0x0C0C70U, // Заголовок меню: тло
+			[THEME_ITEM_FG_MENU_NAME]              = 0x000063U, // Заголовок меню: текст
+			[THEME_ITEM_BG_MENU_NAME]              = 0xFFFF29U, // Заголовок меню: тло
 			[THEME_ITEM_FG_MENU_ITEM]              = 0xFFFFFFU, // Пункти меню
-			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0xFFFF00U, // Виділений пункт: заливка
-			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x00E5FFU, // Значення налаштувань
+			[THEME_ITEM_BG_MENU_ITEM_SELECTED]     = 0x00FFFFU, // Виділений пункт: заливка
+			[THEME_ITEM_FG_OPTIONS_VALUE]          = 0x00FFFFU, // Значення налаштувань
 			[THEME_ITEM_FG_HEADER_TEXT]            = 0xFFFF00U, // Рядок стану: текст
-			[THEME_ITEM_BG_HEADER_TEXT]            = 0x08084CU, // Рядок стану: тло
-			[THEME_ITEM_FG_RSSI_BAR]               = 0x30FF30U, // Смуга сигналу до S9
-			[THEME_ITEM_FG_RSSI_BAR_S9P]           = 0xFF3030U, // Смуга сигналу понад S9
+			[THEME_ITEM_BG_HEADER_TEXT]            = 0x211C21U, // Рядок стану: тло
+			[THEME_ITEM_FG_RSSI_BAR]               = 0x00FF00U, // Смуга сигналу до S9
+			[THEME_ITEM_FG_RSSI_BAR_S9P]           = 0xFF0000U, // Смуга сигналу понад S9
 			[THEME_ITEM_FG_CHANNEL_NAME]           = 0xFFFF00U, // Назва каналу
-			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x00E5FFU, // Контакт (TG/PC)
-			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0xFFA040U, // Інфо контакту
-			[THEME_ITEM_FG_ZONE_NAME]              = 0xD0D0FFU, // Назва зони
-			[THEME_ITEM_FG_RX_FREQ]                = 0x40FF40U, // Частота прийому
-			[THEME_ITEM_FG_TX_FREQ]                = 0xFF6A6AU, // Частота передачі
-			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x00E5FFU, // Тони й шумодав
-			[THEME_ITEM_FG_TX_COUNTER]             = 0xFF8080U, // Таймер передачі
-			[THEME_ITEM_FG_POLAR_DRAWING]          = 0x00C8FFU, // Полярна сітка
-			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0x40FF40U, // Точки супутників
-			[THEME_ITEM_FG_GPS_NUMBER]             = 0xFFFFFFU, // Номери GPS
-			[THEME_ITEM_FG_GPS_COLOUR]             = 0x00E5FFU, // Смуги й точки GPS
-			[THEME_ITEM_FG_BD_COLOUR]              = 0xFF6A6AU, // Смуги й точки BeiDou
+			[THEME_ITEM_FG_CHANNEL_CONTACT]        = 0x00B4FFU, // Контакт (TG/PC)
+			[THEME_ITEM_FG_CHANNEL_CONTACT_INFO]   = 0x00B4FFU, // Інфо контакту
+			[THEME_ITEM_FG_ZONE_NAME]              = 0xFFFFFFU, // Назва зони
+			[THEME_ITEM_FG_RX_FREQ]                = 0x00C800U, // Частота прийому
+			[THEME_ITEM_FG_TX_FREQ]                = 0xFF0000U, // Частота передачі
+			[THEME_ITEM_FG_CSS_SQL_VALUES]         = 0x00FFFFU, // Тони й шумодав
+			[THEME_ITEM_FG_TX_COUNTER]             = 0xFF0000U, // Таймер передачі
+			[THEME_ITEM_FG_POLAR_DRAWING]          = 0xEFE310U, // Полярна сітка
+			[THEME_ITEM_FG_SATELLITE_COLOUR]       = 0xFF82FFU, // Точки супутників
+			[THEME_ITEM_FG_GPS_NUMBER]             = 0x00FFFFU, // Номери GPS
+			[THEME_ITEM_FG_GPS_COLOUR]             = 0x6090FFU, // Смуги й точки GPS
+			[THEME_ITEM_FG_BD_COLOUR]              = 0xFF0000U, // Смуги й точки BeiDou
 		},
 	};
 #elif defined(LANGUAGE_BUILD_UKRAINIAN)

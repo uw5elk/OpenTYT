@@ -109,7 +109,19 @@ def test_firmware_constants():
         check([v for _k, v in pv[dt]] == list(th._TABLES["vivid"][dt]), "T1.3в: яскрава/%s: стокова «яскрава» в CPS == themeDefaults ENABLE_VIVID_THEME у C" % dt)
         check(want == th.stock_colors(dt) and th.DEFAULT_VARIANT == "vivid", "T1.3в: яскрава/%s: типова тема CPS (stock_colors без гілки) -- яскрава" % dt)
         check(not any(k.endswith("_vivid") for k in th.READY_SETS), "T1.3в: яскрава не повторюється серед готових наборів (вона вже стокова гілка)")
-        check(th.weak_pairs(want, text_min=th.HIGH_MIN) == [], "T1.3в: яскрава/%s: текст не нижче 7:1, графіка 3:1 після RGB565: %s" % (dt, th.weak_pairs(want, text_min=th.HIGH_MIN)))
+        # власник обрав чисто червоний 0xFF0000 для TX, таймера TX і помилки вночі («Рожевого не треба») -- лише ці пари нижчі за 7:1
+        red_ok = {("FG_ERROR_NOTIFICATION", "BG_NOTIFICATION"), ("FG_ERROR_NOTIFICATION", "BG"), ("FG_TX_FREQ", "BG"), ("FG_TX_COUNTER", "BG"),
+                  ("FG_TX_COUNTER", "BG_HEADER_TEXT")} if dt == "night" else set()
+        weak7 = {(a, b) for a, b, *_ in th.weak_pairs(want, text_min=th.HIGH_MIN)}
+        check(weak7 <= red_ok, "T1.3в: яскрава/%s: текст не нижче 7:1 (крім червоних, обраних власником), графіка 3:1 після RGB565: %s" % (dt, sorted(weak7 - red_ok)))
+        weak45 = {(a, b) for a, b, *_ in th.weak_pairs(want)}
+        check(weak45 <= {("FG_TX_COUNTER", "BG_HEADER_TEXT")}, "T1.3в: яскрава/%s: не нижче 4.5:1, крім відомої пари таймера TX у шапці: %s" % (dt, sorted(weak45)))
+        # основа -- власні теми власника (tools/testdata/theme_day.gtm, theme_night.gtm); відрізняються лише прийняті правки
+        own = th.load_gtm(os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "theme_%s.gtm" % dt))
+        fixes = {"day": {"FG_WARNING_NOTIFICATION", "FG_ERROR_NOTIFICATION", "BG_HEADER_TEXT", "FG_RSSI_BAR_S9P", "FG_TX_FREQ", "FG_TX_COUNTER"},
+                 "night": {"BG", "FG_WARNING_NOTIFICATION", "FG_CHANNEL_CONTACT", "FG_CHANNEL_CONTACT_INFO", "FG_RX_FREQ", "FG_GPS_COLOUR"}}[dt]
+        diff = {k for k, a, b in zip(th.KEYS, own, want) if a != b}
+        check(diff == fixes, "T1.3в: яскрава/%s: від теми власника відрізняються рівно прийняті правки: %s" % (dt, sorted(diff ^ fixes)))
     ci = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "build.yml"), encoding="utf-8").read()
     check(ci.count("ENABLE_QUICK_GRID=1 ENABLE_VIVID_THEME=1") == 2, "T1.3в: обидві українські збірки CI (10 і 5 Вт) мають яскраві типові теми, як CPS")
 
