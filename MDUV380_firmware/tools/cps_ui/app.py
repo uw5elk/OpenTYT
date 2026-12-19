@@ -73,11 +73,15 @@ from .settings import Settings
 # «Усі налаштування» -- файл усіх блоків області). Новий розділ = новий клас Panel + рядок тут.
 SECTIONS = [
     ("grp_data", "Дані", [BasicInfoPanel, GeneralPanel, ChannelsPanel, RoamPanel, VfoPanel, ZonesPanel, ContactsPanel, TgListsPanel,
-                          DtmfPanel, PosCellsPanel, AprsPanel, RctlPanel, ToneReplyPanel, CsvPanel]),
+                          DtmfPanel, AprsPanel, RctlPanel, ToneReplyPanel, CsvPanel]),
     ("grp_service", "Сервіс", [ConnectionPanel, FlashPanel, ScreenshotPanel, BackupPanel, DmrDbPanel, SatellitesPanel, ThemesPanel, SplashPanel,
                                MelodyPanel, AesPanel, AllSettingsPanel]),
 ]
 DEFAULT_SECTION = "conn"
+# R151: розділи-вкладки -- у дереві один пункт (ключ першої вкладки), праворуч вкладки. «Позиції» й APRS -- одне місце (позиції беруть і APRS, і супутники).
+TAB_GROUPS = {"aprs": (("aprs", "Станція APRS"), ("poscells", "Мої позиції (8 комірок)"))}
+TAB_OF = {k: g for g, tabs in TAB_GROUPS.items() for k, _t in tabs}
+NAV_TITLES = {"aprs": "APRS і позиції", "rctl": "Віддалене керування", "allsettings": "Усі налаштування"}   # підпис у меню, якщо коротший за заголовок розділу
 STATUS_COLORS = {"ok": "ok", "info": "info", "err": "err", "warn": "warn", "muted": "muted"}
 
 
@@ -118,6 +122,8 @@ class CpsApp(DocActions, tk.Tk):
             self._defs[gkey] = {"cls": None, "title": gtitle, "children": classes}
             for cls in classes:
                 self._defs[cls.key] = {"cls": cls, "title": cls.title, "group": gkey}
+        self._defs["poscells"] = {"cls": PosCellsPanel, "title": PosCellsPanel.title, "group": "grp_data"}    # R151: вкладка «APRS і позицій»
+        self._tabbooks = {}
 
         self._build_ui()
         self.update_doc_ui()
@@ -245,43 +251,32 @@ class CpsApp(DocActions, tk.Tk):
 
     def _build_ui(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
         style = ttk.Style(self)
         style.configure("Sash", sashthickness=gt.SASH, gripcount=gt.SASH_GRIP)   # R98-FIX9 Г3: межа з «хватом» (крапки по центру)
         # Дерево зливається з лівою колонкою (без власної рамки й окремого тла): порожнє місце під пунктами не виглядає «коробкою».
         self._icon_px = self._art_size()
-        style.configure("Nav.Treeview", rowheight=max(24, self._icon_px + 12), background=gt.P["side"], fieldbackground=gt.P["side"],
+        self._tile_px = self._tile_size()
+        style.configure("Nav.Treeview", rowheight=self._tile_px + 2, background=gt.P["side"], fieldbackground=gt.P["side"],
                         foreground=gt.P["side_fg"], bordercolor=gt.P["side"], lightcolor=gt.P["side"], darkcolor=gt.P["side"], borderwidth=0,
                         indent=0)
         style.map("Nav.Treeview", background=[("selected", gt.P["nav_select"])], foreground=[("selected", gt.P["select_fg"])])
         style.layout("Nav.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
 
         # Вертикальна межа: зверху дерево + панель, знизу журнал (перетягується). Горизонтальна: дерево | панель (перетягується).
+        self._build_topbar()
         self.vpane = ttk.PanedWindow(self, orient="vertical")
-        self.vpane.grid(row=0, column=0, sticky="nsew")
+        self.vpane.grid(row=1, column=0, sticky="nsew")
         self.hpane = ttk.PanedWindow(self.vpane, orient="horizontal")
         self.vpane.add(self.hpane, weight=1)
 
         left = ttk.Frame(self.hpane, width=int(self.settings.get("left_width", 300) or 300), style="Side.TFrame")
         self.hpane.add(left, weight=0)
         self.left = left
-        # R150: шапка бічної панелі -- логотип (та сама іконка, що в програми), назва, стан рації, версія збірки
-        head = ttk.Frame(left, style="Side.TFrame")
-        head.pack(fill="x", padx=12, pady=(12, 6))
-        self._logo = self._art_image(cps_art.LOGO, 32)
-        if self._logo is not None:
-            ttk.Label(head, image=self._logo, style="Side.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 10))
-        title = ttk.Label(head, text="OpenTYT CPS", font=("Segoe UI", 13, "bold"), style="Side.TLabel")
-        title.grid(row=0, column=1, sticky="w")
-        Tooltip(title, lambda: "%s\n%s · автор UW5ELK" % (APP_TITLE, self.build_info))
-        self.docbar_radio = ttk.Label(left, text="", style="Side.TLabel", font=("Segoe UI", 10))
-        self.docbar_radio.pack(anchor="w", padx=12, pady=(0, 6))
-        # версія збірки й автор -- у підказці над назвою і в розділі «Підключення і стан» (у бічній панелі місце потрібне меню на малому вікні)
-        # R150: дії над документом -- унизу бічної панелі (пакуються ДО дерева, щоб дерево забрало решту висоти)
-        self._build_side_actions(left)
+        # R151: у бічній панелі лише меню розділів (кнопки документа, логотип і стан рації -- у верхній панелі), щоб на ноутбуці 1366x768 було видно всі пункти
         # R79: дерево зі смугами прокрутки, що з'являються лише коли пунктів більше, ніж місця (раніше нижні пункти просто зрізались)
         tree_box = ttk.Frame(left, style="Side.TFrame")
-        tree_box.pack(fill="both", expand=True, padx=(8, 0), pady=0)
+        tree_box.pack(fill="both", expand=True, padx=(6, 0), pady=(6, 0))
         self._tree_box = tree_box
         tree_box.columnconfigure(0, weight=1)
         tree_box.rowconfigure(0, weight=1)
@@ -298,8 +293,8 @@ class CpsApp(DocActions, tk.Tk):
         for gkey, gtitle, classes in SECTIONS:
             self.tree.insert("", "end", iid=gkey, text=gtitle, open=True, tags=("grp",))
             for cls in classes:
-                img = self._nav_icon(cps_art.SECTION_ICONS.get(cls.key))
-                self.tree.insert(gkey, "end", iid=cls.key, text=cls.title, **({"image": img} if img is not None else {}))
+                img = self._nav_tile(cls.key)
+                self.tree.insert(gkey, "end", iid=cls.key, text=NAV_TITLES.get(cls.key, cls.title), **({"image": img} if img is not None else {}))
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.after(400, self._fit_tree_column)     # R79B: після першої розкладки, щоб minwidth не розпирав ліву колонку (інакше права частина вужчає й кнопки йдуть у 3 рядки)
 
@@ -322,7 +317,7 @@ class CpsApp(DocActions, tk.Tk):
         self.log_text = scrolledtext.ScrolledText(self.log_frame, height=4, state="disabled", font=("Consolas", 9))
         gt.style_text(self.log_text)
         self.log_text.grid(row=1, column=0, sticky="nsew", padx=8, pady=(2, 4))
-        self._log_open = bool(self.settings.get("log_open", True))
+        self._log_open = bool(self.settings.get("log_open", False))     # R151: журнал схований -- останнє повідомлення в рядку стану, «Журнал» відкриває
         self._log_h = int(self.settings.get("log_height", 0) or 0)
         if self._log_open:
             self.vpane.add(self.log_frame, weight=0)
@@ -334,7 +329,7 @@ class CpsApp(DocActions, tk.Tk):
 
         # рядок стану: текст зліва; смужка прогресу з'являється ЛИШЕ на час операції; кнопка журналу справа
         bar = ttk.Frame(self)
-        bar.grid(row=1, column=0, sticky="ew")
+        bar.grid(row=2, column=0, sticky="ew")
         ttk.Separator(bar, orient="horizontal").pack(fill="x")
         inner = ttk.Frame(bar)
         inner.pack(fill="x", padx=8, pady=4)
@@ -445,15 +440,16 @@ class CpsApp(DocActions, tk.Tk):
                 px = max(px, fb.measure(gtitle) + 16)
                 for cls in classes:
                     # R150: у пунктів є значок (ширина картинки з прозорим запасом), відступу дерева нема (indent=0)
-                    img = self._nav_icon(cps_art.SECTION_ICONS.get(cls.key))
+                    img = self._nav_tile(cls.key)
                     iw = img.width() if img is not None else 0
-                    px = max(px, f.measure(cls.title) + iw + 20)
+                    px = max(px, f.measure(NAV_TITLES.get(cls.key, cls.title)) + iw + 20)
             self._tree_need = int(px)
             self.tree.column("#0", minwidth=int(px), width=int(px))
             # R150: при запуску бічна панель така, щоб назви з значками вміщались без горизонтальної смуги (на вузькому вікні межа сама
             # не дасть правій частині стати вужчою за мінімум, тоді смуга лишається); далі ширину задає користувач, тягнучи межу
             self.update_idletasks()
             want = int(px) + 8 + max(1, self.tree_vsb.winfo_reqwidth()) + 4
+            want = min(want, int(self.winfo_width() * 0.26))      # не більше чверті вікна: на великому масштабі -- смуга під меню, а не тісні розділи
             if self.pane_tree.position() < want:
                 self.pane_tree.set(want)
         except tk.TclError:
@@ -473,6 +469,27 @@ class CpsApp(DocActions, tk.Tk):
         except tk.TclError:
             return None
 
+    def _tile_size(self):
+        """R151: розмір плитки меню за масштабом екрана (20 px при 100 %: усі пункти вміщаються на ноутбуці 1366x768)."""
+        want = 20 * ui_scale(self)
+        return min(cps_art.TILES["channels"], key=lambda s: abs(s - want))
+
+    def _nav_tile(self, key):
+        """Кольорова плитка розділу (як у головному меню рації) з прозорим відступом праворуч від назви; None, якщо Tk не читає PNG."""
+        if key not in cps_art.TILES:
+            return self._nav_icon(cps_art.SECTION_ICONS.get(key))
+        name = "tile:" + key
+        if name not in self._nav_icons:
+            try:
+                icon = tk.PhotoImage(master=self, data=cps_art.TILES[key][self._tile_px])
+                gap = max(6, self._tile_px // 3)
+                img = tk.PhotoImage(master=self, width=icon.width() + gap, height=icon.height())
+                img.tk.call(img, "copy", icon, "-to", 0, 0)
+                self._nav_icons[name] = img
+            except tk.TclError:
+                self._nav_icons[name] = None
+        return self._nav_icons[name]
+
     def _nav_icon(self, name):
         if not name or name not in cps_art.ICONS:
             return None
@@ -488,11 +505,32 @@ class CpsApp(DocActions, tk.Tk):
                 self._nav_icons[name] = None
         return self._nav_icons[name]
 
-    def _build_side_actions(self, left):
-        """R150: дії над документом -- унизу бічної панелі: «Прочитати з рації» і «Записати в рацію» на всю ширину, нижче «Відкрити» / «Зберегти»
-        і стримана «Відкинути зміни». Недоступне не зникає, а вимкнено з причиною (docbar_note над панеллю розділу)."""
-        box = ttk.Frame(left, style="Side.TFrame")
-        box.pack(side="bottom", fill="x", padx=8, pady=(6, 10))
+    def _build_topbar(self):
+        """R151: верхня панель -- логотип і назва, дії над документом (як були в бічній панелі), праворуч стан рації. Бічна панель лишається
+        для меню, тож на ноутбуці 1366x768 видно всі розділи без прокрутки."""
+        top = ttk.Frame(self, style="Side.TFrame")
+        top.grid(row=0, column=0, sticky="ew")
+        self.topbar = top
+        k = ui_scale(self)
+        head = ttk.Frame(top, style="Side.TFrame")
+        head.pack(side="left", padx=(int(12 * k), int(18 * k)), pady=int(8 * k))
+        self._logo = self._art_image(cps_art.LOGO, 32)
+        if self._logo is not None:
+            ttk.Label(head, image=self._logo, style="Side.TLabel").pack(side="left", padx=(0, int(8 * k)))
+        title = ttk.Label(head, text="OpenTYT CPS", font=("Segoe UI", 13, "bold"), style="Side.TLabel")
+        title.pack(side="left")
+        self._top_title = title
+        Tooltip(title, lambda: "%s\n%s · автор UW5ELK" % (APP_TITLE, self.build_info))
+        self.docbar_radio = ttk.Label(top, text="", style="Side.TLabel", font=("Segoe UI", 10, "bold"))
+        self.docbar_radio.pack(side="right", padx=(8, int(14 * k)))
+        self._build_side_actions(top)
+        ttk.Separator(self, orient="horizontal").grid(row=0, column=0, sticky="sew")
+
+    def _build_side_actions(self, top):
+        """Дії над документом у верхній панелі: «Прочитати з рації» і «Записати в рацію» -- головні (з назвою завжди), далі файл і «Відкинути».
+        На вузькому вікні файлові кнопки -- лише значки (назва в підказці). Недоступне не зникає, а вимкнено з причиною (docbar_note над розділом)."""
+        box = ttk.Frame(top, style="Side.TFrame")
+        box.pack(side="left", fill="y", pady=int(8 * ui_scale(self)))
         self._docbtn_row = box
         self.docbtn = {}
         self._btn_icons = {}
@@ -503,7 +541,6 @@ class CpsApp(DocActions, tk.Tk):
         dark = self._art_image(cps_art.ICONS_DARK["upload"], 16)
         if dark is not None:
             self._btn_icons["write_dirty"] = dark
-        # R75: дві головні дії -- «Прочитати з рації» і «Записати в рацію»; поруч файл; «Відкинути зміни» -- менш помітна кнопка
         for key, text, cmd in (("open_radio", "Прочитати з рації", lambda: self.doc_open_radio()),
                                ("write", "Записати в рацію", lambda: self.doc_write()),
                                ("open_file", "Відкрити файл...", lambda: self.doc_open_file()),
@@ -514,56 +551,66 @@ class CpsApp(DocActions, tk.Tk):
             if key in ("open_radio", "write"):
                 Tooltip(b, lambda k=key: self.doc_reasons().get(k) if self.docbtn[k].instate(["disabled"]) else "")
             else:
-                # у компактному вигляді на кнопці лише значок -- назва в підказці
-                Tooltip(b, lambda k=key, tx=text: tx if self._side_compact else "")
+                Tooltip(b, lambda k=key, tx=text: tx if self._side_compact else (self.doc_reasons().get(k) or "" if self.docbtn[k].instate(["disabled"]) else ""))
         self._side_compact = None
         self._layout_side_actions(False)
-        left.bind("<Configure>", self._on_side_resize, add="+")
-
-    SIDE_TREE_ROWS = 5        # скільки пунктів меню мають лишатися видимими, перш ніж кнопки файлу стиснуться в один рядок значків
+        top.bind("<Configure>", self._on_top_resize, add="+")
 
     def _layout_side_actions(self, compact):
-        """R150: звичайний вигляд -- кожна кнопка на всю ширину; компактний (низьке вікно) -- «Відкрити / Зберегти / Відкинути» значками в один рядок,
-        щоб меню розділів не стискалось до одного рядка."""
+        """Звичайний вигляд -- усі кнопки з назвами; компактний (вузьке вікно) -- «Відкрити / Зберегти / Відкинути» лише значками."""
         if compact == self._side_compact:
             return
         self._side_compact = compact
-        box = self._docbtn_row
+        k = ui_scale(self)
         for b in self.docbtn.values():
-            b.grid_forget()
-        for c in range(3):
-            box.columnconfigure(c, weight=0, uniform="")
-        if not compact:
-            box.columnconfigure(0, weight=1)
-            for i, key in enumerate(("open_radio", "write", "open_file", "save_as", "discard")):
-                img = self._btn_icons.get(key) if key in ("open_radio", "write") else None
-                self.docbtn[key].config(compound="left" if img is not None else "text", image=img or "")
-                self.docbtn[key].grid(row=i, column=0, columnspan=3, sticky="ew", pady=(0, 12 if key == "write" else 5))
-        else:
-            for c in range(3):
-                box.columnconfigure(c, weight=1, uniform="file")
-            for i, key in enumerate(("open_radio", "write")):
-                img = self._btn_icons.get(key)
-                self.docbtn[key].config(compound="left" if img is not None else "text", image=img or "")
-                self.docbtn[key].grid(row=i, column=0, columnspan=3, sticky="ew", pady=(0, 5))
-            for c, key in enumerate(("open_file", "save_as", "discard")):
-                img = self._btn_icons.get(key)
-                self.docbtn[key].config(compound="image" if img is not None else "text", image=img or "")
-                self.docbtn[key].grid(row=2, column=c, sticky="ew", padx=(0 if c == 0 else 3, 0))
+            b.pack_forget()
+        for key in ("open_radio", "write", "open_file", "save_as", "discard"):
+            img = self._btn_icons.get(key)
+            icon_only = compact and key not in ("open_radio", "write")
+            self.docbtn[key].config(compound=("image" if icon_only else "left") if img is not None else "text", image=img or "")
+            gap = int(18 * k) if key == "write" else int(6 * k)
+            self.docbtn[key].pack(side="left", padx=(0, gap))
         if hasattr(self, "tree"):
             self.refresh_docbar()
 
-    def _on_side_resize(self, e):
-        if e.widget is not self.left:
+    def _on_top_resize(self, e):
+        if e.widget is self.topbar:
+            self._top_relayout()
+
+    TOP_LEVELS = ((False, True, 0), (True, True, 0), (True, False, 0), (True, False, 1), (True, False, 2))   # (файли значками, назва програми, стан: 0 повно / 1 коротко / 2 лише крапка)
+
+    def _top_relayout(self):
+        """Вузьке вікно: спершу файлові кнопки -- лише значками, далі від назви програми лишається логотип, а якщо й так тісно -- стан рації коротко
+        (повний -- у підказці). Рівень обирається за тим, чи влазить уміст верхньої панелі (її запитана ширина) у її справжню ширину --
+        міряються самі віджети, тож це однаково працює з будь-яким шрифтом і масштабом. Викликається при зміні ширини й тексту стану рації."""
+        if getattr(self, "_top_busy", False):
             return
+        self._top_busy = True
         try:
-            row_h = int(ttk.Style(self).lookup("Nav.Treeview", "rowheight") or 24)
-        except (tk.TclError, ValueError):
-            row_h = 24
-        others = sum(w.winfo_reqheight() for w in self.left.pack_slaves() if w is not self._tree_box and w is not self._docbtn_row) + 40
-        full = sum(self.docbtn[k].winfo_reqheight() for k in self.docbtn) + 34
-        compact = e.height - others - full < self.SIDE_TREE_ROWS * row_h
-        self.after_idle(lambda: self._layout_side_actions(compact))
+            width = self.topbar.winfo_width()
+            if width <= 1:
+                return
+            for level in self.TOP_LEVELS:
+                self._top_apply(*level)
+                self.update_idletasks()
+                if self.topbar.winfo_reqwidth() <= width:
+                    break
+        except tk.TclError:
+            pass
+        finally:
+            self._top_busy = False
+
+    def _top_apply(self, compact, title, short):
+        if short != self._radio_short:
+            self._radio_short = short
+            full, sh, kind = self._radio_texts()
+            self.docbar_radio.config(text=(full, sh, "●")[short], foreground=gt.P[kind])
+        self._layout_side_actions(compact)
+        if title != bool(self._top_title.winfo_manager()):
+            if title:
+                self._top_title.pack(side="left")
+            else:
+                self._top_title.pack_forget()
 
     def _build_docbar(self):
         """Над усіма розділами: причина, чому дія над документом недоступна (кнопки документа -- у бічній панелі, R150)."""
@@ -617,33 +664,80 @@ class CpsApp(DocActions, tk.Tk):
         except tk.TclError:
             pass
 
-    def _refresh_docbar_line(self, dirty):
+    _radio_short = 0          # R151: на дуже вузькому вікні (великий масштаб) стан рації -- коротко, повний текст у підказці
+
+    def _radio_texts(self):
         c = self.conn
         if c.state == "found":
-            self.docbar_radio.config(text="● рація: %s" % (c.port or "є"), foreground=gt.P["ok"])
-        elif c.state == "unknown":
-            self.docbar_radio.config(text="● пошук рації...", foreground=gt.P["info"])
-        else:
-            self.docbar_radio.config(text="● рації нема", foreground=gt.P["err"])
+            return "● рація: %s" % (c.port or "є"), "● %s" % (c.port or "рація"), "ok"
+        if c.state == "unknown":
+            return "● пошук рації...", "● пошук...", "info"
+        return "● рації нема", "● нема", "err"
+
+    def _refresh_docbar_line(self, dirty):
+        full, short, kind = self._radio_texts()
+        self.docbar_radio.config(text=(full, short, "●")[int(self._radio_short)], foreground=gt.P[kind])
+        if full != getattr(self, "_radio_last", None):          # інший стан -- інша ширина підпису: перерахувати верхню панель
+            self._radio_last = full
+            if hasattr(self, "topbar") and not getattr(self, "_top_busy", False):
+                self.after_idle(self._top_relayout)
+        if not getattr(self, "_radio_tip", False):
+            self._radio_tip = True
+            Tooltip(self.docbar_radio, lambda: self._radio_texts()[0] if self._radio_short else "")
 
     # --- дерево і розділи -------------------------------------------------------------------
 
     def _on_tree_select(self, _e):
         sel = self.tree.selection()
         if sel:
-            self._show(sel[0])
+            want = getattr(self, "_tab_wanted", None)
+            self._tab_wanted = None
+            self._show(want if want and TAB_OF.get(want) == sel[0] else sel[0])
+
+    def _tabbook(self, group):
+        """R151: вкладки розділу-групи (ttk.Notebook у правій області); панелі вкладок створюються при першому показі."""
+        nb = self._tabbooks.get(group)
+        if nb is None:
+            nb = ttk.Notebook(self.right)
+            self._tabbooks[group] = nb
+            self._tab_frames = getattr(self, "_tab_frames", {})
+            for key, text in TAB_GROUPS[group]:
+                f = ttk.Frame(nb)
+                f.rowconfigure(0, weight=1)
+                f.columnconfigure(0, weight=1)
+                nb.add(f, text="  %s  " % text)
+                self._tab_frames[key] = f
+            nb.bind("<<NotebookTabChanged>>", lambda _e, g=group: self._on_tab_changed(g), add="+")
+        return nb
+
+    def _on_tab_changed(self, group):
+        nb = self._tabbooks[group]
+        try:
+            idx = nb.index("current")
+        except tk.TclError:
+            return
+        key = TAB_GROUPS[group][idx][0]
+        if self._current in TAB_OF and TAB_OF[self._current] == group and key != self._current:
+            self._show(key)
 
     def get_panel(self, key):
         """Панель розділу (створюється при першому зверненні)."""
         if key not in self._panels:
             d = self._defs[key]
+            parent = self.right
+            if key in TAB_OF:
+                self._tabbook(TAB_OF[key])
+                parent = self._tab_frames[key]
             if d["cls"].scroll:
-                host = ScrollFrame(self.right)
+                host = ScrollFrame(parent)
                 panel = d["cls"](host.inner, self)
                 panel.pack(fill="both", expand=True)
             else:
-                panel = d["cls"](self.right, self)
+                panel = d["cls"](parent, self)
                 host = panel
+            if key in TAB_OF:
+                host.grid(row=0, column=0, sticky="nsew")
+                host = self._tabbooks[TAB_OF[key]]
             self._panels[key] = panel
             self._hosts[key] = host
         return self._panels[key]
@@ -651,9 +745,11 @@ class CpsApp(DocActions, tk.Tk):
     def show(self, key):
         """Перейти до розділу (так само, як клацнути його в дереві). Ключ групи веде до її ПЕРШОГО розділу."""
         key = self._resolve(key)
-        if self.tree.selection() != (key,):
-            self.tree.selection_set(key)
-        self.tree.see(key)
+        item = TAB_OF.get(key, key)               # вкладка -- пункт її групи в дереві
+        if self.tree.selection() != (item,):
+            self._tab_wanted = key
+            self.tree.selection_set(item)
+        self.tree.see(item)
         self._show(key)
 
     def _resolve(self, key):
@@ -673,9 +769,15 @@ class CpsApp(DocActions, tk.Tk):
             self.show(key)
             return
         panel = self.get_panel(key)
-        if self._current is not None and self._current != key:
+        if self._current is not None and self._current != key and self._hosts[self._current] is not self._hosts[key]:
             self._hosts[self._current].grid_remove()
         self._hosts[key].grid(row=1, column=0, sticky="nsew")
+        if key in TAB_OF:
+            nb = self._tabbooks[TAB_OF[key]]
+            want = [k for k, _t in TAB_GROUPS[TAB_OF[key]]].index(key)
+            if nb.index("current") != want:
+                self._current = key          # щоб <<NotebookTabChanged>> не перемикав назад
+                nb.select(want)
         changed = key != self._current
         self._current = key
         panel.on_show()
@@ -697,6 +799,8 @@ class CpsApp(DocActions, tk.Tk):
             self._panels[self._current].refresh_state()
         for key, d in self._defs.items():
             cls = d["cls"]
+            if not self.tree.exists(key):
+                continue                      # R151: вкладка розділу-групи (напр. «Мої позиції» в «APRS і позиціях»)
             dim = bool(cls is not None and cls.radio_only and not self.conn.found)
             self.tree.item(key, tags=("grp",) if cls is None else (("dim",) if dim else ()))
 
@@ -717,7 +821,7 @@ class CpsApp(DocActions, tk.Tk):
         self.log_text.config(state="disabled")
 
     def _update_log_toggle(self):
-        self.log_toggle.config(text="Сховати журнал" if self._log_open else "Показати журнал")
+        self.log_toggle.config(text="Журнал ▼" if self._log_open else "Журнал ▲")
 
     def toggle_log(self):
         if self._log_open:
@@ -737,6 +841,8 @@ class CpsApp(DocActions, tk.Tk):
 
     def set_status(self, text, kind="info"):
         self.status_label.config(text=text, foreground=gt.P[STATUS_COLORS.get(kind, "info")])
+        if kind == "err" and not self._log_open and self.settings.get("log_auto_open", True):
+            self.toggle_log()          # R151: журнал схований -- при помилці відкривається сам (подробиці там)
 
     def set_progress(self, value):
         self.progress["value"] = value

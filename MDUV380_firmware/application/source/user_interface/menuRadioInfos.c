@@ -1118,6 +1118,14 @@ static void handleEvent(uiEvent_t *ev)
 					updateScreen(ev, true);
 					updateVoicePrompts(true, false);
 				}
+#if defined(LANGUAGE_BUILD_UKRAINIAN)
+				else
+				{
+					// R151-FWINFO: «Про прошивку» -- останній пункт «Параметрів»: ▼ з останньої сторінки відкриває його,
+					// ▲ з його першої сторінки (або червона) повертає сюди (стек меню).
+					menuFirmwareInfoOpenFromRadioInfos();
+				}
+#endif
 				break;
 
 			case KEY_UP:

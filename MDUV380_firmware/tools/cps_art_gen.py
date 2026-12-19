@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_icon  # noqa: E402
+import menu_grid_icons_data as mgi  # noqa: E402  -- значки плиток головного меню рації (R139-MENUGRID)
 
 ICON_COLOR = (0xC5, 0xCB, 0xD8)       # як ghost_fg у gui_theme.PALETTE (світло-сірий на темному тлі)
 DARK_ICON_COLOR = (0x1A, 0x12, 0x04)  # як dirty_fg
@@ -158,6 +159,55 @@ def ic(c, name, cx, cy, col):
         c.circle(cx + 3.5, cy - 3, 1.4, fill=col)
 
 
+# R151: значки меню CPS -- кольорові плитки, як головне меню рації. Де в рації є такий самий пункт, береться ТОЙ САМИЙ піксельний значок
+# (tools/menu_grid_icons.txt) і той самий колір плитки (menuDisplayMenuList.c, MAIN_MENU_TILES у screen_views.py) -- test_r151cpsui звіряє.
+# Решта розділів (у рації їх у головному меню нема) -- лінійний значок звідси, білий, на своєму кольорі.
+TILE_SIZES = (20, 26, 32, 40)        # 100 % / 125 % / 150 % / 200 %; плитка рації -- 32 px зі значком 24 px з відступом 4
+TILES = {
+    "general": ("radio:settings", 0x8C9BB4), "channels": ("radio:channels", 0x00D23C), "zones": ("radio:zone", 0x00B4FF),
+    "contacts": ("radio:contacts", 0x0055FF), "tglists": ("radio:rxgroups", 0xC87800), "roam": ("radio:roam", 0x00C8E0),
+    "aprs": ("radio:aprs", 0x00D0A0), "rctl": ("radio:rctl", 0xE6001E), "tonereply": ("radio:tone", 0xFF28B4),
+    "satellites": ("radio:satellite", 0xFF2800), "conn": ("radio:radio_info", 0x4B3CFF),
+    "basic": ("idcard", 0x2884FF), "vfo": ("dial", 0x0096D2), "dtmf": ("keypad", 0x0FA596), "csv": ("csv", 0x5A6478),
+    "flash": ("chip", 0x8C50F0), "shot": ("camera", 0x0091B4), "backup": ("box", 0xE69B00), "dmrdb": ("db", 0x5A5AF0),
+    "themes": ("brush", 0xE6468C), "splash": ("image", 0xA04BE6), "melody": ("music", 0xD7820A), "aes": ("key", 0xC83232),
+    "allsettings": ("sliders", 0x5A6478), "poscells": ("pin", 0x00D0A0),
+}
+
+
+def _rgb(v):
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
+
+def draw_tile(key, size):
+    """Плитка size x size: заокруглений квадрат кольору розділу, значок білий. Радіус і відступ значка -- у тих самих частках, що в рації (5/32, 4/32)."""
+    src, col = TILES[key]
+    big = size * SS
+    im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, big - 1, big - 1], radius=big * 5 // 32, fill=_rgb(col) + (255,))
+    inner = big * 24 // 32
+    off = big * 4 // 32
+    if src.startswith("radio:"):
+        data = mgi.ICONS[src[6:]]
+        n = mgi.ICON_SIZE
+        bm = Image.new("L", (n, n), 0)
+        for y in range(n):
+            for x in range(n):
+                if data[y * (n // 8) + x // 8] & (1 << (x & 7)):
+                    bm.putpixel((x, y), 255)
+        bm = bm.resize((inner, inner), Image.NEAREST)
+        im.paste(Image.new("RGBA", (inner, inner), (255, 255, 255, 255)), (off, off), bm)
+    else:
+        pen = _Pen(size)
+        ic(pen, src, BOX / 2, BOX / 2, (255, 255, 255, 255))
+        # лінійний значок на весь квадрат -- стискаємо до поля значка плитки (як 24 з 32 у рації) і товщаємо, щоб не губився поруч із піксельними
+        g = pen.im.resize((inner, inner), Image.LANCZOS)
+        g = Image.alpha_composite(g, g)
+        im.alpha_composite(g, (off, off))
+    return im.resize((size, size), Image.BOX)       # усереднення площі: на 32 px піксельний значок рації лягає піксель у піксель
+
+
 def draw(name, size, color=ICON_COLOR):
     pen = _Pen(size)
     ic(pen, name, BOX / 2, BOX / 2, color + (255,))
@@ -191,6 +241,15 @@ def render():
         lines.append('    %r: {' % n)
         for s in ICON_SIZES:
             lines.append('        %d: %r,' % (s, _b64(draw(n, s, DARK_ICON_COLOR))))
+        lines.append('    },')
+    lines.append('}')
+    lines.append('')
+    lines.append('# R151: кольорові плитки меню розділів (як головне меню рації) -- TILES[ключ розділу][розмір]')
+    lines.append('TILES = {')
+    for k in sorted(TILES):
+        lines.append('    %r: {' % k)
+        for s in TILE_SIZES:
+            lines.append('        %d: %r,' % (s, _b64(draw_tile(k, s))))
         lines.append('    },')
     lines.append('}')
     lines.append('')

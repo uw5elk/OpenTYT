@@ -86,6 +86,7 @@ class Panel(ttk.Frame):
         avail = avail or self.avail_width()
         if avail <= 1:
             return
+        self._flow_update(avail)
         self.on_avail(avail)
         left = self.winfo_rootx()
         for w in self.wrap_labels():
@@ -100,6 +101,12 @@ class Panel(ttk.Frame):
                         w._wrap_map_bound = True
                         w.bind("<Map>", lambda _e: self.after_idle(self.rewrap), add="+")
                 room = avail
+                card = self._flow_card_of(w)
+                if card is not None:
+                    # R151: картка в колонці -- межа переносу -- правий край її колонки, а не всієї панелі
+                    col = max(1, (avail - 24 - 12) // 2)
+                    if self._flow[1].index(card) % 2 == 0:        # ліва колонка; у правій межа -- правий край панелі
+                        room = min(room, 12 + col)
                 nested = self._nested_host(w)
                 if nested is not None:
                     # підпис усередині власної області прокрутки (форма редактора): межа -- видимий правий край ТІЄЇ області, а не всієї панелі
@@ -113,13 +120,135 @@ class Panel(ttk.Frame):
     # --- побудова ---
 
     def header(self, text, hint=None, purpose=None):
-        """Заголовок панелі + необов'язковий пояснювальний рядок. purpose (R33 Q4) -- один рядок «Для чого цей розділ» (не плутати схожі розділи)."""
-        ttk.Label(self, text=text, font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=12, pady=(12, 2))       # R150: більший заголовок
+        """Заголовок панелі + необов'язковий пояснювальний рядок. purpose (R33 Q4) -- один рядок «Для чого цей розділ» (не плутати схожі розділи).
+        R151: пояснення згорнуте -- поруч із заголовком «ⓘ Докладніше» розгортає його (стан спільний для всіх розділів, запам'ятовується),
+        щоб на ноутбуці під заголовком одразу йшли поля, а не абзац тексту."""
+        row = ttk.Frame(self)
+        row.pack(anchor="w", fill="x", padx=12, pady=(10, 2))
+        self.title_label = ttk.Label(row, text=text, font=("Segoe UI", 16, "bold"))
+        self.title_label.pack(side="left")
+        self._about_labels = []
+        self._about_box = ttk.Frame(self)
+        self._about_anchor = ttk.Frame(self)          # місце, куди розгортається пояснення (одразу під заголовком)
+        self._about_anchor.pack(anchor="w", fill="x")
         if purpose:
-            ttk.Label(self, text="Для чого: " + purpose, wraplength=640, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+            lab = ttk.Label(self._about_box, text="Для чого: " + purpose, wraplength=640, justify="left")
+            lab.pack(anchor="w", padx=12, pady=(0, 4))
+            self._about_labels.append(lab)
         if hint:
-            ttk.Label(self, text=hint, wraplength=640, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=12, pady=(0, 6))
+            lab = ttk.Label(self._about_box, text=hint, wraplength=640, justify="left", foreground=gt.P["muted"])
+            lab.pack(anchor="w", padx=12, pady=(0, 6))
+            self._about_labels.append(lab)
+        self.about_toggle = None
+        if self._about_labels:
+            self.about_toggle = ttk.Label(row, text="", foreground=gt.P["accent"], cursor="hand2", font=("Segoe UI", 10, "bold"))
+            self.about_toggle.pack(side="left", padx=(14, 0), pady=(4, 0))
+            self.about_toggle.bind("<Button-1>", lambda _e: self.set_about_open(not about_is_open(self.shell)))
+            self.set_about_open(about_is_open(self.shell), save=False)
         self.make_note()     # причина вимкнення -- одразу під заголовком, а не внизу довгої панелі
+
+    def set_about_open(self, opened, save=True):
+        """Розгорнути / згорнути пояснення розділу. Стан спільний: розгорнув в одному розділі -- розгорнуте й в інших (при їх показі)."""
+        if self.about_toggle is None:
+            return
+        if opened:
+            self._about_box.pack(in_=self._about_anchor, anchor="w", fill="x")
+            self.about_toggle.config(text="▾ Згорнути опис")
+        else:
+            self._about_box.pack_forget()
+            self.about_toggle.config(text="▸ Докладніше")
+        if save:
+            st = getattr(self.shell, "settings", None)
+            if st is not None:
+                st.set("about_open", bool(opened))
+                try:
+                    st.save()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.after_idle(self.rewrap)
+
+    def action_bar(self):
+        """R151: рядок кнопок «Застосувати / Повернути» розділу -- у закріпленому рядку внизу області прокрутки (якщо панель прокручується),
+        інакше просто в панелі. Викликач пакує повернений фрейм сам (fill="x")."""
+        if self._host is None:
+            return ttk.Frame(self)
+        foot = self._host.footer()
+        bar = ttk.Frame(foot)
+        bar._stacked = None
+        foot.bind("<Configure>", lambda _e, b=bar: self._bar_relayout(b), add="+")
+        bar.after_idle(lambda b=bar: self._bar_relayout(b))
+        return bar
+
+    def _bar_relayout(self, bar):
+        """Кнопки закріпленого рядка -- в один ряд, а якщо не вміщаються (вузьке вікно, великий масштаб) -- одна під одною, без обрізання."""
+        try:
+            kids = bar.pack_slaves() if bar._stacked is None else bar._kids
+            if not kids:
+                return
+            if bar._stacked is None:
+                bar._kids = list(kids)
+                bar._orig = {k: {o: v for o, v in k.pack_info().items() if o in ("side", "padx", "pady", "anchor")} for k in kids}
+            need = sum(k.winfo_reqwidth() for k in bar._kids) + 8 * len(bar._kids) + 24
+            stacked = bar.master.winfo_width() < need
+            if stacked == bar._stacked:
+                return
+            bar._stacked = stacked
+            for k in bar._kids:
+                k.pack_forget()
+            for k in bar._kids:
+                if stacked:
+                    k.pack(side="top", anchor="w", pady=2)
+                else:
+                    k.pack(**bar._orig[k])
+        except tk_error():
+            pass
+
+    FLOW_MIN = 980        # від цієї видимої ширини картки flow_cards стають у дві колонки
+
+    def flow_cards(self, *cards):
+        """R151: картки (LabelFrame), що стоять одна під одною, на широкому вікні стають у дві колонки (менше пустого місця праворуч),
+        на вузькому -- як були. Картки мають бути спакованими дітьми панелі, ідучи підряд."""
+        box = ttk.Frame(self)
+        box.pack(before=cards[0], fill="x", padx=12, pady=6)
+        box.columnconfigure(0, weight=1, uniform="flow")
+        box.columnconfigure(1, weight=1, uniform="flow")
+        for c in cards:
+            c.pack_forget()
+        self._flow = (box, list(cards))
+        self._flow_two = None
+        self._flow_set(False)
+        return box
+
+    def _flow_set(self, two):
+        box, cards = self._flow
+        if two == self._flow_two:
+            return
+        self._flow_two = two
+        for c in cards:
+            c.grid_forget()
+        for i, c in enumerate(cards):
+            if two:
+                r, col = divmod(i, 2)
+                c.grid(in_=box, row=r, column=col, sticky="new", padx=(0, 6) if col == 0 else (6, 0), pady=6)
+            else:
+                c.grid(in_=box, row=i, column=0, columnspan=2, sticky="nsew", pady=6)
+            c.lift(box)          # рамку-контейнер створено пізніше за картки -- без цього вона їх закриває
+
+    def _flow_card_of(self, w):
+        """Картка flow_cards, у якій лежить w, -- лише коли картки зараз у двох колонках."""
+        if getattr(self, "_flow", None) is None or not self._flow_two:
+            return None
+        cards = self._flow[1]
+        a = w
+        while a is not None and a is not self:
+            if a in cards:
+                return a
+            a = a.master
+        return None
+
+    def _flow_update(self, avail):
+        if getattr(self, "_flow", None) is not None:
+            self._flow_set(avail >= self.FLOW_MIN)
 
     def make_note(self, parent=None):
         """Рядок із причиною, чому дії вимкнені. Створюється один раз; текст оновлює refresh_state(). Коли причини нема, рядок
@@ -193,11 +322,21 @@ class Panel(ttk.Frame):
 
     def on_show(self):
         """Викликається щоразу, коли розділ обрано в дереві."""
+        if getattr(self, "about_toggle", None) is not None:
+            self.set_about_open(about_is_open(self.shell), save=False)
         if self._doc_stale:
             self._doc_stale = False
             self.on_document_changed()
         self.refresh_state()
         self.after_idle(self.rewrap)
+
+
+def about_is_open(shell):
+    st = getattr(shell, "settings", None)
+    try:
+        return bool(st.get("about_open", False)) if st is not None else False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def tk_error():
@@ -234,6 +373,18 @@ class ScrollFrame(ttk.Frame):
             w.bind("<Leave>", self._unbind_wheel)
         self._seen_req = (0, 0)
         self._poll_id = self.after(200, self._poll_req)
+        # R151: вікно-елемент canvas, поки canvas схований (вкладка, що не на виду), нового розміру не бере й потім не бере його сам --
+        # при показі виставляємо розмір ще раз (через інше значення, інакше Tk вважає, що нічого не змінилось)
+        self.canvas.bind("<Map>", lambda _e: self.after_idle(self._reapply), add="+")
+
+    def footer(self):
+        """R151: закріплений рядок дій під областю прокрутки («Застосувати до документа» тощо): не прокручується й не ховається за журналом."""
+        if getattr(self, "_footer", None) is None:
+            f = ttk.Frame(self)
+            f.pack(side="bottom", fill="x", before=self.canvas)
+            ttk.Separator(f, orient="horizontal").pack(fill="x")
+            self._footer = f
+        return self._footer
 
     def destroy(self):
         try:
@@ -266,6 +417,8 @@ class ScrollFrame(ttk.Frame):
         Чи потрібні смуги, вирішується за ПОВНОЮ областю рамки (а не за полотном, яке саме звужується смугами) -- інакше смуги вмикають одна одну по колу
         (вертикальна звужує полотно -> потрібна горизонтальна -> вона зменшує висоту -> потрібна вертикальна ...)."""
         W, H = self.winfo_width(), self.winfo_height()
+        if getattr(self, "_footer", None) is not None and H > 1:
+            H = max(1, H - max(self._footer.winfo_height(), self._footer.winfo_reqheight()))          # R151: закріплений рядок дій забирає низ області
         rh, rw = self.inner.winfo_reqheight(), self.inner.winfo_reqwidth()
         bw = max(1, self.vbar.winfo_reqwidth())
         bh = max(1, self.hbar.winfo_reqheight())
@@ -309,6 +462,16 @@ class ScrollFrame(ttk.Frame):
                     fn(w)
                 except Exception:  # noqa: BLE001 -- слухач міг належати знищеній панелі
                     pass
+
+    def _reapply(self):
+        try:
+            h = int(float(self.canvas.itemcget(self._win, "height") or 0))
+            if h > 1:
+                self.canvas.itemconfigure(self._win, height=h + 1)
+                self.canvas.itemconfigure(self._win, height=h)
+            self._fit()
+        except tk_error():
+            pass
 
     def refit(self):
         try:

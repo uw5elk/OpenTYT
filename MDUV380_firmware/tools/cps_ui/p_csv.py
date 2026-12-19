@@ -65,6 +65,7 @@ class CsvPanel(Panel):
         self.csv_decimal_var = tk.StringVar(value=self.CSV_DECIMAL_CHOICES[0])
         self.csv_decimal_box = ttk.Combobox(opt, textvariable=self.csv_decimal_var, values=self.CSV_DECIMAL_CHOICES, state="readonly", width=14)
         self.csv_decimal_box.pack(side="left", pady=8)
+        self.flow_cards(ex, im, oc, opt)        # R151: на широкому вікні -- дві колонки
         self.on_document_changed()
 
     def on_document_changed(self):

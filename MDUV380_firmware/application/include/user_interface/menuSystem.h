@@ -582,6 +582,7 @@ menuStatus_t menuDisplayMenuList(uiEvent_t *event, bool isFirstRun);
 menuStatus_t menuRadioInfos(uiEvent_t *event, bool isFirstRun);
 
 menuStatus_t menuFirmwareInfoScreen(uiEvent_t *event, bool isFirstRun);
+void menuFirmwareInfoOpenFromRadioInfos(void);   // R151-FWINFO: «Про прошивку» як останній пункт «Параметрів» (UA збірка)
 menuStatus_t menuNumericalEntry(uiEvent_t *event, bool isFirstRun);
 menuStatus_t menuTxScreen(uiEvent_t *event, bool isFirstRun);
 menuStatus_t menuRSSIScreen(uiEvent_t *event, bool isFirstRun);

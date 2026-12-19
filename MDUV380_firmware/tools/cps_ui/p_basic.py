@@ -75,7 +75,7 @@ class BasicInfoPanel(Panel):
         self.sum_status.pack(anchor="w", padx=8, pady=(6, 2))
         self.sum_counts = ttk.Label(self.sum_box, text="", wraplength=600, justify="left", foreground=gt.P["muted"])
         self.sum_counts.pack(anchor="w", padx=8, pady=(0, 6))
-        bar = ttk.Frame(self)
+        bar = self.action_bar()
         bar.pack(fill="x", padx=12, pady=6)
         self.apply_button = ttk.Button(bar, text="Застосувати до документа", command=self._on_apply)
         self.apply_button.pack(side="left")

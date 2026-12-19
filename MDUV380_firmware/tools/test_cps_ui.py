@@ -32,9 +32,8 @@ EXPECTED = [
     ("contacts", "Контакти", "grp_data"),
     ("tglists", "Списки прийому", "grp_data"),
     ("dtmf", "DTMF-контакти", "grp_data"),
-    ("poscells", "Позиції", "grp_data"),   # R132-POSCELLS
-    ("aprs", "APRS", "grp_data"),
-    ("rctl", "Віддалене керування (RCTL)", "grp_data"),
+    ("aprs", "APRS і позиції", "grp_data"),     # R151: «Позиції» (R132) -- вкладка цього розділу
+    ("rctl", "Віддалене керування", "grp_data"),      # R151: коротший підпис у меню (заголовок розділу -- повний)
     ("tonereply", "Тон-відгук", "grp_data"),
     ("csv", "CSV", "grp_data"),
     ("grp_service", "Сервіс", ""),
@@ -48,7 +47,7 @@ EXPECTED = [
     ("splash", "Заставка", "grp_service"),
     ("melody", "Мелодія вмикання", "grp_service"),
     ("aes", "AES-ключі", "grp_service"),
-    ("allsettings", "Усі налаштування (custom-data)", "grp_service"),
+    ("allsettings", "Усі налаштування", "grp_service"),
 ]
 
 
@@ -121,7 +120,7 @@ def test_gui():
                 check(tree.parent(key) == parent, "дерево: %s лежить у %r" % (key, parent))
         all_items = list(tree.get_children()) + [c for g in tree.get_children() for c in tree.get_children(g)]
         check(len(all_items) == len(EXPECTED), "дерево: рівно %d пунктів (є %d)" % (len(EXPECTED), len(all_items)))
-        check(sum(len(s[2]) for s in SECTIONS) == 25, "SECTIONS: 25 панелей (R132: +Позиції, R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
+        check(sum(len(s[2]) for s in SECTIONS) == 24 and "poscells" in app._defs, "SECTIONS: 24 пункти меню + вкладка «Позиції» (R151: «Позиції» -- вкладка «APRS і позицій»; R132: +Позиції, R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
 
         # --- стан 1: рації нема ---
         app.conn.mark_absent()
@@ -133,7 +132,7 @@ def test_gui():
             check(app.current_key == want, "вибір %s відкрив розділ %s (є %s)" % (key, want, app.current_key))
             panel = app.get_panel(want)
             check(panel.winfo_exists() and panel.winfo_ismapped(), "панель %s видима" % want)
-            others = [k for k in app._hosts if k != want and app._hosts[k].winfo_ismapped()]
+            others = [k for k in app._hosts if k != want and app._hosts[k] is not app._hosts[want] and app._hosts[k].winfo_ismapped()]
             check(not others, "відкрита лише одна панель, а видно ще %s" % others)
         # дії, що потребують рації, вимкнені з поясненням
         for key in ("shot", "backup", "aes"):      # R75: rctl -- тепер панель документа, власних кнопок рації нема
@@ -386,6 +385,9 @@ def test_gui():
         app3.geometry("1000x700")
         _spin(app3)
         check(app3.current_key == "conn", "зіпсовані налаштування: стандартний розділ")
+        check(not app3._log_open, "R151: журнал за замовчуванням схований (останнє повідомлення -- у рядку стану)")
+        app3.toggle_log()
+        _spin(app3)
         lh3 = app3.vpane.winfo_height() - app3.vpane.sashpos(0)
         check(60 <= lh3 <= 150 and lh3 < 0.25 * app3.winfo_height(), "Q3.1: типова висота журналу низька: %d з %d" % (lh3, app3.winfo_height()))
         check(app3.log_text.cget("height") == 4, "Q3.1: журнал на 4 рядки")

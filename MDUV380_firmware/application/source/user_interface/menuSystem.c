@@ -746,7 +746,7 @@ const menuItemNewData_t mainMenuItems[] =
 	{   4, MENU_RSSI_SCREEN     },
 #endif
 #if !defined(LANGUAGE_BUILD_UKRAINIAN)
-	// R91A (форк): в українській збірці «Про прошивку» переїхало в «Налаштування» (останній пункт, див. optionsMenuItems[]). З головного меню сховано БЕЗ зсуву номерів:
+	// R91A/R151 (форк): в українській збірці «Про прошивку» -- останній пункт «Параметрів» (menuRadioInfos.c). З головного меню сховано БЕЗ зсуву номерів:
 	// швидкі клавіші меню зберігають ID меню (MENU_FIRMWARE_INFO), а не позицію пункту -- стара прив'язка відкриє той самий екран.
 	{   8, MENU_FIRMWARE_INFO   },
 #endif
@@ -854,10 +854,8 @@ static const menuItemNewData_t optionsMenuItems[] =
 	// тож лишається тут, в Options, на відміну від самої дії "Remote control" вище.
 	{ (int)(offsetof(stringsTable_t, rctl_config) / LANGUAGE_TEXTS_LENGTH), MENU_RCTL_CONFIG },
 #endif
-#if defined(LANGUAGE_BUILD_UKRAINIAN)
-	// R91A (форк): «Про прошивку» -- ОСТАННІЙ пункт «Налаштувань» (наявні не зсуваються; 8 -- той самий рядок мовної таблиці, що й у головному меню, з голосовою підказкою).
-	{   8, MENU_FIRMWARE_INFO   },
-#endif
+	// R151-FWINFO (форк): «Про прошивку» в українській збірці -- останній пункт «Параметрів» (menuRadioInfos.c: ▼ з останньої сторінки), не тут.
+	// Швидкі клавіші зберігають ID меню (MENU_FIRMWARE_INFO) -- стара прив'язка відкриває той самий екран.
 };
 
 const menuItemsList_t menuDataOptions =

@@ -164,10 +164,10 @@ def test_ui():
     try:
         app.update()
         # бічна панель: логотип, значки розділів, кнопки документа внизу
-        check(app._logo is not None and app.docbtn["open_radio"].winfo_toplevel() is app, "У1: логотип у бічній панелі")
+        check(app._logo is not None and app.docbtn["open_radio"].winfo_toplevel() is app, "У1: логотип у верхній панелі")
         check(all(app.tree.item(k, "image") for k in cps_art.SECTION_ICONS if app.tree.exists(k)), "У2: у кожного розділу є значок")
-        check(str(app.docbtn["open_radio"].master) == str(app._docbtn_row) and str(app._docbtn_row.master) == str(app.left),
-              "У3: кнопки документа -- у бічній панелі")
+        check(str(app.docbtn["open_radio"].master) == str(app._docbtn_row) and str(app._docbtn_row.master) == str(app.topbar),
+              "У3: кнопки документа -- у верхній панелі (R151)")
         # годинник: кнопка є і без рації вимкнена
         app.show("conn")
         app.update()

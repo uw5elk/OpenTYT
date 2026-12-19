@@ -549,7 +549,7 @@ def test_gui():
         ap.restore_link.event_generate("<Button-1>")
         t36.spin(app, 0.3)
         check(app._current == "backup", "B4: клацання по посиланню відкриває розділ «Бекап і відновлення»")
-        hdrs = [w.cget("text") for w in ap.winfo_children() if w.winfo_class() == "TLabel"]
+        hdrs = [ap.title_label.cget("text")] + [w.cget("text") for w in ap.winfo_children() if w.winfo_class() == "TLabel"]   # R151: заголовок -- у рядку з «Докладніше»
         check(any("Усі налаштування (область custom-data, у тому числі теми)" in h for h in hdrs), "C1: у заголовку розділу повна назва: %r" % hdrs[:2])
         check(ap.apply_btn.cget("text") == "Записати вибрані блоки в рацію", "C1: «Усі налаштування» -- «Записати вибрані блоки в рацію»")
         check(app.get_panel("themes").write_btn.cget("text") == "Записати теми в рацію", "C1: «Теми» -- «Записати теми в рацію»")

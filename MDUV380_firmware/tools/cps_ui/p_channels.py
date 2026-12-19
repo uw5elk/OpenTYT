@@ -108,7 +108,7 @@ class ChannelsPanel(EditorPanel):
         """Вузька форма (< 470 px): підпис над полем, а не ліворуч від нього; довгий підказковий текст переноситься по ширині."""
         if not getattr(self, "_rows", None):
             return
-        narrow = form_width < 420
+        narrow = form_width < max(420, self._wide_need())   # R151: і коли підпис ліворуч лишає полю менше, ніж треба найдовшому значенню (великий масштаб)
         self._hint.config(wraplength=max(180, form_width - 40))
         self._aes_hint.config(wraplength=max(180, form_width - 60))
         if narrow == self._narrow:
@@ -125,6 +125,21 @@ class ChannelsPanel(EditorPanel):
                 lab.config(width=30)
                 lab.pack(side="left")
                 w.pack(side="left")
+
+    def _wide_need(self):
+        """Ширина форми, потрібна для підпису ліворуч (30 знаків) і поля, у яке влазить найдовше значення списку (напр. «0 -- без шифрування»)."""
+        try:
+            import tkinter.font as tkfont
+            f = tkfont.nametofont("TkDefaultFont")
+            longest = 0
+            for _lab, w in self._rows:
+                if isinstance(w, ttk.Combobox):
+                    vals = [str(v) for v in (w.cget("values") or ())]
+                    if vals:
+                        longest = max(longest, max(f.measure(v) for v in vals))
+            return f.measure("0") * 30 + longest + 60
+        except Exception:  # noqa: BLE001
+            return 0
 
     def _make_widget(self, parent, ftype, var, col, sep):
         if ftype == "type":

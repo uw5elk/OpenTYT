@@ -64,7 +64,7 @@ class GeneralPanel(Panel):
                                        "перезавантажує сам). Швидкість 0 заборонена: прошивка ділила б на нуль."),
                   wraplength=560, justify="left", foreground=gt.P["muted"]).pack(anchor="w", padx=8, pady=(0, 6))
 
-        bar = ttk.Frame(self)
+        bar = self.action_bar()
         bar.pack(fill="x", padx=12, pady=6)
         self.apply_button = ttk.Button(bar, text="Застосувати до документа", command=self._on_apply)
         self.apply_button.pack(side="left")

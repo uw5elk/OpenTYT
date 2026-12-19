@@ -65,12 +65,27 @@ static void updateScreen(bool playVP);
 static void handleEvent(uiEvent_t *ev);
 static int displayMode = FIRMWARE_INFO_BUILD_DETAILS;
 static uint32_t menuFirmwareInfoNextUpdateTime;
+// R151-FWINFO: відкрито з «Параметрів» (▼ з останньої сторінки) -- ▲ з першої сторінки повертає туди;
+// відпускання ▼, яким відкрили, не гортає сторінку.
+static bool fromRadioInfosPending = false;
+static bool fromRadioInfos = false;
+static bool skipDownRelease = false;
+
+void menuFirmwareInfoOpenFromRadioInfos(void)
+{
+	fromRadioInfosPending = true;
+	displayMode = FIRMWARE_INFO_BUILD_DETAILS;
+	menuSystemPushNewMenu(MENU_FIRMWARE_INFO);
+}
 static bool blink = false;
 
 menuStatus_t menuFirmwareInfoScreen(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{
+		fromRadioInfos = fromRadioInfosPending;
+		skipDownRelease = fromRadioInfosPending;
+		fromRadioInfosPending = false;
 		menuDataGlobal.numItems = 0;
 		updateScreen(isFirstRun);
 	}
@@ -128,6 +143,7 @@ static void handleEvent(uiEvent_t *ev)
 		switch(ev->keys.key)
 		{
 			case KEY_RED:
+				fromRadioInfos = false;
 				menuSystemPopPreviousMenu();
 				return;
 				break;
@@ -136,10 +152,17 @@ static void handleEvent(uiEvent_t *ev)
 			case KEY_LEFT:   // R140: валкодер гортає сторінки, як ▲/▼
 #endif
 			case KEY_UP:
+				skipDownRelease = false;
 				if (displayMode > FIRMWARE_INFO_BUILD_DETAILS)
 				{
 					displayMode--;
 					updateScreen(true);
+				}
+				else if (fromRadioInfos)
+				{
+					fromRadioInfos = false;   // R151-FWINFO: назад на останню сторінку «Параметрів»
+					menuSystemPopPreviousMenu();
+					return;
 				}
 				break;
 
@@ -147,6 +170,12 @@ static void handleEvent(uiEvent_t *ev)
 			case KEY_RIGHT:
 #endif
 			case KEY_DOWN:
+				if (skipDownRelease && (ev->keys.key == KEY_DOWN))
+				{
+					skipDownRelease = false;   // R151-FWINFO: це відпускання ▼, яким «Про прошивку» відкрили з «Параметрів»
+					break;
+				}
+				skipDownRelease = false;
 				if (displayMode < maxCreditsPages)
 				{
 					displayMode++;

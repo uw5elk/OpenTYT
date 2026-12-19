@@ -294,15 +294,19 @@ def t_bar_rows():
                 app.conn.state, app.conn.port = state, ("COM12" if state == "found" else None)
                 app._refresh_all()
                 lp.spin(app, 0.2)
-                # R150: кнопки документа -- унизу бічної панелі, по одній у рядку (5 рядків)
-                ys = sorted(set(b.winfo_y() for b in app.docbtn.values()))
-                check(len(ys) <= 5, "R76B [%s, %s]: кнопки панелі документа в %d рядках (має бути не більше 5): %r; ширина бічної панелі %d" % (fs.label(sc), state, len(ys), ys, app._docbtn_row.winfo_width()))
-                row_w = app._docbtn_row.winfo_width()
-                over = [k for k, b in app.docbtn.items() if b.winfo_x() < 0 or b.winfo_x() + b.winfo_width() > row_w]
-                check(not over, "R76B [%s, %s]: кнопки виходять за бічну панель: %r" % (fs.label(sc), state, over))
-                check(app.docbar_radio.winfo_rooty() < app._docbtn_row.winfo_rooty(), "R76B [%s, %s]: стан рації над кнопками" % (fs.label(sc), state))
-                check(app._docbtn_row.winfo_height() <= 5 * max(b.winfo_height() for b in app.docbtn.values()) + 48,
-                      "R76B [%s, %s]: висота блока кнопок %d" % (fs.label(sc), state, app._docbtn_row.winfo_height()))
+                # R151: кнопки документа -- у верхній панелі, в один ряд; стан рації праворуч від них, нічого не виходить за край вікна
+                ys = sorted(set(b.winfo_rooty() for b in app.docbtn.values()))
+                check(len(ys) == 1, "R76B [%s, %s]: кнопки панелі документа в %d рядах (має бути один): %r" % (fs.label(sc), state, len(ys), ys))
+                right = app.winfo_rootx() + app.winfo_width()
+                over = [k for k, b in app.docbtn.items() if b.winfo_rootx() < app.winfo_rootx() or b.winfo_rootx() + b.winfo_width() > right]
+                check(not over, "R76B [%s, %s]: кнопки виходять за вікно: %r" % (fs.label(sc), state, over))
+                last = max(b.winfo_rootx() + b.winfo_width() for b in app.docbtn.values())
+                r = app.docbar_radio
+                check(r.winfo_rootx() >= last and r.winfo_rootx() + r.winfo_width() <= right, "R76B [%s, %s]: стан рації праворуч від кнопок і у вікні" % (fs.label(sc), state))
+                cut = [(k, b.winfo_width(), b.winfo_reqwidth()) for k, b in app.docbtn.items() if b.winfo_width() < b.winfo_reqwidth() - 2]
+                check(not cut, "R76B [%s, %s]: кнопки не обрізані: %r; стан рації %r (%d px), компактно %r, коротко %r, назва %r" % (
+                    fs.label(sc), state, cut, app.docbar_radio.cget("text"), app.docbar_radio.winfo_width(), app._side_compact, app._radio_short,
+                    bool(app._top_title.winfo_manager())))
         finally:
             app.destroy()
 

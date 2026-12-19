@@ -102,7 +102,8 @@ def t_tk():
                     check(nxt.winfo_x() >= r.winfo_x() + r.winfo_width(), "R79 [%s, %s]: кнопка x=%d налізає на підпис стану (x=%d, w=%d)" % (lab, state, nxt.winfo_x(), r.winfo_x(), r.winfo_width()))
                 import tkinter.font as tkfont
                 ys = sorted(set(b.winfo_y() for b in app.docbtn.values()))
-                check(len(ys) <= 5, "R79B [%s, %s]: кнопки панелі документа в %d рядках (має бути не більше 5, R150 -- у бічній панелі): %r; ширина %d" % (lab, state, len(ys), ys, app._docbtn_row.winfo_width()))
+                check(len(ys) == 1, "R79B [%s, %s]: кнопки панелі документа в %d рядах (R151 -- один ряд у верхній панелі): %r; ширина %d" % (lab, state, len(ys), ys, app._docbtn_row.winfo_width()))
+                check(r.winfo_rootx() >= max(b.winfo_rootx() + b.winfo_width() for b in app.docbtn.values()), "R79B [%s, %s]: стан рації не налізає на кнопки" % (lab, state))
                 need = tkfont.Font(root=app, font=r.cget("font")).measure(r.cget("text"))
                 check(r.winfo_width() >= need, "R79 [%s, %s]: підпис стану обрізано (ширина %d < текст %d)" % (lab, state, r.winfo_width(), need))
             # 2. жовтогарячий рядок
@@ -143,6 +144,9 @@ def t_tk():
             app.geometry("1100x760")
             lp.spin(app, 0.4)
             pl, pt = app.pane_log, app.pane_tree
+            if not app._log_open:
+                app.toggle_log()           # R151: журнал за замовчуванням схований -- межі перевіряємо з відкритим
+                lp.spin(app, 0.3)
             pl.set(0)
             lp.spin(app, 0.2)
             check(pl.position() >= 160, "R79 [%s]: журнал підняли до верху -- верхня частина %d px (має лишитись >= 160)" % (lab, pl.position()))

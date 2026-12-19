@@ -74,7 +74,7 @@ class RctlPanel(Panel):
             wraplength=600, justify="left", foreground=gt.P["muted"],
         ).pack(anchor="w", padx=12, pady=(0, 0))
 
-        btn_row = ttk.Frame(self)
+        btn_row = self.action_bar()
         btn_row.pack(fill="x", padx=12, pady=6)
         self.apply_btn = ttk.Button(btn_row, text="Застосувати до документа", command=self._on_apply)
         self.apply_btn.pack(side="left")

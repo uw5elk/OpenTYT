@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """R91A (хост, без заліза): переноси меню української збірки. Перевіряє ПРЕПРОЦЕСОВАНИЙ код (gcc -E) і вихідні тексти; екрани малюються лише на залізі.
   1  головне меню: «Про прошивку» (MENU_FIRMWARE_INFO) у UA-конфігураціях сховано, порядок решти -- як до R91A; у НЕ-UA конфігураціях таблиці без змін;
-  2  «Налаштування»: MENU_FIRMWARE_INFO -- ОСТАННІЙ пункт, MENU_THEME прибрано, порядок решти -- як до R91A (UA); НЕ-UA без змін;
+  2  «Налаштування»: MENU_THEME прибрано, MENU_FIRMWARE_INFO теж (R151: тепер у «Параметрах»), порядок решти -- як до R91A (UA); НЕ-UA без змін;
   3  «Дисплей»: enum -- старі пункти на тих самих номерах (швидкі клавіші), DISPLAY_THEME_OPTIONS -- ПІСЛЯ них; у списку видимих «Гучності» нема, «Опції теми» останні;
   4  «Гучність» завжди On: макрос SETTINGS_VISUAL_VOLUME_EFFECTIVE() = true (UA) / біт (не-UA), єдине читання BIT_VISUAL_VOLUME у applicationMain.c йде через нього;
      збережений біт не переписується (меню його не змінює: пункт не видно);
@@ -73,7 +73,8 @@ def good_ua_main(new, old=OLD_MAIN_UA):
 
 
 def good_ua_opt(new, old=OLD_OPT_UA):
-    return new[-1:] == ["MENU_FIRMWARE_INFO"] and "MENU_THEME" not in new and new[:-1] == [x for x in old if x != "MENU_THEME"]
+    # R151-FWINFO: «Про прошивку» переїхало з «Налаштувань» у «Параметри» (test_r151fwinfo.py); тут його вже нема
+    return "MENU_FIRMWARE_INFO" not in new and "MENU_THEME" not in new and new == [x for x in old if x not in ("MENU_THEME", "MENU_FIRMWARE_INFO")]
 
 
 def display_enum(t):
@@ -124,13 +125,13 @@ def main():
             continue
         main_l, opt_l = table(t, "mainMenuItems"), table(t, "optionsMenuItems")
         check(good_ua_main(main_l), "%s: «Про прошивку» зник з головного меню, решта -- у старому порядку" % name)
-        check(good_ua_opt(opt_l), "%s: «Про прошивку» останній у «Налаштуваннях», «Опцій теми» там нема, решта -- у старому порядку" % name)
+        check(good_ua_opt(opt_l), "%s: «Про прошивку» й «Опцій теми» в «Налаштуваннях» нема (R151: «Про прошивку» -- у «Параметрах»), решта -- у старому порядку" % name)
         check(main_l.index("MENU_OPTIONS") == OLD_MAIN_UA.index("MENU_OPTIONS") - 1, "%s: «Налаштування» стоять там само (мінус прибраний пункт)" % name)
         # мутанти
         check(not good_ua_main(main_l + ["MENU_FIRMWARE_INFO"]), "мутант: пункт лишився в головному меню -- ловиться")
-        check(not good_ua_opt(opt_l[:-1]), "мутант: пункт не доданий у «Налаштування» -- ловиться")
-        check(not good_ua_opt(["MENU_FIRMWARE_INFO"] + opt_l[:-1]), "мутант: пункт доданий НЕ останнім -- ловиться")
-        check(not good_ua_opt(opt_l[:-1] + ["MENU_THEME", "MENU_FIRMWARE_INFO"]), "мутант: «Опції теми» лишились у «Налаштуваннях» -- ловиться")
+        check(not good_ua_opt(opt_l + ["MENU_FIRMWARE_INFO"]), "мутант: «Про прошивку» лишилось у «Налаштуваннях» -- ловиться")
+        check(not good_ua_opt(opt_l[:-1]), "мутант: зник інший пункт «Налаштувань» -- ловиться")
+        check(not good_ua_opt(opt_l + ["MENU_THEME"]), "мутант: «Опції теми» лишились у «Налаштуваннях» -- ловиться")
     for name, old_m, old_o in (("AES0", OLD_MAIN_NONUA, OLD_OPT_NONUA),):
         t = pp(incs, cf[name], "application/source/user_interface/menuSystem.c")
         check(table(t, "mainMenuItems") == old_m and table(t, "optionsMenuItems") == old_o, "%s (не-UA): таблиці меню без змін" % name)

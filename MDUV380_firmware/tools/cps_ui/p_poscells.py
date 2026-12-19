@@ -59,7 +59,7 @@ class PosCellsPanel(Panel):
             self.radios.append(r)
         self.none_radio = ttk.Radiobutton(self, text="Активної немає", variable=self.active_var, value=-1, command=self._validate)
         self.none_radio.pack(anchor="w", padx=12, pady=(4, 0))
-        btn = ttk.Frame(self)
+        btn = self.action_bar()
         btn.pack(fill="x", padx=12, pady=6)
         self.apply_btn = ttk.Button(btn, text="Застосувати до документа", command=self._on_apply)
         self.apply_btn.pack(side="left")
