@@ -362,9 +362,9 @@ _D_HC = {
 # R150-VIVID: «Яскрава» -- ТІ САМІ значення, що themeDefaults у прошивці з ENABLE_VIVID_THEME (звіряє test_r28.py). Ніч: темно-синє тло,
 # шапка темно-синьою смугою з жовтим текстом, кожен елемент своїм насиченим кольором (за темою власника з фото), текст не нижче 7:1. День: біле тло.
 _N_VIVID = {
-    "FG_DEFAULT": 0xFFFFFF, "BG": 0x000010, "FG_DECORATION": 0x00C8FF, "FG_TEXT_INPUT": 0xFFFFFF,
-    "FG_SPLASHSCREEN": 0xFFFF00, "BG_SPLASHSCREEN": 0x000010, "FG_NOTIFICATION": 0x00E5FF, "FG_WARNING_NOTIFICATION": 0xFFB000,
-    "FG_ERROR_NOTIFICATION": 0xFF6A6A, "BG_NOTIFICATION": 0x000010, "FG_MENU_NAME": 0xFFFF00, "BG_MENU_NAME": 0x0C0C70,
+    "FG_DEFAULT": 0xFFFFFF, "BG": 0x000000, "FG_DECORATION": 0x00C8FF, "FG_TEXT_INPUT": 0xFFFFFF,
+    "FG_SPLASHSCREEN": 0xFFFF00, "BG_SPLASHSCREEN": 0x000000, "FG_NOTIFICATION": 0x00E5FF, "FG_WARNING_NOTIFICATION": 0xFFB000,
+    "FG_ERROR_NOTIFICATION": 0xFF6A6A, "BG_NOTIFICATION": 0x000000, "FG_MENU_NAME": 0xFFFF00, "BG_MENU_NAME": 0x0C0C70,
     "FG_MENU_ITEM": 0xFFFFFF, "BG_MENU_ITEM_SELECTED": 0xFFFF00, "FG_OPTIONS_VALUE": 0x00E5FF, "FG_HEADER_TEXT": 0xFFFF00,
     "BG_HEADER_TEXT": 0x08084C, "FG_RSSI_BAR": 0x30FF30, "FG_RSSI_BAR_S9P": 0xFF3030, "FG_CHANNEL_NAME": 0xFFFF00,
     "FG_CHANNEL_CONTACT": 0x00E5FF, "FG_CHANNEL_CONTACT_INFO": 0xFFA040, "FG_ZONE_NAME": 0xD0D0FF, "FG_RX_FREQ": 0x40FF40,
@@ -391,7 +391,7 @@ READY_SETS = {
     "night_hc": ("Ніч: високий контраст", ("night",),
                  "чисто чорне тло, яскравий білий/жовтий/блакитний текст; не нижче 7:1", HIGH_MIN, _from_roles(_N_HC)),
     "night_vivid": ("Ніч: яскрава (OpenTYT)", ("night",),
-                    "темне синє тло, жовта шапка й назва каналу, блакитна TG, зелена RX, червона TX; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_N_VIVID)),
+                    "чорне тло, жовта шапка й назва каналу, блакитна TG, зелена RX, червона TX; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_N_VIVID)),
     "day_vivid": ("День: яскрава (OpenTYT)", ("day",),
                   "біле тло, темні насичені сині, зелені, червоні й бірюзові кольори; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_D_VIVID)),
     "day_hc": ("День: високий контраст на сонці", ("day",),

@@ -1566,7 +1566,7 @@ void themeInitToDefaultValues(DayTime_t daytime, bool invert)
 #if defined(ENABLE_VIVID_THEME) && defined(LANGUAGE_BUILD_UKRAINIAN)
 	// R150-VIVID (ENABLE_VIVID_THEME): яскраві контрастні типові теми для української збірки (власник: після «Скинути тему» кольори R19 Е8 бляклі;
 	// приглушені варіанти з одним акцентом відкинув -- «втратимо контрастність»). Дисплей рації сильно висвітлює середні тони, тому кожен важливий
-	// елемент -- своїм чистим насиченим кольором, як у власній темі власника з фото: ніч -- майже чорне синє тло, шапка й заголовки меню темно-синьою
+	// елемент -- своїм чистим насиченим кольором, як у власній темі власника з фото: ніч -- чисто чорне тло (власник: «майже не треба»), шапка й заголовки меню темно-синьою
 	// смугою з жовтим текстом, назва каналу жовта, TG блакитна, абонент помаранчевий, RX зелена, TX червона, значення блакитні, виділення жовте.
 	// День -- біле тло з темними насиченими відповідниками. Кожна текстова пара не нижча за 7:1 після квантування в RGB565 (tools/test_r28.py).
 	// Діє лише на типові значення й «Скинути тему»; збережену в флеші тему користувача не чіпає.
@@ -1610,15 +1610,15 @@ void themeInitToDefaultValues(DayTime_t daytime, bool invert)
 		[NIGHT] =
 		{
 			[THEME_ITEM_FG_DEFAULT]                = 0xFFFFFFU, // Звичайний текст
-			[THEME_ITEM_BG]                        = 0x000010U, // Тло екрана
+			[THEME_ITEM_BG]                        = 0x000000U, // Тло екрана
 			[THEME_ITEM_FG_DECORATION]             = 0x00C8FFU, // Рамки й роздільники
 			[THEME_ITEM_FG_TEXT_INPUT]             = 0xFFFFFFU, // Введення тексту
 			[THEME_ITEM_FG_SPLASHSCREEN]           = 0xFFFF00U, // Заставка: текст
-			[THEME_ITEM_BG_SPLASHSCREEN]           = 0x000010U, // Заставка: тло
+			[THEME_ITEM_BG_SPLASHSCREEN]           = 0x000000U, // Заставка: тло
 			[THEME_ITEM_FG_NOTIFICATION]           = 0x00E5FFU, // Сповіщення: текст
 			[THEME_ITEM_FG_WARNING_NOTIFICATION]   = 0xFFB000U, // Попередження
 			[THEME_ITEM_FG_ERROR_NOTIFICATION]     = 0xFF6A6AU, // Помилка
-			[THEME_ITEM_BG_NOTIFICATION]           = 0x000010U, // Сповіщення: тло
+			[THEME_ITEM_BG_NOTIFICATION]           = 0x000000U, // Сповіщення: тло
 			[THEME_ITEM_FG_MENU_NAME]              = 0xFFFF00U, // Заголовок меню: текст
 			[THEME_ITEM_BG_MENU_NAME]              = 0x0C0C70U, // Заголовок меню: тло
 			[THEME_ITEM_FG_MENU_ITEM]              = 0xFFFFFFU, // Пункти меню
