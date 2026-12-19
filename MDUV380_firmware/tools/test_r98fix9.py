@@ -301,6 +301,8 @@ app = t54.new_app(None)
 app.apply_min_size()
 app.geometry("1100x760")
 lp.spin(app, 0.5)
+if not app._log_open:
+    app.toggle_log(); lp.spin(app, 0.3)   # R151: журнал за замовчуванням схований -- межу перевіряємо з відкритим
 labels = []
 stack = [app]
 while stack:

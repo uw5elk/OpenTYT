@@ -16,6 +16,9 @@ from .panel import HINT_NO_DOC, Panel
 
 
 INTRO_LABELS = ["Гасло", "Картинка"]
+# R151: підпис у рамці «LabelFrame» має відступ ~14 px з кожного боку (рамка + padx=8): межа переносу = ширина рамки мінус 2x14 і запас,
+# інакше в шрифті, де рядок заповнює межу до пікселя, кінець рядка обрізається (CI, test_r50fix S5 на 760x520)
+WRAP_IN_BOX = 36
 INTRO_NOTE = ("«Картинка» -- прошивка показує картинку з кодплага (її цим розділом не змінюємо), а якщо картинки нема -- гасло. "
               "«Гасло» -- в українській збірці при вмиканні на екрані лише гасло (за кодом uiSplashScreen.c); рядки Talker Alias вище на екран НЕ малюються.")
 TA_NOTE = ("Рядки 1+2 склеюються, в ефір іде лише перші 27 символів; на екран в українській збірці не виходять; передаються лише на каналах "
@@ -58,7 +61,7 @@ class BasicInfoPanel(Panel):
             self.entries[key] = e
             self.infos[key] = info
             self.vars[key].trace_add("write", lambda *_: self._validate())
-        self.ta_label = gd.autowrap(ttk.Label(self.box, text=TA_NOTE, foreground=gt.P["muted"], wraplength=560, justify="left"), self.box, margin=24)
+        self.ta_label = gd.autowrap(ttk.Label(self.box, text=TA_NOTE, foreground=gt.P["muted"], wraplength=560, justify="left"), self.box, margin=WRAP_IN_BOX)
         self.ta_label.pack(anchor="w", padx=8, pady=(0, 4))
         f = ttk.Frame(self.box)
         f.pack(fill="x", padx=8, pady=3)
@@ -66,7 +69,7 @@ class BasicInfoPanel(Panel):
         self.intro_box = ttk.Combobox(f, textvariable=self.intro_var, values=INTRO_LABELS, state="readonly", width=22)
         self.intro_box.pack(anchor="w")
         self.intro_box.bind("<<ComboboxSelected>>", lambda _e: self._validate())
-        self.intro_label = gd.autowrap(ttk.Label(self.box, text=INTRO_NOTE, foreground=gt.P["muted"], wraplength=560, justify="left"), self.box, margin=24)
+        self.intro_label = gd.autowrap(ttk.Label(self.box, text=INTRO_NOTE, foreground=gt.P["muted"], wraplength=560, justify="left"), self.box, margin=WRAP_IN_BOX)
         self.intro_label.pack(anchor="w", padx=8, pady=(2, 6))
         # R33 Q2: підсумок кодплага (раніше його показував «Перегляд кодплага», чиї таблиці дублювали окремі розділи)
         self.sum_box = ttk.LabelFrame(self, text="Склад кодплага")
