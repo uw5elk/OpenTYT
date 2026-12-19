@@ -29,6 +29,9 @@
 #include "dmr_codec/codec.h"
 #include "functions/voicePrompts.h"
 #include <string.h>
+#if defined(SFR_TEST)
+#include "functions/sfr_test.h"
+#endif
 
 static const uint8_t ambebuffer_decode_init[] = { 0xb0, 0x18, 0x00, 0x00, 0x7a, 0x15, 0x00, 0x00, 0x7a, 0x15, 0x00, 0x00, 0x60, 0x11, 0x00, 0x00,
 												  0x53, 0x28, 0x00, 0x00, 0xa4, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1157,6 +1160,78 @@ void initFrame(uint8_t *indata, uint16_t bitbufferDecode[49])
 		bitbufferDecode[outPos--] = (uint16_t)tmpFrame[0][i];
 	}
 }
+
+#if defined(SFR_TEST)
+// SFR-TEST: скільки біт даних виправив код Голея (23,12) у словах C0 і C1 одного кадру AMBE (9 байт).
+// Та сама розкладка й скремблювання, що в initFrame(); лічба -- як errs / errs2 у mbelib. Кадр не змінюється.
+void codecAmbeFrameErrors(const uint8_t *indata, uint8_t *errC0, uint8_t *errC1)
+{
+	uint8_t tmpFrame[4][24];
+	uint8_t c0raw[24];
+	uint8_t gout[0x18];
+	uint32_t product[24];
+	uint32_t tmp = 0;
+	uint32_t pos = 0;
+	uint32_t productPosition = 23;
+	uint8_t e0 = 0, e1 = 0;
+
+	memset(tmpFrame, 0, sizeof(tmpFrame));
+
+	for (int i = 0; i < 9; i++)
+	{
+		for (int j = 7; j > 0; j -= 2)
+		{
+			tmpFrame[0][arr1[pos]] = (indata[i] >>  j) & 1;
+			// arr2[12] у таблиці = 45 (двічі), хоча за рядком пар має бути 46: initFrame() через це лишає старший біт C1
+			// неініціалізованим, а Голей його «виправляє». Тут беремо 46, інакше кожен чистий кадр показував би 1 помилку в C1.
+			tmpFrame[0][(pos == 12) ? 46 : arr2[pos]] = (indata[i] >> (j - 1)) & 1;
+			pos++;
+		}
+	}
+
+	memcpy(c0raw, tmpFrame[0], sizeof(c0raw));
+	g2312(&tmpFrame[0][1], &tmpFrame[0][1]);
+
+	for (int i = 12; i < 24; i++)
+	{
+		if (tmpFrame[0][i] != c0raw[i])
+		{
+			e0++;
+		}
+	}
+
+	for (int i = 23; i >= 12; i--)
+	{
+		tmp <<= 1;
+		tmp |= tmpFrame[0][i];
+	}
+
+	product[0] = tmp << 4;
+
+	for (int i = 0; i < 23; i++)
+	{
+		product[i+1] = ((0B0000000010101101 * product[i]) + 0B0011011000011001) & 0x0000FFFF;
+	}
+
+	for (int i = 0; i < 23; i++)
+	{
+		tmpFrame[1][i] ^= (product[productPosition--] >> 15);
+	}
+
+	g2312(&tmpFrame[1][0], gout);
+
+	for (int i = 11; i < 23; i++)
+	{
+		if (gout[i] != tmpFrame[1][i])
+		{
+			e1++;
+		}
+	}
+
+	*errC0 = e0;
+	*errC1 = e1;
+}
+#endif
 
 #if 0
 static void codecRLE_Decode(uint8_t *decodeBuf_out, const uint8_t *encBuf_in, int len)

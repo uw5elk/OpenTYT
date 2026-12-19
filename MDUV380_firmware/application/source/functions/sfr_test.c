@@ -1,0 +1,431 @@
+/*
+ * sfr_test.c -- SFR-TEST (етапи 1-3), розклад проб і лічильники. Порожній translation unit без -DSFR_TEST.
+ * Опис, межі й порядок полів -- у sfr_test.h.
+ */
+#include "functions/sfr_test.h"
+
+#if defined(SFR_TEST)
+
+#include <string.h>
+#include "main.h"
+#include "functions/ticks.h"
+
+volatile sfrTestCounters_t sfrTestCounters;
+volatile sfrTestConfig_t   sfrTestConfig;
+volatile bool              sfrTestBurstPending;
+volatile bool              sfrTestBurstActive;
+volatile bool              sfrTestRiseExpected;
+
+static uint32_t s_lastBurstMs;
+static int      s_lastSeq = -1;
+static bool     s_inCall;
+
+// Розклад проб
+static uint32_t s_freeIdx;            // лічильник вільних слотів (для «кожен N-й»)
+static bool     s_cycleAct;           // проба в циклі, що закінчиться наступним прийомним слотом
+static uint8_t  s_rxGroup;            // група поточного прийомного слота
+static uint32_t s_rxSlotStartCyc;     // DWT на початку поточного прийомного слота
+static bool     s_rxSlotValid;        // s_rxSlotStartCyc задано і пакет цього слота ще не оброблено
+static uint32_t s_tentSlots[2];       // прийомні слоти, ще не підтверджені пакетом того самого виклику
+static uint32_t s_txCallIdx;          // SFRTX: викликів рації Б від моменту налаштування
+static uint8_t  s_callGroup;          // RXPARITY: група поточного виклику (0 -- 1-й, 3-й ..., 1 -- 2-й, 4-й ...)
+
+void sfrTestReset(void)
+{
+	memset((void *)&sfrTestCounters, 0, sizeof(sfrTestCounters));
+	sfrTestCounters.g[0].rxDelayUsMin = 0xFFFFFFFFU;
+	sfrTestCounters.g[1].rxDelayUsMin = 0xFFFFFFFFU;
+	sfrTestCounters.riseUsMin = 0xFFFFFFFFU;
+	s_lastSeq = -1;
+	s_inCall = false;
+	s_lastBurstMs = 0;
+	s_freeIdx = 0;
+	s_cycleAct = false;
+	s_rxGroup = 0;
+	s_rxSlotValid = false;
+	s_tentSlots[0] = s_tentSlots[1] = 0;
+	s_callGroup = 0;
+	s_txCallIdx = 0;
+}
+
+uint32_t sfrTestCycToUs(uint32_t cycles)
+{
+	return cycles / (SystemCoreClock / 1000000U);
+}
+
+bool sfrTestProbeRadiates(uint8_t probe)
+{
+	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_CARRIER) || (probe == SFR_PROBE_FASTTX);
+}
+
+bool sfrTestProbeUsesC6kTx(uint8_t probe)
+{
+	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_C6K) || (probe == SFR_PROBE_FASTTX);
+}
+
+uint8_t sfrTestRestoreModeFor(uint8_t probe)
+{
+	if ((probe == SFR_PROBE_FASTDRY) || (probe == SFR_PROBE_FASTTX))
+	{
+		return SFR_TEST_RESTORE_FAST;
+	}
+	return (sfrTestConfig.opts & SFR_OPT_LEAN) ? SFR_TEST_RESTORE_LEAN : SFR_TEST_RESTORE_FULL;
+}
+
+void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t everyN, uint8_t opts)
+{
+	if (minutes == 0)
+	{
+		minutes = SFR_TEST_DEFAULT_MINUTES;
+	}
+	if (minutes > SFR_TEST_MAX_MINUTES)
+	{
+		minutes = SFR_TEST_MAX_MINUTES;
+	}
+	if (everyN == 0)
+	{
+		everyN = 1;
+	}
+	if (everyN > SFR_TEST_MAX_EVERY_N)
+	{
+		everyN = SFR_TEST_MAX_EVERY_N;
+	}
+	if (probe >= SFR_PROBE_COUNT)
+	{
+		probe = SFR_PROBE_NONE;
+	}
+
+	// Цикловий лічильник для замірів часу (той самий, що вже вмикає i2s.c)
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+	sfrTestConfig.enabled = false;   // спершу вимкнути, щоб переривання не бачили напівзмінену конфігурацію
+	sfrTestConfig.probe = probe;
+	sfrTestConfig.opts = opts & SFR_OPT_MASK;
+	sfrTestConfig.everyN = everyN;
+	sfrTestConfig.expiresAtMs = ticksGetMillis() + ((uint32_t)minutes * 60U * 1000U);
+	s_freeIdx = 0;
+	s_cycleAct = false;
+	s_txCallIdx = 0;
+
+	// Задній фронт RF_TX (лінія EXTI2) ловимо лише для проб, де HR-C6000 справді передає
+	if (enable && sfrTestProbeUsesC6kTx(probe))
+	{
+		EXTI->RTSR |= RF_TX_INTER_Pin;
+	}
+	else
+	{
+		EXTI->RTSR &= ~((uint32_t)RF_TX_INTER_Pin);
+		sfrTestRiseExpected = false;
+	}
+
+	sfrTestConfig.enabled = enable;
+}
+
+bool sfrTestActiveNow(void)
+{
+	if (sfrTestConfig.enabled == false)
+	{
+		return false;
+	}
+
+	if ((int32_t)(ticksGetMillis() - sfrTestConfig.expiresAtMs) >= 0)
+	{
+		sfrTestConfig.enabled = false;   // час вийшов -- вимикаємося самі
+		EXTI->RTSR &= ~((uint32_t)RF_TX_INTER_Pin);
+		return false;
+	}
+
+	return true;
+}
+
+void sfrTestRxSlotStart(uint32_t slotStartCyc)
+{
+	if ((sfrTestConfig.probe == SFR_PROBE_RXPARITY) || (sfrTestConfig.probe == SFR_PROBE_SFRTX))
+	{
+		// Етап 3: у вільному слоті нічого не робимо; група -- за парністю виклику
+		s_rxGroup = (sfrTestConfig.probe == SFR_PROBE_RXPARITY) ? s_callGroup : 0;
+		s_rxSlotStartCyc = slotStartCyc;
+		s_rxSlotValid = true;
+		s_tentSlots[s_rxGroup]++;
+		s_cycleAct = false;
+		return;
+	}
+
+	s_rxGroup = s_cycleAct ? 1 : 0;
+	s_rxSlotStartCyc = slotStartCyc;
+	s_rxSlotValid = true;
+	s_tentSlots[s_rxGroup]++;
+
+	// Рішення для наступного вільного слота
+	bool act = false;
+	if ((sfrTestConfig.probe != SFR_PROBE_NONE) && sfrTestActiveNow())
+	{
+		act = ((s_freeIdx % sfrTestConfig.everyN) == 0);
+		s_freeIdx++;
+	}
+	s_cycleAct = act;
+}
+
+int sfrTestTxCallStart(void)
+{
+	if ((sfrTestConfig.probe != SFR_PROBE_SFRTX) || (sfrTestActiveNow() == false))
+	{
+		return -1;
+	}
+
+	int grp = (sfrTestConfig.opts & SFR_OPT_ALT) ? (int)(s_txCallIdx & 1U) : 1;
+	s_txCallIdx++;
+	sfrTestCounters.txCalls[grp]++;
+	return grp;
+}
+
+bool sfrTestCycleAct(void)
+{
+	return s_cycleAct;
+}
+
+// Пробу в наступному вільному слоті не зроблено (потужність, попередня ще йде): слот рахуємо як «чистий»
+void sfrTestCancelNextAct(void)
+{
+	s_cycleAct = false;
+}
+
+void sfrTestOnVoiceBurst(const uint8_t *ambe27, int sequenceNumber, uint32_t nowMs)
+{
+	volatile sfrTestCounters_t *c = &sfrTestCounters;
+	uint32_t nowCyc = DWT->CYCCNT;
+	bool newCall = false;
+
+	if ((s_inCall == false) || ((nowMs - s_lastBurstMs) > SFR_TEST_CALL_GAP_MS))
+	{
+		c->calls++;
+		s_inCall = true;
+		s_lastSeq = -1;
+		newCall = true;
+		if (sfrTestConfig.probe == SFR_PROBE_RXPARITY)
+		{
+			s_callGroup = (uint8_t)((c->calls - 1U) & 1U);
+			s_rxGroup = s_callGroup;   // слот, у якому прийшов перший пакет, належить уже новому виклику
+		}
+	}
+	else
+	{
+		uint32_t dt = nowMs - s_lastBurstMs;
+
+		if (dt >= 90)
+		{
+			c->missedByTime += ((dt + 30) / 60) - 1;
+		}
+
+		if (s_lastSeq >= 1)
+		{
+			// Номери 1..6 (A..F) по колу
+			int gap = (sequenceNumber - s_lastSeq - 1 + 6) % 6;
+			c->missedBySeq += gap;
+		}
+
+		c->callMs += dt;   // тривалість виклику накопичується по кроках між сусідніми пакетами
+	}
+
+	s_lastBurstMs = nowMs;
+	s_lastSeq = sequenceNumber;
+
+	// Прийомні слоти: підтверджуємо ті, що були в цьому виклику до цього пакета (включно з його власним).
+	// Слоти після останнього пакета виклику (хвіст) так і лишаються непідтвердженими.
+	if (newCall)
+	{
+		s_tentSlots[0] = s_tentSlots[1] = 0;
+		if (s_rxSlotValid)
+		{
+			s_tentSlots[s_rxGroup] = 1;
+		}
+	}
+	c->g[0].rxSlots += s_tentSlots[0];
+	c->g[1].rxSlots += s_tentSlots[1];
+	s_tentSlots[0] = s_tentSlots[1] = 0;
+
+	volatile sfrTestGroup_t *g = &c->g[s_rxGroup];
+	g->bursts++;
+
+	if (s_rxSlotValid)
+	{
+		uint32_t us = sfrTestCycToUs(nowCyc - s_rxSlotStartCyc);
+
+		if (us < 100000U)
+		{
+			g->rxDelayUsSum += us;
+			g->rxDelayCount++;
+			if (us < g->rxDelayUsMin)
+			{
+				g->rxDelayUsMin = us;
+			}
+			if (us > g->rxDelayUsMax)
+			{
+				g->rxDelayUsMax = us;
+			}
+		}
+		s_rxSlotValid = false;
+	}
+
+	for (int f = 0; f < 3; f++)
+	{
+		uint8_t e0 = 0, e1 = 0;
+
+		codecAmbeFrameErrors(ambe27 + (f * 9), &e0, &e1);
+		g->frames++;
+		g->errC0 += e0;
+		g->errC1 += e1;
+
+		switch (f)
+		{
+			case 0:  g->errF0 += (e0 + e1); break;
+			case 1:  g->errF1 += (e0 + e1); break;
+			default: g->errF2 += (e0 + e1); break;
+		}
+
+		if ((e0 + e1) == 0)
+		{
+			g->zero++;
+		}
+		if (((e0 + e1) >= 4) || (e0 == 3))
+		{
+			g->bad++;
+		}
+	}
+}
+
+void sfrTestNoteRestore(uint32_t us)
+{
+	sfrTestCounters.restoreCount++;
+	sfrTestCounters.restoreUsSum += us;
+	if (us > sfrTestCounters.restoreUsMax)
+	{
+		sfrTestCounters.restoreUsMax = us;
+	}
+}
+
+void sfrTestNoteTxIsr(uint32_t delayUs, uint32_t activateUs)
+{
+	volatile sfrTestCounters_t *c = &sfrTestCounters;
+
+	c->txIsrCount++;
+	c->txIsrDelayUsSum += delayUs;
+	if (delayUs > c->txIsrDelayUsMax)
+	{
+		c->txIsrDelayUsMax = delayUs;
+	}
+	c->activateUsSum += activateUs;
+	if (activateUs > c->activateUsMax)
+	{
+		c->activateUsMax = activateUs;
+	}
+}
+
+void sfrTestNoteRise(uint32_t widthUs)
+{
+	volatile sfrTestCounters_t *c = &sfrTestCounters;
+
+	c->riseCount++;
+	c->riseUsSum += widthUs;
+	if (widthUs < c->riseUsMin)
+	{
+		c->riseUsMin = widthUs;
+	}
+	if (widthUs > c->riseUsMax)
+	{
+		c->riseUsMax = widthUs;
+	}
+
+	if (widthUs < 1000U)
+	{
+		c->riseShort++;
+	}
+	else if (widthUs < 20000U)
+	{
+		c->riseMid++;
+	}
+	else if (widthUs < 29000U)
+	{
+		c->riseLong++;
+	}
+	else
+	{
+		c->riseOver++;
+	}
+}
+
+void sfrTestNoteRiseToTs(uint32_t us)
+{
+	sfrTestCounters.riseToTsCount++;
+	sfrTestCounters.riseToTsUsSum += us;
+}
+
+void sfrTestNoteSwap(bool toTx, uint32_t us)
+{
+	volatile sfrTestCounters_t *c = &sfrTestCounters;
+
+	if (toTx)
+	{
+		c->swapTxCount++;
+		c->swapTxUsSum += us;
+		if (us > c->swapTxUsMax)
+		{
+			c->swapTxUsMax = us;
+		}
+	}
+	else
+	{
+		c->swapRxCount++;
+		c->swapRxUsSum += us;
+		if (us > c->swapRxUsMax)
+		{
+			c->swapRxUsMax = us;
+		}
+	}
+}
+
+// Відповідь: ver, enabled, probe, opts, everyN, 0, хвилин до вимкнення u16 LE, кількість полів u16 LE, поля uint32 LE
+int sfrTestDump(uint8_t *out, int maxLen)
+{
+	const int hdr = 10;
+	const int nFields = (int)(sizeof(sfrTestCounters_t) / sizeof(uint32_t));
+	int need = hdr + (nFields * 4);
+	uint32_t minutesLeft = 0;
+	bool on = sfrTestActiveNow();
+
+	if (maxLen < need)
+	{
+		return 0;
+	}
+
+	if (on)
+	{
+		minutesLeft = ((sfrTestConfig.expiresAtMs - ticksGetMillis()) + 59999U) / 60000U;
+	}
+
+	out[0] = SFR_TEST_FORMAT_VERSION;
+	out[1] = on ? 1 : 0;
+	out[2] = sfrTestConfig.probe;
+	out[3] = sfrTestConfig.opts;
+	out[4] = sfrTestConfig.everyN;
+	out[5] = 0;
+	out[6] = (uint8_t)(minutesLeft & 0xFF);
+	out[7] = (uint8_t)((minutesLeft >> 8) & 0xFF);
+	out[8] = (uint8_t)(nFields & 0xFF);
+	out[9] = (uint8_t)((nFields >> 8) & 0xFF);
+
+	const volatile uint32_t *p = (const volatile uint32_t *)&sfrTestCounters;
+	for (int i = 0; i < nFields; i++)
+	{
+		uint32_t v = p[i];
+		out[hdr + (i * 4) + 0] = (uint8_t)(v);
+		out[hdr + (i * 4) + 1] = (uint8_t)(v >> 8);
+		out[hdr + (i * 4) + 2] = (uint8_t)(v >> 16);
+		out[hdr + (i * 4) + 3] = (uint8_t)(v >> 24);
+	}
+
+	return need;
+}
+
+#endif // SFR_TEST

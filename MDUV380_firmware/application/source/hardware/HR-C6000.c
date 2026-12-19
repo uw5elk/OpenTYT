@@ -56,6 +56,17 @@
 #if defined(ENABLE_ROAM_RETRY)
 #include "functions/wake_hop.h"   // R59: прототип HRC6000RestartWakeForRoam (автоперехід за списком роумінгу)
 #endif
+#if defined(SFR_TEST)
+#include "functions/sfr_test.h"   // SFR-TEST: проби у вільному слоті під час DMO-прийому, лише стенд
+#include "user_interface/menuSystem.h"   // MENU_ANY для аварійного таймера
+static volatile uint32_t sfrTestSlotTopCyc;      // DWT на вході в таймслот-переривання
+static volatile uint32_t sfrTestFreeSlotCyc;     // DWT на початку вільного слота (для затримки RF_TX)
+static volatile uint32_t sfrTestTxFallCyc;       // DWT переднього (спадного) фронту RF_TX тестового пакета
+static volatile uint32_t sfrTestRiseCyc;         // DWT заднього фронту RF_TX
+static volatile bool     sfrTestRiseValid;       // sfrTestRiseCyc ще не віднесено до початку прийомного слота
+static volatile int8_t   sfrTxCallGroup = -1;    // етап 3 (SFRTX, рація Б): -1 -- не рахуємо, 0 -- звичайний виклик, 1 -- з перемиканням
+static volatile bool     sfrTxOnRx;              // між пакетами стоїть частота прийому, LNA увімкнено
+#endif
 #include "interfaces/gps.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
 #include "hardware/radioHardwareInterface.h"
@@ -1449,6 +1460,12 @@ static inline void hrc6000SysReceivedDataInt(void)
 				}
 
 				SPI1ReadPageRegByteArray(0x03, 0x00, DMR_frame_buffer + LC_DATA_LENGTH, AMBE_AUDIO_LENGTH);
+#if defined(SFR_TEST)
+				if (sfrTestConfig.enabled)
+				{
+					sfrTestOnVoiceBurst((const uint8_t *)(DMR_frame_buffer + LC_DATA_LENGTH), sequenceNumber, ticksGetMillis());
+				}
+#endif
 				dmrAesRxBurst(rxDataType & 0x07); // AES: advance superframe/keystream offset (decrypt happens in codecDecode; no-op unless ENABLE_AES)
 				dmrAesRxLateEntry(rxDataType & 0x07, (const uint8_t *)(DMR_frame_buffer + LC_DATA_LENGTH)); // AES: read Late-Entry MI direct from AMBE bits (fast new-call lock)
 
@@ -1781,13 +1798,221 @@ void hrc6000TxBurstCallback(void)
 	hrc6000SetInIRQHandler(false);
 }
 
+#if defined(SFR_TEST)
+enum { SFR_END_TS = 0, SFR_END_HW, SFR_END_WD };
+
+// Кінець проби. Якщо AT1846S перемикали на передачу (TX, RFDRY, CARRIER) -- вимикаємо PA й повертаємо прийом
+// так само, як у етапі 0; для C6K (RF не чіпали) лише знімаємо прапорці.
+static void hrc6000SfrTestEndBurst(int how)
+{
+	sfrTestBurstActive = false;
+	sfrTestBurstPending = false;
+
+	if (trxIsTransmittingDMR)
+	{
+		uint32_t c0 = DWT->CYCCNT;
+
+		trxFastDMRTx(false);                              // PA off (з таймслот-переривання це вже зроблено -- повтор нешкідливий)
+		trxSfrTestRestoreRx(sfrTestRestoreModeFor(sfrTestConfig.probe));
+		sfrTestNoteRestore(sfrTestCycToUs(DWT->CYCCNT - c0));
+	}
+
+	switch (how)
+	{
+		case SFR_END_TS: sfrTestCounters.actEndedAtTs++; break;
+		case SFR_END_HW: sfrTestCounters.actEndedHw++;   break;
+		default:         sfrTestCounters.actWatchdog++;  break;
+	}
+}
+
+// Проби без передачі: RESTORE / SETDMR / RETUNE -- лише та частина повернення в прийом, яку перевіряємо
+static void hrc6000SfrTestChurn(uint8_t probe)
+{
+	uint32_t c0 = DWT->CYCCNT;
+
+	switch (probe)
+	{
+		case SFR_PROBE_RESTORE:
+			trxSfrTestRestoreRx(SFR_TEST_RESTORE_FULL);   // = trxActivateRx(), як після справжнього пакета
+			break;
+		case SFR_PROBE_SETDMR:
+			HRC6000SetDMR();
+			break;
+		case SFR_PROBE_RETUNE:
+			radioSetFrequency(currentRadioDevice->currentRxFrequency, false);
+			break;
+		case SFR_PROBE_RXCYCLE:
+			radioSfrTestRxCycle();
+			break;
+		case SFR_PROBE_FREQREGS:
+			radioSfrTestWriteFreqRegs(currentRadioDevice->currentRxFrequency, false);
+			break;
+		default:
+			return;
+	}
+
+	sfrTestNoteRestore(sfrTestCycToUs(DWT->CYCCNT - c0));
+	sfrTestCounters.actStarted++;
+}
+
+static bool sfrTestProbeIsChurn(uint8_t probe)
+{
+	return (probe == SFR_PROBE_RESTORE) || (probe == SFR_PROBE_SETDMR) || (probe == SFR_PROBE_RETUNE) ||
+			(probe == SFR_PROBE_RXCYCLE) || (probe == SFR_PROBE_FREQREGS);
+}
+
+// Аварійний таймер (контекст задачі, як hrc6000TxBurstCallback): передавач не має лишитись увімкненим,
+// якщо таймслот-переривання не прийшло (наприклад, виклик скінчився одразу після тестового пакета).
+static void hrc6000SfrTestWatchdogCallback(void)
+{
+	if (slotState >= DMR_STATE_TX_START_1)
+	{
+		// Користувач тим часом сам почав передачу -- її кінцем керує звичайний автомат станів
+		sfrTestBurstActive = false;
+		sfrTestBurstPending = false;
+		return;
+	}
+
+	if (sfrTestBurstActive || trxIsTransmittingDMR)
+	{
+		hrc6000SetInIRQHandler(true);
+		hrc6000SfrTestEndBurst(SFR_END_WD);
+		hrc6000SetInIRQHandler(false);
+	}
+	else
+	{
+		sfrTestBurstPending = false;   // пакет замовили, але рація його так і не почала -- вимикати нічого
+	}
+}
+
+// Початок прийомного слота (верх таймслот-переривання, стан RX_1): кінець проби C6K, задній фронт RF_TX,
+// проби RESTORE/SETDMR/RETUNE у звичайному місці (там, де справжній пакет повертає прийом).
+static void hrc6000SfrTestAtRxSlotTop(uint32_t tsCyc)
+{
+	if (sfrTestBurstActive)
+	{
+		hrc6000SfrTestEndBurst(SFR_END_TS);               // C6K: HR-C6000 відпередавав, RF не вмикали
+	}
+
+	if (sfrTestRiseExpected)
+	{
+		sfrTestRiseExpected = false;
+		sfrTestCounters.riseMissing++;
+	}
+
+	if (sfrTestRiseValid)
+	{
+		sfrTestRiseValid = false;
+		sfrTestNoteRiseToTs(sfrTestCycToUs(tsCyc - sfrTestRiseCyc));
+	}
+
+	if (sfrTestProbeIsChurn(sfrTestConfig.probe) && ((sfrTestConfig.opts & SFR_OPT_EARLY) == 0) && sfrTestCycleAct())
+	{
+		hrc6000SfrTestChurn(sfrTestConfig.probe);
+	}
+}
+
+// Початок вільного слота (стан RX_2, після запису 0x41): проби RFDRY / CARRIER і ранні RESTORE/SETDMR/RETUNE
+static void hrc6000SfrTestAtFreeSlot(uint32_t tsCyc)
+{
+	uint8_t probe = sfrTestConfig.probe;
+
+	sfrTestFreeSlotCyc = tsCyc;
+
+	if ((sfrTestCycleAct() == false) || (sfrTestActiveNow() == false))
+	{
+		return;
+	}
+
+	if (sfrTestProbeIsChurn(probe))
+	{
+		if (sfrTestConfig.opts & SFR_OPT_EARLY)
+		{
+			hrc6000SfrTestChurn(probe);
+		}
+		return;
+	}
+
+	if ((probe != SFR_PROBE_RFDRY) && (probe != SFR_PROBE_CARRIER) && (probe != SFR_PROBE_FASTDRY))
+	{
+		return;
+	}
+
+	if ((probe == SFR_PROBE_CARRIER) && (trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL))
+	{
+		sfrTestCounters.skipPower++;
+		sfrTestCancelNextAct();
+		return;
+	}
+
+	if (sfrTestBurstActive || trxIsTransmittingDMR)
+	{
+		sfrTestCounters.skipNotReady++;
+		sfrTestCancelNextAct();
+		return;
+	}
+
+	uint32_t a0 = DWT->CYCCNT;
+	if (probe == SFR_PROBE_CARRIER)
+	{
+		trxActivateDMRTx();                               // PA увімкнено, HR-C6000 не модулює -- несуча
+	}
+	else if (probe == SFR_PROBE_FASTDRY)
+	{
+		// Етап 2: легке перемикання AT1846S на передачу без PA
+		radioSfrTestFastTx(false, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0), ((sfrTestConfig.opts & SFR_OPT_KEEPLNA) == 0));
+		trxIsTransmittingDMR = true;
+	}
+	else
+	{
+		trxSfrTestActivateTxNoPA();                       // усе те саме, але без PA_EN
+	}
+	trxDMRstartTime = ticksGetMillis();
+	sfrTestBurstActive = true;
+	sfrTestCounters.actStarted++;
+	sfrTestNoteTxIsr(sfrTestCycToUs(a0 - tsCyc), sfrTestCycToUs(DWT->CYCCNT - a0));
+	addTimerCallback(hrc6000SfrTestWatchdogCallback, SFR_TEST_WATCHDOG_MS, MENU_ANY, true);
+}
+
+// Етап 3 (SFRTX): між пакетами звичайного голосового виклику повернути частоту прийому й LNA (toTx = false,
+// одразу після radioFastTx(false)) або передачу (toTx = true, перед radioFastTx(true))
+static void hrc6000SfrTxSwap(bool toTx)
+{
+	uint32_t c0 = DWT->CYCCNT;
+
+	radioSfrTestTxSwap(toTx, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0));
+	sfrTxOnRx = !toTx;
+	sfrTestNoteSwap(toTx, sfrTestCycToUs(DWT->CYCCNT - c0));
+}
+#endif
+
 void hrc6000TimeslotInterruptHandler(void)
 {
+#if defined(SFR_TEST)
+	sfrTestSlotTopCyc = DWT->CYCCNT;
+#endif
 	//this check needs to be immediately at the start of the ISR to try to keep the Tx Burst length as close as possible to 30ms.
 	if((trxIsTransmittingDMR) && ( ticksGetMillis() - trxDMRstartTime > 20 ))				// The MDUV380 doesn't have the hardware for the Rx Interrupt so we turn off the tx from here instead if it has been on for at least 20ms
 	{
 		hrc6000RxInterruptHandler();
+#if defined(SFR_TEST)
+		// Передача під час прийому буває лише від тесту: одразу повертаємо приймач (LNA, частота RX)
+		if (sfrTestBurstActive || sfrTestBurstPending || (slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2))
+		{
+			hrc6000SfrTestEndBurst(SFR_END_TS);
+		}
+		else if ((sfrTxCallGroup == 1) && (sfrTxOnRx == false) && (slotState >= DMR_STATE_TX_START_1))
+		{
+			hrc6000SfrTxSwap(false);                      // етап 3: між пакетами -- частота прийому, LNA увімк.
+		}
+#endif
 	}
+#if defined(SFR_TEST)
+	if ((slotState == DMR_STATE_RX_1) && sfrTestConfig.enabled)
+	{
+		hrc6000SfrTestAtRxSlotTop(sfrTestSlotTopCyc);
+	}
+#endif
 
 	uint8_t reg0x52;
 	bool reg52Result = (SPI0ReadPageRegByte(0x04, 0x52, &reg0x52) == kStatus_Success);  // Read CACH Register to get the timecode (TS number)
@@ -1969,7 +2194,56 @@ void hrc6000TimeslotInterruptHandler(void)
 					uiDataGlobal.rxBeepState &= ~(RX_BEEP_TALKER_IDENTIFIED | RX_BEEP_TALKER_HAS_ENDED_EXEC);
 				}
 
-				SPI0WritePageRegByte(0x04, 0x41, 0x00); // No Transmit or receive in next timeslot
+#if defined(SFR_TEST)
+				if (sfrTestBurstPending)
+				{
+					sfrTestBurstPending = false;   // заплановану передачу HR-C6000 так і не почато (RF_TX не прийшло)
+				}
+
+				if ((currentRadioDevice->trxDMRModeRx == DMR_MODE_DMO) && (hrc.transmissionEnabled == false) &&
+						(settingsUsbMode != USB_MODE_HOTSPOT) && sfrTestActiveNow())
+				{
+					uint8_t probe = sfrTestConfig.probe;
+
+					sfrTestRxSlotStart(sfrTestSlotTopCyc);        // група цього слота + рішення для наступного вільного
+
+					if (sfrTestCycleAct())
+					{
+						sfrTestCounters.actRequested++;
+					}
+
+					if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe) && sfrTestProbeRadiates(probe) &&
+							(trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL))
+					{
+						sfrTestCounters.skipPower++;
+						sfrTestCancelNextAct();
+						SPI0WritePageRegByte(0x04, 0x41, 0x00); // No Transmit or receive in next timeslot
+					}
+					else if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe) && (sfrTestBurstActive || trxIsTransmittingDMR))
+					{
+						sfrTestCounters.skipNotReady++;
+						sfrTestCancelNextAct();
+						SPI0WritePageRegByte(0x04, 0x41, 0x00); // No Transmit or receive in next timeslot
+					}
+					else if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe))
+					{
+						// Пакет HR-C6000 у вільному слоті: голосовий пакет A (лише синхрослово, без вбудованого LC).
+						// Вміст сторінки 0x03 не чіпаємо, щоб не зіпсувати щойно прийняті кадри AMBE.
+						sfrTestBurstPending = true;
+						SPI0WritePageRegByte(0x04, 0x41, 0x80); // Transmit during next timeslot
+						SPI0WritePageRegByte(0x04, 0x50, 0x08); // Voice frame A
+						addTimerCallback(hrc6000SfrTestWatchdogCallback, SFR_TEST_WATCHDOG_MS, MENU_ANY, true);
+					}
+					else
+					{
+						SPI0WritePageRegByte(0x04, 0x41, 0x00); // No Transmit or receive in next timeslot
+					}
+				}
+				else
+#endif
+				{
+					SPI0WritePageRegByte(0x04, 0x41, 0x00); // No Transmit or receive in next timeslot
+				}
 				slotState = DMR_STATE_RX_2;
 			}
 
@@ -1983,6 +2257,13 @@ void hrc6000TimeslotInterruptHandler(void)
 		case DMR_STATE_RX_2: // Start RX (second step)
 			SPI0WritePageRegByte(0x04, 0x41, 0x50);      // Receive only in next timeslot
 			slotState = DMR_STATE_RX_1;
+#if defined(SFR_TEST)
+			if (sfrTestConfig.enabled && (currentRadioDevice->trxDMRModeRx == DMR_MODE_DMO) && (hrc.transmissionEnabled == false) &&
+					(settingsUsbMode != USB_MODE_HOTSPOT))
+			{
+				hrc6000SfrTestAtFreeSlot(sfrTestSlotTopCyc);
+			}
+#endif
 			break;
 
 		case DMR_STATE_RX_END: // Stop RX
@@ -2479,6 +2760,78 @@ static inline void hrc6000RxInterruptHandler(void)
 
 void hrc6000TxInterruptHandler(void)
 {
+#if defined(SFR_TEST)
+	uint32_t sfrA0 = 0;
+	bool sfrStart = false;
+
+	if (sfrTestRiseExpected)
+	{
+		// Задній фронт RF_TX тестового пакета (EXTI2 на час тесту ловить обидва фронти)
+		uint32_t now = DWT->CYCCNT;
+		uint32_t w = sfrTestCycToUs(now - sfrTestTxFallCyc);
+
+		sfrTestRiseExpected = false;
+		sfrTestNoteRise(w);
+		sfrTestRiseCyc = now;
+		sfrTestRiseValid = true;
+
+		if ((sfrTestConfig.opts & SFR_OPT_HWEND) && (sfrTestConfig.probe == SFR_PROBE_TX) && sfrTestBurstActive &&
+				trxIsTransmittingDMR && (w >= SFR_TEST_HWEND_MIN_US))
+		{
+			hrc6000SfrTestEndBurst(SFR_END_HW);           // кінець пакета HR-C6000 -- вимикаємо PA і повертаємо прийом одразу
+		}
+		return;
+	}
+
+	if (sfrTestBurstPending)
+	{
+		sfrTestBurstPending = false;
+		sfrTestBurstActive = true;
+		sfrTestCounters.actStarted++;
+		sfrTestTxFallCyc = DWT->CYCCNT;
+		if (EXTI->RTSR & RF_TX_INTER_Pin)
+		{
+			sfrTestRiseExpected = true;
+		}
+
+		if (sfrTestConfig.probe == SFR_PROBE_C6K)
+		{
+			// HR-C6000 передає, але AT1846S лишається в прийомі, PA вимкнено: RF не чіпаємо
+			sfrTestNoteTxIsr(sfrTestCycToUs(sfrTestTxFallCyc - sfrTestFreeSlotCyc), 0);
+			return;
+		}
+		sfrA0 = DWT->CYCCNT;
+
+		if (sfrTestConfig.probe == SFR_PROBE_FASTTX)
+		{
+			// Етап 2: легке перемикання на передачу (без RX вимк./увімк., HRC6000SetDMR, калібрування)
+			radioSfrTestFastTx(true, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0), true);
+			trxIsTransmittingDMR = true;
+			trxDMRstartTime = ticksGetMillis();
+			sfrTestNoteTxIsr(sfrTestCycToUs(sfrTestTxFallCyc - sfrTestFreeSlotCyc), sfrTestCycToUs(DWT->CYCCNT - sfrA0));
+			return;
+		}
+		sfrStart = true;
+	}
+	else if ((EXTI->RTSR & RF_TX_INTER_Pin) && (HAL_GPIO_ReadPin(RF_TX_INTER_GPIO_Port, RF_TX_INTER_Pin) == GPIO_PIN_SET))
+	{
+		return; // зайвий задній фронт (не тестового пакета) -- передавач по ньому не вмикаємо
+	}
+	if (trxIsTransmittingDMR == false)
+	{
+		// Етап 3: початок виклику (повне вмикання передавача нижче саме ставить частоту передачі й вимикає LNA)
+		sfrTxOnRx = false;
+		sfrTxCallGroup = (slotState >= DMR_STATE_TX_START_1) ? (int8_t)sfrTestTxCallStart() : -1;
+	}
+	else if (sfrTxOnRx)
+	{
+		hrc6000SfrTxSwap(true);                           // етап 3: назад на передачу перед пакетом
+	}
+	if (sfrTxCallGroup >= 0)
+	{
+		sfrTestCounters.txBursts[sfrTxCallGroup]++;
+	}
+#endif
 	if(trxIsTransmittingDMR)
 	{
 		trxFastDMRTx(true);							//already transmitting so just use the fast Tx method.
@@ -2488,6 +2841,12 @@ void hrc6000TxInterruptHandler(void)
 		trxActivateDMRTx();							//Not currently transmitting so do a full Tx activation.
 	}
 	trxDMRstartTime = ticksGetMillis();				// save the time the Tx was started so it can be stopped by the timeslot interrupt.
+#if defined(SFR_TEST)
+	if (sfrStart)
+	{
+		sfrTestNoteTxIsr(sfrTestCycToUs(sfrTestTxFallCyc - sfrTestFreeSlotCyc), sfrTestCycToUs(DWT->CYCCNT - sfrA0));
+	}
+#endif
 }
 
 void hrc6000SetInIRQHandler(bool in)

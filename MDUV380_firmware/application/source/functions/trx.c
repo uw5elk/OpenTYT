@@ -47,6 +47,9 @@
 #include "functions/aprs_rx.h"   // R8-fix: aprsRxStopForTx() (лише ENABLE_APRS_RX + українська)
 #include <FreeRTOS.h>
 #include <string.h>
+#if defined(SFR_TEST)
+#include "functions/sfr_test.h"
+#endif
 
 
 #if USE_DATASHEET_RANGES
@@ -865,6 +868,45 @@ void trxActivateRx(bool critical)
 	ticksTimerStart((ticksTimer_t *)&trxNextRssiNoiseSampleTimer, RSSI_NOISE_SAMPLE_PERIOD_PIT);
 	ticksTimerStart((ticksTimer_t *)&trxNextSquelchCheckingTimer, RSSI_NOISE_SAMPLE_PERIOD_PIT);
 }
+
+#if defined(SFR_TEST)
+// SFR-TEST: повернення в прийом після тестового пакета у вільному слоті. Передавач (PA) уже вимкнуто
+// trxFastDMRTx(false). FULL -- рівно те, що робить звичайний кінець DMR-передачі (trxActivateRx);
+// LEAN -- без radioSetRx()/HRC6000SetDMR(): лише живлення LNA, частота прийому й калібрування C6000.
+void trxSfrTestRestoreRx(uint8_t restoreMode)
+{
+	if (restoreMode == SFR_TEST_RESTORE_FAST)
+	{
+		// Етап 2: PA вимк., 0x30 = прийом, частота прийому, LNA увімк. -- без RX вимк./увімк. і без HRC6000SetDMR()
+		radioSfrTestFastRx((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0);
+		trxIsTransmittingDMR = false;
+		trxIsTransmitting = false;
+		return;
+	}
+
+	if (restoreMode != SFR_TEST_RESTORE_LEAN)
+	{
+		trxActivateRx(false);
+		return;
+	}
+
+	trxIsTransmittingDMR = false;
+	trxIsTransmitting = false;
+	radioSetFrequency(currentRadioDevice->currentRxFrequency, false);   // вмикає LNA, RX off/on, ЦАП VHF = 0
+	trxUpdateC6000Calibration();
+}
+
+// SFR-TEST, проба RFDRY: те саме перемикання AT1846S і HR-C6000, що й trxActivateDMRTx(), але без PA_EN --
+// нічого не випромінюється. Кінець -- тим самим шляхом, що й справжній пакет (таймслот -> trxSfrTestRestoreRx).
+void trxSfrTestActivateTxNoPA(void)
+{
+	currentRadioDevice->trxRxSignal = 0;
+	currentRadioDevice->trxRxNoise = 255;
+	radioSetFrequency(currentRadioDevice->currentTxFrequency, true);
+	radioSfrTestSetTxNoPA(currentRadioDevice->trxCurrentBand[TRX_TX_FREQ_BAND]);
+	trxIsTransmittingDMR = true;
+}
+#endif
 
 void trxActivateTx(bool critical)
 {

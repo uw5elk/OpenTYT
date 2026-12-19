@@ -86,8 +86,8 @@ SECTIONS
   {
     . = ALIGN(4);
     __text_start = .;  /* R21 З1.1: межі коду для звіту про збій (відбір адрес повернення зі стека); лише символи, образ не змінюють */
-    *(.text)           /* .text sections (code) */
-    *(.text*)          /* .text* sections (code) */
+    *(EXCLUDE_FILE(*sfr_test.o) .text)    /* .text sections (code); SFR-TEST: код sfr_test.o -- за кодеком */
+    *(EXCLUDE_FILE(*sfr_test.o) .text*)   /* .text* sections (code) */
     *(.glue_7)         /* glue arm to thumb code */
     *(.glue_7t)        /* glue thumb to arm code */
     *(.eh_frame)
@@ -151,6 +151,15 @@ SECTIONS
 	   *(.codec_bin_section_1)
 	    KEEP(*(.codec_bin_section_1))
 	} > FLASH
+
+  /* SFR-TEST (лише стендова збірка): код sfr_test.o не влазить до фіксованої адреси кодека, тому лежить за ним.
+   * Без SFR_TEST=1 файлу sfr_test.o немає, секція порожня, образ байт-у-байт як був. */
+  .sfr_test_text :
+  {
+    . = ALIGN(4);
+    *sfr_test.o(.text .text*)
+    . = ALIGN(4);
+  } >FLASH
 
   /* R63C: ТЕСТОВИЙ лінкер-скрипт (ENABLE_RODATA_AFTER_CODEC=1 у Makefile). Відрізняється від STM32F405VGTX_FLASH.ld ЛИШЕ тим, що .rodata
    * лежить ПІСЛЯ блока кодека (кодек далі за адресою 0x807537C, яку диктує блок TYT), а не перед ним: код до кодека не впирається у

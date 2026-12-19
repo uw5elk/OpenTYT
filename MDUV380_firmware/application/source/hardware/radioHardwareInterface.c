@@ -35,6 +35,9 @@
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
 #endif
 #include "main.h"
+#if defined(SFR_TEST)
+#include "functions/sfr_test.h"
+#endif
 
 #if defined(PLATFORM_MD9600)
 //list of CTCSS tones supported by the HRC6000. These are used to find the index for the tone. The order is critical.
@@ -364,6 +367,128 @@ void radioSetTx(uint8_t band)
 	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_SET);
 	trxIsTransmitting = true;
 }
+
+#if defined(SFR_TEST)
+// SFR-TEST, проба RFDRY: цифрова гілка radioSetTx() без PA_EN_1/PA_EN_2 і без перемикача діапазону PA.
+void radioSfrTestSetTxNoPA(uint8_t band)
+{
+	UNUSED_PARAMETER(band);
+
+	HAL_GPIO_WritePin(R5_V_SW_GPIO_Port, R5_V_SW_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(R5_U_SW_GPIO_Port, R5_U_SW_Pin, GPIO_PIN_RESET);
+
+	HRC6000SetDMR();
+	radioWriteReg2byte(0x30, 0x60, 0xC6); // Digital Tx
+
+	trxIsTransmitting = true;
+}
+
+// Етап 2 -- частини radioSetFrequency() окремо.
+void radioSfrTestRxCycle(void)
+{
+	uint8_t hi = currentRadioDevice->currentBandWidthIs25kHz ? 0x70 : 0x60;
+
+	radioWriteReg2byte(0x30, hi, 0x06); // RX off
+	radioWriteReg2byte(0x30, hi, 0x26); // RX on
+}
+
+void radioSfrTestWriteFreqRegs(uint32_t f_in, bool tx)
+{
+	if (tx)
+	{
+		f_in += (currentRadioDevice->currentBandWidthIs25kHz ? 615 : 300); // та сама поправка, що в radioSetFrequency()
+	}
+
+	uint32_t f = f_in * 0.16f;
+
+	radioWriteReg2byte(0x05, 0x87, 0x63); // select 'normal' frequency mode
+	radioWriteReg2byte(0x29, (uint8_t)((f >> 24) & 0xFF), (uint8_t)((f >> 16) & 0xFF));
+	radioWriteReg2byte(0x2a, (uint8_t)((f >> 8) & 0xFF), (uint8_t)(f & 0xFF));
+	radioWriteReg2byte(0x49, 0x0C, 0x15); // setting SQ open and shut threshold
+}
+
+// Легке перемикання на передачу: без RX вимк./увімк., без калібрування й HRC6000SetDMR() (режим DMR уже стоїть).
+void radioSfrTestFastTx(bool pa, bool changeFreq, bool lnaOff)
+{
+	if (lnaOff)
+	{
+		HAL_GPIO_WritePin(R5_V_SW_GPIO_Port, R5_V_SW_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(R5_U_SW_GPIO_Port, R5_U_SW_Pin, GPIO_PIN_RESET);
+	}
+
+	if (changeFreq)
+	{
+		radioSfrTestWriteFreqRegs(currentRadioDevice->currentTxFrequency, true);
+	}
+
+	if (pa)
+	{
+		dacOut(1, txDACDrivePower);
+	}
+
+	radioWriteReg2byte(0x30, 0x60, 0xC6); // Digital Tx
+
+	if (pa)
+	{
+		HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_SET);
+		if (currentRadioDevice->trxCurrentBand[TRX_TX_FREQ_BAND] == RADIO_BAND_VHF)
+		{
+			HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_RESET);
+		}
+		else
+		{
+			HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_SET);
+		}
+		HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_SET);
+	}
+
+	trxIsTransmitting = true;
+}
+
+// Легке повернення в прийом: PA вимк., 0x30 = прийом, частота прийому, ЦАП VHF = 0, LNA увімк.
+void radioSfrTestFastRx(bool changeFreq)
+{
+	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_RESET);
+
+	radioWriteReg2byte(0x30, (currentRadioDevice->currentBandWidthIs25kHz ? 0x70 : 0x60), 0x26); // RX on
+
+	if (changeFreq)
+	{
+		radioSfrTestWriteFreqRegs(currentRadioDevice->currentRxFrequency, false);
+	}
+
+	dacOut(1, 0);
+	radioSetRxLNAForDevice(currentRadioDeviceId);
+	trxIsTransmitting = false;
+}
+
+// Етап 3 (SFRTX): між пакетами звичайного голосового виклику. PA і 0x30 перемикає radioFastTx() як завжди,
+// тут -- лише те, що ще потрібно ретранслятору: частота, ЦАП (спільний з підстройкою VHF-приймача) і LNA.
+// toTx = false -- після radioFastTx(false); toTx = true -- перед radioFastTx(true).
+void radioSfrTestTxSwap(bool toTx, bool changeFreq)
+{
+	if (toTx)
+	{
+		HAL_GPIO_WritePin(R5_V_SW_GPIO_Port, R5_V_SW_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(R5_U_SW_GPIO_Port, R5_U_SW_Pin, GPIO_PIN_RESET);
+		if (changeFreq)
+		{
+			radioSfrTestWriteFreqRegs(currentRadioDevice->currentTxFrequency, true);
+		}
+		dacOut(1, txDACDrivePower);
+	}
+	else
+	{
+		if (changeFreq)
+		{
+			radioSfrTestWriteFreqRegs(currentRadioDevice->currentRxFrequency, false);
+		}
+		dacOut(1, 0);
+		radioSetRxLNAForDevice(currentRadioDeviceId);
+	}
+}
+#endif
 
 //just enable or disable the RF output . doesn't change back to receive
 void radioFastTx(bool tx)

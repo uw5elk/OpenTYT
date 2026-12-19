@@ -100,6 +100,9 @@ enum CPS_ACCESS_AREA
 #if defined(ENABLE_WAKE_DIAG)
 #include "functions/wake_diag.h"   // R58: журнал пробудження (USB 0xB7)
 #endif
+#if defined(SFR_TEST)
+#include "functions/sfr_test.h"    // SFR-TEST: стендовий тест передачі у вільному слоті (USB 0xB8)
+#endif
 static void handleCPSRequest(void);
 #if defined(APRS_MSG1_UI) || defined(SMS_STORE_FLASH)
 static void cpsFlushDeferredStores(void);   // R108-FLUSHFIX
@@ -1961,6 +1964,30 @@ static void cpsHandleCommand(void)
 			replyLength = 1;
 			break;
 #endif // !USB_DIAG_OFF (0x98-0x9A)
+#if defined(SFR_TEST)
+		case 0xB8: // SFR-TEST v2 (tools/sfr_test.py). Запит: [2]=прапорці, [3]=проба (sfrTestProbe_t), [4]=хвилин (0 -> 10, макс. 60),
+			   //  [5]=кожен N-й вільний слот (1..8), [6]=опції (біт0 LEAN, біт1 HWEND, біт2 EARLY).
+			   //  Прапорці: біт0=1 -> скинути лічильники; біт1=1 -> задати режим, біт2 -- увімк./вимк.
+			   //  Відповідь завжди: [cmd, len_hi, len_lo, заголовок 10 Б, поля uint32 LE] -- див. sfrTestDump().
+			if (com_requestbuffer[2] & 0x01)
+			{
+				sfrTestReset();
+			}
+			if (com_requestbuffer[2] & 0x02)
+			{
+				sfrTestConfigure(((com_requestbuffer[2] & 0x04) != 0), com_requestbuffer[3], com_requestbuffer[4],
+						com_requestbuffer[5], com_requestbuffer[6]);
+			}
+			{
+				int n = sfrTestDump((uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);
+				usbComSendBuf[0] = com_requestbuffer[0];
+				usbComSendBuf[1] = (uint8_t)((n >> 8) & 0xFF);
+				usbComSendBuf[2] = (uint8_t)(n & 0xFF);
+				hasToReply = true;
+				replyLength = n + 3;
+				return; // bypass the trailing generic '-' reply
+			}
+#endif
 #if defined(ENABLE_WAKE_DIAG)
 		case 0xB7: // R58 DIAG: журнал пробудження ретранслятора (tools/wake_diag.py). [2] біт0=1 -> скинути журнал (відповідь: [cmd]);
 			   //  інакше Reply: [cmd, len_hi, len_lo, ver, макс.сеансів, кількість, 0, directTx u16, 0 u16,
