@@ -100,14 +100,17 @@ class ThemesPanel(Panel):
         ttk.Label(left, text="Скинути до стокової:").pack(anchor="w", padx=gt.PAD, pady=(gt.GAP, 0))
         bar2 = FlowFrame(left)
         bar2.pack(fill="x", padx=gt.PAD, pady=(0, 4))
+        self.reset_vivid_btn = ttk.Button(bar2, text="яскрава", command=self._on_reset_vivid)
         self.reset_btn = ttk.Button(bar2, text="українська", command=self._on_reset)
         self.reset_classic_btn = ttk.Button(bar2, text="класична", command=self._on_reset_classic)
-        equal_buttons(self.reset_btn, self.reset_classic_btn)
+        equal_buttons(self.reset_vivid_btn, self.reset_btn, self.reset_classic_btn)
+        bar2.add(self.reset_vivid_btn)
         bar2.add(self.reset_btn)
         bar2.add(self.reset_classic_btn)
-        reset_note = ttk.Label(left, text=("Це дві гілки themeInitToDefaultValues() у прошивці: «українська» -- для української збірки, «класична» -- для збірок "
-                                           "іншими мовами. Тема, збережена в рації, перекриває вбудовану при кожному ввімкненні, тож стокова на твоїй рації може "
-                                           "бути з будь-якої гілки -- нижче видно, з якою вона збігається."),
+        reset_note = ttk.Label(left, text=("Це три гілки themeInitToDefaultValues() у прошивці: «яскрава» -- типова для української збірки OpenTYT (вночі чисто "
+                                           "чорне тло і темно-синя шапка з жовтим текстом, вдень чисто біле тло), «українська» -- старі кольори української збірки, "
+                                           "«класична» -- для збірок іншими мовами. Тема, збережена в рації, перекриває вбудовану при кожному ввімкненні, тож "
+                                           "стокова на твоїй рації може бути з будь-якої гілки -- нижче видно, з якою вона збігається."),
                                foreground=gt.P["muted"], wraplength=360, justify="left")
         reset_note.pack(anchor="w", padx=gt.PAD, pady=(0, 4))
         self._wrap.append(reset_note)
@@ -287,8 +290,8 @@ class ThemesPanel(Panel):
                 parts[-1] += " (є незаписані зміни)"
         self.info.config(text="Стан: " + "; ".join(parts) + ".")
         mc = te.match_counts(self.colors[dt], dt)
-        self.match_label.config(text="Збіг зі стоковою (%s): українська %d з %d, класична %d з %d." % (
-            te.DAYTIME_NAMES[dt].lower() + " тема", mc["ua"], te.ITEM_COUNT, mc["classic"], te.ITEM_COUNT))
+        self.match_label.config(text="Збіг зі стоковою (%s): яскрава %d з %d, українська %d з %d, класична %d з %d." % (
+            te.DAYTIME_NAMES[dt].lower() + " тема", mc["vivid"], te.ITEM_COUNT, mc["ua"], te.ITEM_COUNT, mc["classic"], te.ITEM_COUNT))
         weak = te.weak_pairs(self.colors[dt])
         if weak:
             self.warn_label.config(text="Слабкий контраст (%d): %s." % (len(weak), "; ".join(
@@ -377,6 +380,9 @@ class ThemesPanel(Panel):
                 self.apply_set(k)
                 return
 
+    def _on_reset_vivid(self):
+        self.reset_to_stock("vivid")
+
     def _on_reset(self):
         self.reset_to_stock("ua")
 
@@ -387,8 +393,8 @@ class ThemesPanel(Panel):
         self.colors[self.dt] = te.stock_colors(self.dt, variant)
         self.touched[self.dt] = True
         self._redraw()
-        self._status("%s тему скинуто до стокової (%s). У рацію вона потрапить після «Записати теми в рацію»."
-                     % (te.DAYTIME_NAMES[self.dt], te.VARIANT_NAMES[variant].lower()), "info")
+        self._status("%s тему скинуто до стокової: %s. У рацію вона потрапить після «Записати теми в рацію»."
+                     % ({"day": "Денну", "night": "Нічну"}[self.dt], te.VARIANT_NAMES[variant]), "info")
 
     # --- файл ---------------------------------------------------------------------------------------
     # Основний формат -- `.gtm` стокового CPS (рівно 64 байти). Другий варіант -- текстовий OpenTYT-theme-1 (розширення .txt).

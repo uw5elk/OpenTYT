@@ -103,11 +103,15 @@ def test_firmware_constants():
             check(keys == list(th.KEYS), "T1.3: %s/%s: таблиця в C має ті самі 32 ключі в тому ж порядку" % (variant, dt))
             check([v for _k, v in p[dt]] == list(th._TABLES[variant][dt]), "T1.3: %s/%s: стокові значення theme_edit == themeDefaults у C" % (variant, dt))
     pv = parse(disp[v0:a])
-    for dt, key in (("day", "day_vivid"), ("night", "night_vivid")):
+    for dt in th.DAYTIMES:
         check([k for k, _v in pv[dt]] == list(th.KEYS), "T1.3в: яскрава/%s: таблиця в C має ті самі 32 ключі в тому ж порядку" % dt)
         want = [th.rgb888_to_565(v) for _k, v in pv[dt]]
-        check(want == list(th.READY_SETS[key][4]), "T1.3в: яскрава/%s: набір «%s» у CPS == themeDefaults ENABLE_VIVID_THEME у C" % (dt, th.READY_SETS[key][0]))
+        check([v for _k, v in pv[dt]] == list(th._TABLES["vivid"][dt]), "T1.3в: яскрава/%s: стокова «яскрава» в CPS == themeDefaults ENABLE_VIVID_THEME у C" % dt)
+        check(want == th.stock_colors(dt) and th.DEFAULT_VARIANT == "vivid", "T1.3в: яскрава/%s: типова тема CPS (stock_colors без гілки) -- яскрава" % dt)
+        check(not any(k.endswith("_vivid") for k in th.READY_SETS), "T1.3в: яскрава не повторюється серед готових наборів (вона вже стокова гілка)")
         check(th.weak_pairs(want, text_min=th.HIGH_MIN) == [], "T1.3в: яскрава/%s: текст не нижче 7:1, графіка 3:1 після RGB565: %s" % (dt, th.weak_pairs(want, text_min=th.HIGH_MIN)))
+    ci = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "build.yml"), encoding="utf-8").read()
+    check(ci.count("ENABLE_QUICK_GRID=1 ENABLE_VIVID_THEME=1") == 2, "T1.3в: обидві українські збірки CI (10 і 5 Вт) мають яскраві типові теми, як CPS")
 
 
 
@@ -206,7 +210,7 @@ def test_file_roundtrip():
 
 def test_ready_sets():
     """Z3: кожен готовий набір дає саме ті байти, яких чекає формат (рахуємо незалежно від encode_block), і читабельний на кожній парі."""
-    roles = {"night_red": th._N_RED, "night_hc": th._N_HC, "day_hc": th._D_HC, "night_vivid": th._N_VIVID, "day_vivid": th._D_VIVID}
+    roles = {"night_red": th._N_RED, "night_hc": th._N_HC, "day_hc": th._D_HC}
     for key, (name, dts, desc, mn, cols) in th.READY_SETS.items():
         expect = b"".join(c_macro(roles[key][k]) for k in th.KEYS)
         check(th.encode_block(cols) == expect and len(expect) == 64, "Z3: набір «%s»: 64 байти == формат прошивки" % name)
@@ -275,7 +279,7 @@ class FakeFlash:
 def test_radio_io():
     other = [(1, bytes(range(200))), (2, b"\x07" * 40)]
     cols_d = th.stock_colors("day")
-    cols_n = th.available_sets("night")[2][3]
+    cols_n = list(th.READY_SETS["night_red"][4])
 
     # a) області OpenGD77 нема
     f = FakeFlash(magic=False).install()
@@ -558,7 +562,10 @@ def test_gui():
         check(p.colors["night"] == th.READY_SETS["night_hc"][4] and not p.warn_label.cget("text"), "T4: набір «Ніч: високий контраст» застосовано, слабкого контрасту нема")
         # «Скинути до стокової»
         p._on_reset()
-        check(p.colors["night"] == th.stock_colors("night") and p.touched["night"], "T2: «Скинути до стокової» повертає значення прошивки (і позначає як незаписане)")
+        check(p.colors["night"] == th.stock_colors("night", "ua") and p.touched["night"], "T2: «Скинути до стокової» повертає значення прошивки (і позначає як незаписане)")
+        p._on_reset_vivid()
+        check(p.colors["night"] == th.stock_colors("night") == th.stock_colors("night", "vivid"), "T2: «яскрава» скидає до типової яскравої теми (R150-VIVID)")
+        check(p.reset_vivid_btn.cget("text") == "яскрава" and "яскрава 32 з 32" in p.match_label.cget("text"), "T2: кнопка «яскрава» і збіг 32 з 32 після скидання")
         p.screen_combo.current([k for k, _t in p._screens].index("menu"))
         p._on_screen_change()
         check(th.INDEX["FG_DEFAULT"] in set(p._display.px) and max(p._display.px) >= 64, "T3: перемикач екранів: меню намальоване плитками (R139)")
@@ -638,7 +645,7 @@ def test_gui():
         check(p.colors["night"] == th.READY_SETS["night_hc"][4] and p.base["night"] == p.colors["night"] and not any(p.touched.values()), "CE1: читання з рації принесло записану нічну тему")
         # CE4: скинути до стокової й записати -- байти == стокові
         p.daytime.set("night")
-        p._on_reset()
+        p._on_reset_vivid()
         p._on_write()
         _wait_idle(app)
         check(th.read_theme(None, "night")[1] == th.stock_colors("night"), "CE4: після «Скинути до стокової» + запису в рації -- стокова тема")

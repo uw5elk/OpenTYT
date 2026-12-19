@@ -128,9 +128,13 @@ _CLASSIC = {
     ),
 }
 
-DEFAULT_VARIANT = "ua"
-VARIANT_NAMES = {"ua": "Стокова (українська збірка)", "classic": "Класична (збірки іншими мовами)"}
-_TABLES = {"ua": _UA, "classic": _CLASSIC}
+# R150-VIVID: типова гілка -- «яскрава» (themeDefaults з ENABLE_VIVID_THEME, з нею збирається українська прошивка). Її таблиця (_VIVID)
+# заповнюється нижче з ролей _N_VIVID/_D_VIVID, бо ті визначено разом з готовими наборами. «ua» -- стара українська гілка (прошивка без
+# ENABLE_VIVID_THEME), «classic» -- збірки іншими мовами.
+DEFAULT_VARIANT = "vivid"
+VARIANT_NAMES = {"vivid": "Яскрава OpenTYT (типова)", "ua": "Стара українська (без яскравих тем)", "classic": "Класична (збірки іншими мовами)"}
+_VIVID = {}
+_TABLES = {"vivid": _VIVID, "ua": _UA, "classic": _CLASSIC}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -234,7 +238,7 @@ def gtm_name_hint(path):
 
 
 def match_counts(colors, daytime):
-    """Скільки з 32 елементів збігаються зі стоковою таблицею кожної з двох гілок: {'ua': n, 'classic': n}."""
+    """Скільки з 32 елементів збігаються зі стоковою таблицею кожної гілки: {'vivid': n, 'ua': n, 'classic': n}."""
     return {v: sum(1 for a, b in zip(colors, stock_colors(daytime, v)) if a == b) for v in VARIANT_NAMES}
 
 
@@ -359,8 +363,8 @@ _D_HC = {
     "FG_GPS_COLOUR": 0x000080, "FG_BD_COLOUR": 0xB00000,
 }
 
-# R150-VIVID: «Яскрава» -- ТІ САМІ значення, що themeDefaults у прошивці з ENABLE_VIVID_THEME (звіряє test_r28.py). Ніч: темно-синє тло,
-# шапка темно-синьою смугою з жовтим текстом, кожен елемент своїм насиченим кольором (за темою власника з фото), текст не нижче 7:1. День: біле тло.
+# R150-VIVID: «Яскрава» -- ТІ САМІ значення, що themeDefaults у прошивці з ENABLE_VIVID_THEME (звіряє test_r28.py). Ніч: чисто чорне тло,
+# шапка темно-синьою смугою з жовтим текстом, кожен елемент своїм насиченим кольором (за темою власника з фото), текст не нижче 7:1. День: чисто біле тло.
 _N_VIVID = {
     "FG_DEFAULT": 0xFFFFFF, "BG": 0x000000, "FG_DECORATION": 0x00C8FF, "FG_TEXT_INPUT": 0xFFFFFF,
     "FG_SPLASHSCREEN": 0xFFFF00, "BG_SPLASHSCREEN": 0x000000, "FG_NOTIFICATION": 0x00E5FF, "FG_WARNING_NOTIFICATION": 0xFFB000,
@@ -384,16 +388,15 @@ _D_VIVID = {
     "FG_SATELLITE_COLOUR": 0x005000, "FG_GPS_NUMBER": 0x000000, "FG_GPS_COLOUR": 0x0000C0, "FG_BD_COLOUR": 0x900000,
 }
 
+_VIVID["day"] = tuple(_D_VIVID[k] for k in KEYS)
+_VIVID["night"] = tuple(_N_VIVID[k] for k in KEYS)
+
 # ключ набору -> (назва, на які теми, опис, мінімум контрасту, який набір ГАРАНТУЄ для всіх текстових пар, кольори)
 READY_SETS = {
     "night_red": ("Ніч: червона, мінімум світла", ("night",),
                   "чорне тло й лише червоно-бурштинові відтінки (не засліплює в темряві); текст не нижче 4.5:1", TEXT_MIN, _from_roles(_N_RED)),
     "night_hc": ("Ніч: високий контраст", ("night",),
                  "чисто чорне тло, яскравий білий/жовтий/блакитний текст; не нижче 7:1", HIGH_MIN, _from_roles(_N_HC)),
-    "night_vivid": ("Ніч: яскрава (OpenTYT)", ("night",),
-                    "чорне тло, жовта шапка й назва каналу, блакитна TG, зелена RX, червона TX; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_N_VIVID)),
-    "day_vivid": ("День: яскрава (OpenTYT)", ("day",),
-                  "біле тло, темні насичені сині, зелені, червоні й бірюзові кольори; як «Скинути тему» в прошивці з яскравими темами; не нижче 7:1", HIGH_MIN, _from_roles(_D_VIVID)),
     "day_hc": ("День: високий контраст на сонці", ("day",),
                "біле тло, чорний і темні насичені кольори; не нижче 7:1", HIGH_MIN, _from_roles(_D_HC)),
 }
@@ -402,7 +405,7 @@ READY_SETS = {
 def available_sets(daytime):
     """Список (ключ, назва, опис, кольори) для обраної теми: стокова, класична й готові набори, що підходять."""
     out = []
-    for var in ("ua", "classic"):
+    for var in VARIANT_NAMES:
         out.append(("stock_" + var, VARIANT_NAMES[var], "значення з прошивки (themeInitToDefaultValues)", stock_colors(daytime, var)))
     for key, (name, dts, desc, _min, cols) in READY_SETS.items():
         if daytime in dts:

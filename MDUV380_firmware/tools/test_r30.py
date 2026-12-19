@@ -156,9 +156,9 @@ def test_gtm():
         th.save_gtm(out, th.load_gtm(os.path.join(TESTDATA, f)))
         check(open(out, "rb").read() == raw, "Z2: %s: завантажити -> зберегти == ті самі 64 байти" % f)
     # збіги зі стоковими таблицями ОБЧИСЛЕНО (числа з claude/theme-format.md: нічна 0/1, денна 15/17)
-    check(th.match_counts(night, "night") == {"ua": 0, "classic": 1}, "Z2: нічна: збіг з UA 0 з 32, з класичною 1 з 32 (%r)" % th.match_counts(night, "night"))
-    check(th.match_counts(day, "day") == {"ua": 15, "classic": 17}, "Z2: денна: збіг з UA 15 з 32, з класичною 17 з 32 (%r)" % th.match_counts(day, "day"))
-    check(th.match_counts(th.stock_colors("night", "ua"), "night") == {"ua": 32, "classic": th.match_counts(th.stock_colors("night", "ua"), "night")["classic"]},
+    check({k: v for k, v in th.match_counts(night, "night").items() if k != "vivid"} == {"ua": 0, "classic": 1}, "Z2: нічна: збіг з UA 0 з 32, з класичною 1 з 32 (%r)" % th.match_counts(night, "night"))
+    check({k: v for k, v in th.match_counts(day, "day").items() if k != "vivid"} == {"ua": 15, "classic": 17}, "Z2: денна: збіг з UA 15 з 32, з класичною 17 з 32 (%r)" % th.match_counts(day, "day"))
+    check(th.match_counts(th.stock_colors("night", "ua"), "night")["ua"] == 32,
           "Z2: стокова UA збігається сама з собою на 32")
     # відмови: інша довжина
     d = tempfile.mkdtemp(prefix="r30_")
