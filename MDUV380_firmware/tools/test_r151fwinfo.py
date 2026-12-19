@@ -5,7 +5,8 @@
   2  «Налаштування» (UA): MENU_FIRMWARE_INFO нема (порядок решти перевіряє test_r91a); НЕ-UA без змін;
   3  «Про прошивку»: відкрите з «Параметрів» -- ▲ з першої сторінки повертає (menuSystemPopPreviousMenu), відпускання ▼, яким відкрили,
      не гортає сторінку; відкрите інакше (швидка клавіша) -- як раніше;
-  4  мутанти: кожна перевірка ловить зламаний варіант.
+  4  мутанти: кожна перевірка ловить зламаний варіант;
+  5  типова збірка (AES0) і AES1 без змін: коду й оголошення R151 у них нема (tools/default_build.sha256).
 Запуск: python3 tools/test_r151fwinfo.py"""
 import os
 import re
@@ -66,6 +67,19 @@ def main():
     check(not fw_logic_ok(src.replace("skipDownRelease = fromRadioInfosPending;", "skipDownRelease = false;")), "мутант: відпускання ▼ гортає -- ловиться")
     h = r91.rd(os.path.join(FW, "application/include/user_interface/menuSystem.h"))
     check("void menuFirmwareInfoOpenFromRadioInfos(void);" in h, "оголошення в menuSystem.h")
+    # 5: типова збірка (і будь-яка не-UA) БЕЗ змін -- CLAUDE.md, tools/default_build.sha256 (check_default_build): уся логіка R151 лише під
+    # LANGUAGE_BUILD_UKRAINIAN. Раніше екран «Про прошивку» мінявся безумовно -- контрольна сума типової збірки розійшлась.
+    marks = ("fromRadioInfos", "skipDownRelease", "menuFirmwareInfoOpenFromRadioInfos")
+    def clean(txt):
+        return txt is not None and not any(m in txt for m in marks)
+    for name in ("AES0", "AES1"):
+        fi = r91.pp(incs, cf[name], UI + "menuFirmwareInfoScreen.c")
+        check(clean(fi), "%s (не-UA): екран «Про прошивку» без коду R151 -- типова збірка без змін" % name)
+        ms = r91.pp(incs, cf[name], UI + "menuSystem.c")
+        check(clean(ms), "%s (не-UA): menuSystem.h без оголошення R151 (токени типової збірки ті самі)" % name)
+    fu = r91.pp(incs, cf["UA"], UI + "menuFirmwareInfoScreen.c")
+    check(fu is not None and all(m in fu for m in marks), "UA: код R151 у екрані «Про прошивку» є")
+    check(not clean(fu), "мутант: код без умови LANGUAGE_BUILD_UKRAINIAN -- ловиться")
     if FAILS:
         print("test_r151fwinfo: ПРОВАЛІВ: %d (з %d перевірок)" % (len(FAILS), N[0]))
         return 1
