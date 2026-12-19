@@ -873,7 +873,7 @@ void trxActivateRx(bool critical)
 // SFR-TEST: повернення в прийом після тестового пакета у вільному слоті. Передавач (PA) уже вимкнуто
 // trxFastDMRTx(false). FULL -- рівно те, що робить звичайний кінець DMR-передачі (trxActivateRx);
 // LEAN -- без radioSetRx()/HRC6000SetDMR(): лише живлення LNA, частота прийому й калібрування C6000.
-void trxSfrTestRestoreRx(uint8_t restoreMode)
+SFR_TEST_FAR void trxSfrTestRestoreRx(uint8_t restoreMode)
 {
 	if (restoreMode == SFR_TEST_RESTORE_FAST)
 	{
@@ -898,7 +898,7 @@ void trxSfrTestRestoreRx(uint8_t restoreMode)
 
 // SFR-TEST, проба RFDRY: те саме перемикання AT1846S і HR-C6000, що й trxActivateDMRTx(), але без PA_EN --
 // нічого не випромінюється. Кінець -- тим самим шляхом, що й справжній пакет (таймслот -> trxSfrTestRestoreRx).
-void trxSfrTestActivateTxNoPA(void)
+SFR_TEST_FAR void trxSfrTestActivateTxNoPA(void)
 {
 	currentRadioDevice->trxRxSignal = 0;
 	currentRadioDevice->trxRxNoise = 255;

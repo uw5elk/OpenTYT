@@ -66,6 +66,22 @@ static volatile uint32_t sfrTestRiseCyc;         // DWT заднього фро�
 static volatile bool     sfrTestRiseValid;       // sfrTestRiseCyc ще не віднесено до початку прийомного слота
 static volatile int8_t   sfrTxCallGroup = -1;    // етап 3 (SFRTX, рація Б): -1 -- не рахуємо, 0 -- звичайний виклик, 1 -- з перемиканням
 static volatile bool     sfrTxOnRx;              // між пакетами стоїть частота прийому, LNA увімкнено
+// Прототип П1 (REPEAT, рація Б): повтор прийнятого DMO-виклику у вільному слоті
+enum { SFR_RPT_NONE = 0, SFR_RPT_HEADER, SFR_RPT_VOICE, SFR_RPT_TERM };
+static volatile uint8_t  sfrRptLast;             // тип останнього прийнятого пакета виклику
+static volatile bool     sfrRptActive;           // виклик повторюється
+static volatile bool     sfrRptRxSince;          // з попереднього рішення прийнято пакет
+static volatile uint32_t sfrRptLastRxMs;
+static volatile uint8_t  sfrRptTxSeq;            // позиція наступного голосового пакета передачі в суперкадрі, 0..5 (A..F)
+static volatile bool     sfrRptEndPending;       // прийнято термінатор: вихід із прийому відкладено, доки не передамо свій
+static volatile bool     sfrRptTermSent;         // термінатор замовлено -- на наступному прийомному слоті виходимо (RX_END)
+static volatile bool     sfrRptLcValid;
+static uint8_t           sfrRptLc[LC_DATA_LENGTH];// LC із заголовка (для COPY)
+static void hrc6000SfrRptReset(void);
+static void hrc6000SfrRptOnHeader(void);
+static void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t *ambe27);
+static bool hrc6000SfrRptOnTerminator(void);
+static void hrc6000SfrRptSchedule(void);
 #endif
 #include "interfaces/gps.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -1300,7 +1316,12 @@ static inline void hrc6000SysReceivedDataInt(void)
 	{
 		if ((currentRadioDevice->trxDMRModeRx == DMR_MODE_DMO) && hrc6000CallAcceptFilter())
 		{
-			slotState = DMR_STATE_RX_END;
+#if defined(SFR_TEST)
+			if (hrc6000SfrRptOnTerminator() == false)     // прототип П1: RX_END відкладено, доки не передамо термінатор
+#endif
+			{
+				slotState = DMR_STATE_RX_END;
+			}
 #ifdef DMR_AES_DIAG_RX
 			dmrAesDiagRxMark(4); // RXEND: CRC-valid Terminator
 #endif
@@ -1344,6 +1365,12 @@ static inline void hrc6000SysReceivedDataInt(void)
 	// Check for correct received packet
 	if (hrc6000CrcIsValid() && (rxPrivacyIndicator == 0) && (slotState < DMR_STATE_TX_START_1))
 	{
+#if defined(SFR_TEST)
+		if ((rxSyncClass == SYNC_CLASS_DATA) && (rxDataType == 1) && sfrTestRepeatOn() && hrc6000CheckColourCodeFilter())
+		{
+			hrc6000SfrRptOnHeader();                      // прототип П1: заголовок LC виклику -- повторити
+		}
+#endif
 		// Start RX
 		if (slotState == DMR_STATE_IDLE)
 		{
@@ -1464,6 +1491,10 @@ static inline void hrc6000SysReceivedDataInt(void)
 				if (sfrTestConfig.enabled)
 				{
 					sfrTestOnVoiceBurst((const uint8_t *)(DMR_frame_buffer + LC_DATA_LENGTH), sequenceNumber, ticksGetMillis());
+					if (sfrTestRepeatOn())
+					{
+						hrc6000SfrRptOnVoice(sequenceNumber, (const uint8_t *)(DMR_frame_buffer + LC_DATA_LENGTH));
+					}
 				}
 #endif
 				dmrAesRxBurst(rxDataType & 0x07); // AES: advance superframe/keystream offset (decrypt happens in codecDecode; no-op unless ENABLE_AES)
@@ -1803,7 +1834,7 @@ enum { SFR_END_TS = 0, SFR_END_HW, SFR_END_WD };
 
 // Кінець проби. Якщо AT1846S перемикали на передачу (TX, RFDRY, CARRIER) -- вимикаємо PA й повертаємо прийом
 // так само, як у етапі 0; для C6K (RF не чіпали) лише знімаємо прапорці.
-static void hrc6000SfrTestEndBurst(int how)
+static SFR_TEST_FAR void hrc6000SfrTestEndBurst(int how)
 {
 	sfrTestBurstActive = false;
 	sfrTestBurstPending = false;
@@ -1826,7 +1857,7 @@ static void hrc6000SfrTestEndBurst(int how)
 }
 
 // Проби без передачі: RESTORE / SETDMR / RETUNE -- лише та частина повернення в прийом, яку перевіряємо
-static void hrc6000SfrTestChurn(uint8_t probe)
+static SFR_TEST_FAR void hrc6000SfrTestChurn(uint8_t probe)
 {
 	uint32_t c0 = DWT->CYCCNT;
 
@@ -1855,7 +1886,7 @@ static void hrc6000SfrTestChurn(uint8_t probe)
 	sfrTestCounters.actStarted++;
 }
 
-static bool sfrTestProbeIsChurn(uint8_t probe)
+static SFR_TEST_FAR bool sfrTestProbeIsChurn(uint8_t probe)
 {
 	return (probe == SFR_PROBE_RESTORE) || (probe == SFR_PROBE_SETDMR) || (probe == SFR_PROBE_RETUNE) ||
 			(probe == SFR_PROBE_RXCYCLE) || (probe == SFR_PROBE_FREQREGS);
@@ -1863,7 +1894,7 @@ static bool sfrTestProbeIsChurn(uint8_t probe)
 
 // Аварійний таймер (контекст задачі, як hrc6000TxBurstCallback): передавач не має лишитись увімкненим,
 // якщо таймслот-переривання не прийшло (наприклад, виклик скінчився одразу після тестового пакета).
-static void hrc6000SfrTestWatchdogCallback(void)
+static SFR_TEST_FAR void hrc6000SfrTestWatchdogCallback(void)
 {
 	if (slotState >= DMR_STATE_TX_START_1)
 	{
@@ -1887,7 +1918,7 @@ static void hrc6000SfrTestWatchdogCallback(void)
 
 // Початок прийомного слота (верх таймслот-переривання, стан RX_1): кінець проби C6K, задній фронт RF_TX,
 // проби RESTORE/SETDMR/RETUNE у звичайному місці (там, де справжній пакет повертає прийом).
-static void hrc6000SfrTestAtRxSlotTop(uint32_t tsCyc)
+static SFR_TEST_FAR void hrc6000SfrTestAtRxSlotTop(uint32_t tsCyc)
 {
 	if (sfrTestBurstActive)
 	{
@@ -1913,7 +1944,7 @@ static void hrc6000SfrTestAtRxSlotTop(uint32_t tsCyc)
 }
 
 // Початок вільного слота (стан RX_2, після запису 0x41): проби RFDRY / CARRIER і ранні RESTORE/SETDMR/RETUNE
-static void hrc6000SfrTestAtFreeSlot(uint32_t tsCyc)
+static SFR_TEST_FAR void hrc6000SfrTestAtFreeSlot(uint32_t tsCyc)
 {
 	uint8_t probe = sfrTestConfig.probe;
 
@@ -1976,13 +2007,159 @@ static void hrc6000SfrTestAtFreeSlot(uint32_t tsCyc)
 
 // Етап 3 (SFRTX): між пакетами звичайного голосового виклику повернути частоту прийому й LNA (toTx = false,
 // одразу після radioFastTx(false)) або передачу (toTx = true, перед radioFastTx(true))
-static void hrc6000SfrTxSwap(bool toTx)
+static SFR_TEST_FAR void hrc6000SfrTxSwap(bool toTx)
 {
 	uint32_t c0 = DWT->CYCCNT;
 
 	radioSfrTestTxSwap(toTx, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0));
 	sfrTxOnRx = !toTx;
 	sfrTestNoteSwap(toTx, sfrTestCycToUs(DWT->CYCCNT - c0));
+}
+
+// ---- Прототип П1 (REPEAT): повтор DMO-виклику у вільному слоті ----------------------------------------------
+static SFR_TEST_FAR void hrc6000SfrRptReset(void)
+{
+	sfrRptActive = false;
+	sfrRptLast = SFR_RPT_NONE;
+	sfrRptRxSince = false;
+	sfrRptEndPending = false;
+	sfrRptTermSent = false;
+	sfrRptLcValid = false;
+	sfrRptTxSeq = 0;
+}
+
+static SFR_TEST_FAR void hrc6000SfrRptStart(void)
+{
+	if (sfrRptActive == false)
+	{
+		hrc6000SfrRptReset();
+		sfrRptActive = true;
+		sfrTestCounters.rptCalls++;
+	}
+}
+
+// Заголовок LC (дані, тип 1) з правильним CC: наступний вільний слот -- теж заголовок
+static SFR_TEST_FAR void hrc6000SfrRptOnHeader(void)
+{
+	if (sfrRptTermSent)
+	{
+		return;                                       // попередній виклик ще закривається
+	}
+	hrc6000SfrRptStart();
+	if (SPI0ReadPageRegByteArray(0x02, 0x00, sfrRptLc, LC_DATA_LENGTH) == kStatus_Success)
+	{
+		sfrRptLcValid = true;
+	}
+	sfrRptLast = SFR_RPT_HEADER;
+	sfrRptTxSeq = 0;
+	sfrRptRxSince = true;
+	sfrRptLastRxMs = ticksGetMillis();
+}
+
+// Голосовий пакет (номер у суперкадрі 1..6 = A..F)
+static SFR_TEST_FAR void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t *ambe27)
+{
+	if (sfrRptTermSent)
+	{
+		return;
+	}
+	hrc6000SfrRptStart();
+	sfrRptLast = SFR_RPT_VOICE;
+	sfrRptTxSeq = (uint8_t)(sequenceNumber % SUPERFRAME_NUM_FRAMES);   // наступний після прийнятого, 0-based
+	sfrRptRxSince = true;
+	sfrRptLastRxMs = ticksGetMillis();
+
+	if (sfrTestConfig.opts & SFR_OPT_COPY)
+	{
+		SPI1WritePageRegByteArray(0x03, 0x00, (uint8_t *)ambe27, AMBE_AUDIO_LENGTH);
+		sfrTestCounters.rptCopied++;
+		if (sfrRptLcValid)
+		{
+			SPI0WritePageRegByteArray(0x02, 0x00, sfrRptLc, LC_DATA_LENGTH);
+			sfrTestCounters.rptLcCopied++;
+		}
+	}
+}
+
+// Термінатор виклику. true -- повтор іде: вихід із прийому (RX_END) відкладаємо, доки не передамо свій термінатор
+static SFR_TEST_FAR bool hrc6000SfrRptOnTerminator(void)
+{
+	if ((sfrTestRepeatOn() == false) || (sfrRptActive == false) || sfrRptTermSent)
+	{
+		return false;
+	}
+	sfrRptLast = SFR_RPT_TERM;
+	sfrRptEndPending = true;
+	sfrRptRxSince = true;
+	sfrRptLastRxMs = ticksGetMillis();
+	return true;
+}
+
+// Початок прийомного слота k (стан RX_1, TS захоплено): замовити передачу в слоті k+1 і її тип
+static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
+{
+	uint8_t type;
+
+	if ((sfrRptActive == false) || sfrRptTermSent)
+	{
+		SPI0WritePageRegByte(0x04, 0x41, 0x00);       // No Transmit or receive in next timeslot
+		return;
+	}
+
+	if ((sfrRptRxSince == false) && ((ticksGetMillis() - sfrRptLastRxMs) > SFR_RPT_HOLD_MS))
+	{
+		sfrTestCounters.rptStopLost++;
+		hrc6000SfrRptReset();
+		SPI0WritePageRegByte(0x04, 0x41, 0x00);
+		return;
+	}
+
+	if ((trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL) || sfrTestBurstActive || trxIsTransmittingDMR)
+	{
+		if (trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL)
+		{
+			sfrTestCounters.skipPower++;
+		}
+		else
+		{
+			sfrTestCounters.skipNotReady++;
+		}
+		if (sfrRptLast == SFR_RPT_TERM)
+		{
+			sfrRptTermSent = true;                    // свій термінатор не вийде -- просто виходимо з прийому
+		}
+		SPI0WritePageRegByte(0x04, 0x41, 0x00);
+		return;
+	}
+
+	switch (sfrRptLast)
+	{
+		case SFR_RPT_HEADER:
+			type = 0x10;                              // Voice LC Header
+			sfrTestCounters.rptHeaders++;
+			break;
+		case SFR_RPT_TERM:
+			type = 0x20;                              // Terminator with LC
+			sfrTestCounters.rptTerm++;
+			sfrRptTermSent = true;
+			break;
+		default:
+			type = (uint8_t)(0x08 + (sfrRptTxSeq << 4));  // Voice A..F
+			sfrRptTxSeq = (uint8_t)((sfrRptTxSeq + 1) % SUPERFRAME_NUM_FRAMES);
+			sfrTestCounters.rptVoice++;
+			if (sfrRptRxSince == false)
+			{
+				sfrTestCounters.rptStale++;
+			}
+			break;
+	}
+
+	sfrRptRxSince = false;
+	sfrTestCounters.actRequested++;
+	sfrTestBurstPending = true;
+	SPI0WritePageRegByte(0x04, 0x41, 0x80);           // Transmit during next timeslot
+	SPI0WritePageRegByte(0x04, 0x50, type);
+	addTimerCallback(hrc6000SfrTestWatchdogCallback, SFR_TEST_WATCHDOG_MS, MENU_ANY, true);
 }
 #endif
 
@@ -2011,6 +2188,13 @@ void hrc6000TimeslotInterruptHandler(void)
 	if ((slotState == DMR_STATE_RX_1) && sfrTestConfig.enabled)
 	{
 		hrc6000SfrTestAtRxSlotTop(sfrTestSlotTopCyc);
+	}
+	if ((slotState == DMR_STATE_RX_1) && sfrRptTermSent && (sfrTestBurstActive == false))
+	{
+		// Прототип П1: свій термінатор відпередавали (або не змогли) -- тепер відкладений вихід із прийому
+		sfrTestBurstPending = false;
+		hrc6000SfrRptReset();
+		slotState = DMR_STATE_RX_END;
 	}
 #endif
 
@@ -2212,7 +2396,11 @@ void hrc6000TimeslotInterruptHandler(void)
 						sfrTestCounters.actRequested++;
 					}
 
-					if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe) && sfrTestProbeRadiates(probe) &&
+					if (probe == SFR_PROBE_REPEAT)
+					{
+						hrc6000SfrRptSchedule();                 // прототип П1: сам пише 0x41/0x50 для вільного слота
+					}
+					else if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe) && sfrTestProbeRadiates(probe) &&
 							(trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL))
 					{
 						sfrTestCounters.skipPower++;
@@ -2267,6 +2455,9 @@ void hrc6000TimeslotInterruptHandler(void)
 			break;
 
 		case DMR_STATE_RX_END: // Stop RX
+#if defined(SFR_TEST)
+			hrc6000SfrRptReset();
+#endif
 			HRC6000ClearActiveDMRID();
 			HRC6000InitDigitalDmrRx();
 			audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
@@ -2802,9 +2993,9 @@ void hrc6000TxInterruptHandler(void)
 		}
 		sfrA0 = DWT->CYCCNT;
 
-		if (sfrTestConfig.probe == SFR_PROBE_FASTTX)
+		if ((sfrTestConfig.probe == SFR_PROBE_FASTTX) || (sfrTestConfig.probe == SFR_PROBE_REPEAT))
 		{
-			// Етап 2: легке перемикання на передачу (без RX вимк./увімк., HRC6000SetDMR, калібрування)
+			// Етап 2 / прототип П1: легке перемикання на передачу (без RX вимк./увімк., HRC6000SetDMR, калібрування)
 			radioSfrTestFastTx(true, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0), true);
 			trxIsTransmittingDMR = true;
 			trxDMRstartTime = ticksGetMillis();

@@ -33,6 +33,16 @@
  *   RXPARITY  (рація А) нічого не робить, лише ділить прийняті виклики на групи за парністю: 1-й, 3-й ... -- група 0,
  *             2-й, 4-й ... -- група 1. З ALT на Б це «звичайні» і «SFR» виклики в одному прогоні.
  *
+ * Етап 3 показав: передача з перемиканням між пакетами така ж чиста, як звичайна. Прототип SFR (етап П1):
+ *
+ *   REPEAT    (рація Б) кожен прийнятий DMO-пакет того самого виклику (заголовок LC, голос A..F, термінатор)
+ *             передається ще раз у вільному слоті, з легким перемиканням AT1846S, як FASTTX. Передачу в слоті k+1
+ *             замовляємо на початку слота k (0x41 = 0x80) і даємо тип за попереднім прийнятим пакетом; вміст --
+ *             те, що HR-C6000 тримає на сторінках 0x02 (LC) і 0x03 (AMBE). Опція COPY: після прийому голосового
+ *             пакета ще й записати його AMBE (і LC із заголовка) на ці сторінки -- на випадок, якщо буфери прийому
+ *             й передачі в HR-C6000 різні. Термінатор передаємо, а вихід із прийому (RX_END) відкладаємо на два
+ *             слоти, щоб передача встигла. Лише 50/250 мВт, лише DMO, не в Hotspot і не під час власного PTT.
+ *
  * Проба виконується в кожному N-му вільному слоті (everyN). Прийомні слоти діляться на дві групи: «після проби»
  * (у попередньому вільному слоті була проба) і «чисті». Так одна серія дає порівняння A/B в однакових умовах.
  * Для кожної групи рахуються втрачені пакети, помилки AMBE за позицією кадру в пакеті (0 -- початок пакета,
@@ -54,7 +64,9 @@
 
 #if defined(SFR_TEST)
 
-#define SFR_TEST_FORMAT_VERSION      4
+#define SFR_TEST_FORMAT_VERSION      5
+// Код тесту лежить у флеші за кодеком (STM32F405VGTX_FLASH_RODATA_AFTER_CODEC.ld, .sfr_test_text): до кодека місця немає
+#define SFR_TEST_FAR                 __attribute__((section(".sfr_test_text")))
 #define SFR_TEST_MAX_POWER_LEVEL     1      // 0 = 50 мВт, 1 = 250 мВт; на вищій потужності тест НЕ випромінює
 #define SFR_TEST_DEFAULT_MINUTES     10
 #define SFR_TEST_MAX_MINUTES         60
@@ -62,6 +74,7 @@
 #define SFR_TEST_CALL_GAP_MS         500    // пауза між голосовими пакетами, після якої вважаємо, що почався новий виклик
 #define SFR_TEST_WATCHDOG_MS         80     // аварійне вимкнення передавача, якщо таймслот-переривання не прийшло
 #define SFR_TEST_HWEND_MIN_US        15000  // задній фронт RF_TX раніше за це -- не кінець пакета, HWEND його не бере
+#define SFR_RPT_HOLD_MS              130    // REPEAT: без жодного прийнятого пакета довше за це -- повтор виклику зупиняємо
 
 enum
 {
@@ -79,6 +92,7 @@ enum
 	SFR_PROBE_FASTTX,
 	SFR_PROBE_SFRTX,        // етап 3: рація Б
 	SFR_PROBE_RXPARITY,     // етап 3: рація А
+	SFR_PROBE_REPEAT,       // прототип П1: рація Б повторює виклик у вільному слоті
 	SFR_PROBE_COUNT
 };
 
@@ -89,7 +103,8 @@ enum
 #define SFR_OPT_NOFREQ     0x08   // FASTDRY/FASTTX: не перестроювати частоту (лише стенд, передача на 3 кГц нижче)
 #define SFR_OPT_KEEPLNA    0x10   // FASTDRY: не вимикати LNA
 #define SFR_OPT_ALT        0x20   // SFRTX: перемикання лише в кожному другому виклику (2-й, 4-й, ...)
-#define SFR_OPT_MASK       0x3F
+#define SFR_OPT_COPY       0x40   // REPEAT: записувати прийняті AMBE/LC на сторінки передачі HR-C6000
+#define SFR_OPT_MASK       0x7F
 
 // Способи повернення в прийом (trxSfrTestRestoreRx)
 enum { SFR_TEST_RESTORE_FULL = 0, SFR_TEST_RESTORE_LEAN = 1, SFR_TEST_RESTORE_FAST = 2 };
@@ -156,6 +171,15 @@ typedef struct
 	uint32_t swapTxCount;    // повернень на передачу перед пакетом (LNA, частота TX, ЦАП)
 	uint32_t swapTxUsSum;
 	uint32_t swapTxUsMax;
+	// Прототип П1, рація Б (REPEAT). Пакети тут -- замовлені передачі (0x41 = 0x80); почались -- actStarted.
+	uint32_t rptCalls;       // викликів, які почали повторювати
+	uint32_t rptHeaders;     // замовлено заголовків LC
+	uint32_t rptVoice;       // замовлено голосових пакетів
+	uint32_t rptTerm;        // замовлено термінаторів
+	uint32_t rptStale;       // голосових пакетів замовлено без нового прийнятого (пакет загубився -- піде старий вміст)
+	uint32_t rptStopLost;    // повтор зупинено: довше SFR_RPT_HOLD_MS нічого не прийнято
+	uint32_t rptCopied;      // COPY: записано AMBE на сторінку 0x03
+	uint32_t rptLcCopied;    // COPY: записано LC на сторінку 0x02
 } sfrTestCounters_t;
 
 typedef struct
@@ -198,6 +222,7 @@ void sfrTestNoteRise(uint32_t widthUs);
 void sfrTestNoteRiseToTs(uint32_t us);
 void sfrTestNoteSwap(bool toTx, uint32_t us);
 uint32_t sfrTestCycToUs(uint32_t cycles);
+bool sfrTestRepeatOn(void);                              // REPEAT увімкнено й не прострочено
 int  sfrTestDump(uint8_t *out, int maxLen);               // відповідь 0xB8 (без 'C', len)
 
 // codec.c: кількість виправлених біт даних у C0 і C1 одного кадру AMBE (9 байт), як mbelib (errs / errs2 - errs)

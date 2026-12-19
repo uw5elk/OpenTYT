@@ -370,7 +370,7 @@ void radioSetTx(uint8_t band)
 
 #if defined(SFR_TEST)
 // SFR-TEST, проба RFDRY: цифрова гілка radioSetTx() без PA_EN_1/PA_EN_2 і без перемикача діапазону PA.
-void radioSfrTestSetTxNoPA(uint8_t band)
+SFR_TEST_FAR void radioSfrTestSetTxNoPA(uint8_t band)
 {
 	UNUSED_PARAMETER(band);
 
@@ -384,7 +384,7 @@ void radioSfrTestSetTxNoPA(uint8_t band)
 }
 
 // Етап 2 -- частини radioSetFrequency() окремо.
-void radioSfrTestRxCycle(void)
+SFR_TEST_FAR void radioSfrTestRxCycle(void)
 {
 	uint8_t hi = currentRadioDevice->currentBandWidthIs25kHz ? 0x70 : 0x60;
 
@@ -392,7 +392,7 @@ void radioSfrTestRxCycle(void)
 	radioWriteReg2byte(0x30, hi, 0x26); // RX on
 }
 
-void radioSfrTestWriteFreqRegs(uint32_t f_in, bool tx)
+SFR_TEST_FAR void radioSfrTestWriteFreqRegs(uint32_t f_in, bool tx)
 {
 	if (tx)
 	{
@@ -408,7 +408,7 @@ void radioSfrTestWriteFreqRegs(uint32_t f_in, bool tx)
 }
 
 // Легке перемикання на передачу: без RX вимк./увімк., без калібрування й HRC6000SetDMR() (режим DMR уже стоїть).
-void radioSfrTestFastTx(bool pa, bool changeFreq, bool lnaOff)
+SFR_TEST_FAR void radioSfrTestFastTx(bool pa, bool changeFreq, bool lnaOff)
 {
 	if (lnaOff)
 	{
@@ -446,7 +446,7 @@ void radioSfrTestFastTx(bool pa, bool changeFreq, bool lnaOff)
 }
 
 // Легке повернення в прийом: PA вимк., 0x30 = прийом, частота прийому, ЦАП VHF = 0, LNA увімк.
-void radioSfrTestFastRx(bool changeFreq)
+SFR_TEST_FAR void radioSfrTestFastRx(bool changeFreq)
 {
 	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_RESET);
 	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_RESET);
@@ -466,7 +466,7 @@ void radioSfrTestFastRx(bool changeFreq)
 // Етап 3 (SFRTX): між пакетами звичайного голосового виклику. PA і 0x30 перемикає radioFastTx() як завжди,
 // тут -- лише те, що ще потрібно ретранслятору: частота, ЦАП (спільний з підстройкою VHF-приймача) і LNA.
 // toTx = false -- після radioFastTx(false); toTx = true -- перед radioFastTx(true).
-void radioSfrTestTxSwap(bool toTx, bool changeFreq)
+SFR_TEST_FAR void radioSfrTestTxSwap(bool toTx, bool changeFreq)
 {
 	if (toTx)
 	{

@@ -55,17 +55,22 @@ uint32_t sfrTestCycToUs(uint32_t cycles)
 
 bool sfrTestProbeRadiates(uint8_t probe)
 {
-	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_CARRIER) || (probe == SFR_PROBE_FASTTX);
+	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_CARRIER) || (probe == SFR_PROBE_FASTTX) || (probe == SFR_PROBE_REPEAT);
 }
 
 bool sfrTestProbeUsesC6kTx(uint8_t probe)
 {
-	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_C6K) || (probe == SFR_PROBE_FASTTX);
+	return (probe == SFR_PROBE_TX) || (probe == SFR_PROBE_C6K) || (probe == SFR_PROBE_FASTTX) || (probe == SFR_PROBE_REPEAT);
+}
+
+bool sfrTestRepeatOn(void)
+{
+	return (sfrTestConfig.probe == SFR_PROBE_REPEAT) && sfrTestActiveNow();
 }
 
 uint8_t sfrTestRestoreModeFor(uint8_t probe)
 {
-	if ((probe == SFR_PROBE_FASTDRY) || (probe == SFR_PROBE_FASTTX))
+	if ((probe == SFR_PROBE_FASTDRY) || (probe == SFR_PROBE_FASTTX) || (probe == SFR_PROBE_REPEAT))
 	{
 		return SFR_TEST_RESTORE_FAST;
 	}
@@ -141,8 +146,10 @@ bool sfrTestActiveNow(void)
 
 void sfrTestRxSlotStart(uint32_t slotStartCyc)
 {
-	if ((sfrTestConfig.probe == SFR_PROBE_RXPARITY) || (sfrTestConfig.probe == SFR_PROBE_SFRTX))
+	if ((sfrTestConfig.probe == SFR_PROBE_RXPARITY) || (sfrTestConfig.probe == SFR_PROBE_SFRTX) ||
+			(sfrTestConfig.probe == SFR_PROBE_REPEAT))
 	{
+		// Етап 3 і REPEAT: розклад проб тут не потрібен (REPEAT вирішує сам у HR-C6000.c)
 		// Етап 3: у вільному слоті нічого не робимо; група -- за парністю виклику
 		s_rxGroup = (sfrTestConfig.probe == SFR_PROBE_RXPARITY) ? s_callGroup : 0;
 		s_rxSlotStartCyc = slotStartCyc;

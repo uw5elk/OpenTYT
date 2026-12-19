@@ -158,6 +158,7 @@ SECTIONS
   {
     . = ALIGN(4);
     *sfr_test.o(.text .text*)
+    *(.sfr_test_text*)
     . = ALIGN(4);
   } >FLASH
 

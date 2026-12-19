@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-sfr_test.py -- SFR-TEST (етапи 1-3): проби у вільному слоті під час DMO-прийому й лічильники (USB CPS, опкод 0xB8).
+sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у вільному слоті під час DMO-прийому й лічильники (USB CPS, опкод 0xB8).
 
-Працює лише з тестовою збіркою `make SFR_TEST=1` етапу 3 (формат відповіді v4). Звичайна прошивка відповість "-".
+Працює лише з тестовою збіркою `make SFR_TEST=1` прототипу П1 (формат відповіді v5). Звичайна прошивка відповість "-".
 ЛИШЕ СТЕНД: антена рації B -- еквівалент навантаження, потужність каналу 50 мВт (вище 250 мВт рація проби з
 випромінюванням пропускає сама).
 
@@ -24,20 +24,24 @@ sfr_test.py -- SFR-TEST (етапи 1-3): проби у вільному сло�
     sfrtx    рація Б: у звичайному виклику між пакетами повертається на частоту прийому з увімкненим LNA, як
              ретранслятор; --alt -- лише в кожному другому виклику (1-й звичайний, 2-й з перемиканням, ...)
     rxparity рація А: лише ділить прийняті виклики на групи за парністю (1-й, 3-й ... / 2-й, 4-й ...)
+  прототип П1 (три пристрої: А говорить, Б повторює, В слухає):
+    repeat   рація Б: кожен прийнятий пакет DMO-виклику передає ще раз у вільному слоті на тій самій частоті;
+             --copy -- ще й переписувати прийняті AMBE/LC на сторінки передачі HR-C6000
 
 Опції: --every N (проба в кожному N-му вільному слоті; 2 = чергування, порівняння всередині одного прогону),
        --lean (швидке повернення), --hwend (tx: вимикати PA по кінцю пакета HR-C6000), --early (restore/setdmr/retune
        робити на 30 мс раніше, на початку вільного слота), --nofreq (fastdry/fasttx: не міняти частоту на +3 кГц),
-       --keeplna (fastdry: не вимикати LNA), --alt (sfrtx: лише кожен другий виклик).
+       --keeplna (fastdry: не вимикати LNA), --alt (sfrtx: лише кожен другий виклик), --copy (repeat).
 
     python sfr_test.py                          # стан і лічильники
     python sfr_test.py --reset --probe c6k --every 2
     python sfr_test.py --probe off              # вимкнути
-    python sfr_test.py --plan --csv stage3.csv  # покроковий план етапу 3 з двома раціями (рекомендовано)
+    python sfr_test.py --plan --csv stage3.csv  # покроковий план етапу 3 з двома раціями
+    python sfr_test.py --proto --csv proto1.csv # покроковий план прототипу П1 (кабель лише на рації Б)
     python sfr_test.py --selftest               # перевірка без рації
 
 Запит: 'C', 0xB8, прапорці (біт0 скинути, біт1 задати режим, біт2 увімк.), проба, хвилин, N, опції.
-Відповідь: 'C', len_hi, len_lo, ver=4, on, probe, opts, everyN, 0, хвилин u16 LE, полів u16 LE, поля uint32 LE
+Відповідь: 'C', len_hi, len_lo, ver=5, on, probe, opts, everyN, 0, хвилин u16 LE, полів u16 LE, поля uint32 LE
 (порядок -- sfrTestCounters_t у application/include/functions/sfr_test.h).
 """
 import os
@@ -48,11 +52,11 @@ import time
 APP_VID, APP_PID = 0x1FC9, 0x0094
 OPCODE = 0xB8
 HDR = 10
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
 PROBES = ["none", "tx", "c6k", "rfdry", "carrier", "restore", "setdmr", "retune", "rxcycle", "freqregs", "fastdry", "fasttx",
-          "sfrtx", "rxparity"]
-OPT_LEAN, OPT_HWEND, OPT_EARLY, OPT_NOFREQ, OPT_KEEPLNA, OPT_ALT = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+          "sfrtx", "rxparity", "repeat"]
+OPT_LEAN, OPT_HWEND, OPT_EARLY, OPT_NOFREQ, OPT_KEEPLNA, OPT_ALT, OPT_COPY = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40
 
 TOP_FIELDS = [
     "calls", "callMs", "missedBySeq", "missedByTime",
@@ -70,7 +74,10 @@ TX_FIELDS = [
     "txCalls0", "txCalls1", "txBursts0", "txBursts1",
     "swapRxCount", "swapRxUsSum", "swapRxUsMax", "swapTxCount", "swapTxUsSum", "swapTxUsMax",
 ]
-FIELDS = TOP_FIELDS + ["g0_" + f for f in GROUP_FIELDS] + ["g1_" + f for f in GROUP_FIELDS] + TX_FIELDS
+RPT_FIELDS = [
+    "rptCalls", "rptHeaders", "rptVoice", "rptTerm", "rptStale", "rptStopLost", "rptCopied", "rptLcCopied",
+]
+FIELDS = TOP_FIELDS + ["g0_" + f for f in GROUP_FIELDS] + ["g1_" + f for f in GROUP_FIELDS] + TX_FIELDS + RPT_FIELDS
 NONE_U32 = 0xFFFFFFFF
 
 
@@ -80,7 +87,7 @@ def decode(body):
         raise ValueError("відповідь коротша за заголовок (%d Б)" % len(body))
     ver, on, probe, opts, every, _z, minutes, nf = struct.unpack_from("<BBBBBBHH", body, 0)
     if ver != FORMAT_VERSION:
-        raise ValueError("версія формату %d, а цей скрипт для %d (етап 3). Інша прошивка? Візьми sfr_test.py з тієї ж теки, що й прошивку."
+        raise ValueError("версія формату %d, а цей скрипт для %d (прототип П1). Інша прошивка? Візьми sfr_test.py з тієї ж теки, що й прошивку."
                          % (ver, FORMAT_VERSION))
     if len(body) < HDR + nf * 4:
         raise ValueError("обірвана відповідь: %d полів потребують %d Б, є %d" % (nf, HDR + nf * 4, len(body)))
@@ -112,6 +119,8 @@ def opts_text(o):
         t.append("keeplna")
     if o & OPT_ALT:
         t.append("alt")
+    if o & OPT_COPY:
+        t.append("copy")
     return "+".join(t)
 
 
@@ -171,6 +180,13 @@ def tx_line(c):
         c["swapTxCount"], ratio(c["swapTxUsSum"], c["swapTxCount"], "%d"), c["swapTxUsMax"])
 
 
+def rpt_line(c):
+    return ("Повтор (рація Б): викликів %d; замовлено заголовків %d, голосових %d (з них без нового прийнятого %d), "
+            "термінаторів %d; передач почалось %d з %d; зупинено через тишу %d; COPY: AMBE %d, LC %d") % (
+        c["rptCalls"], c["rptHeaders"], c["rptVoice"], c["rptStale"], c["rptTerm"], c["actStarted"], c["actRequested"],
+        c["rptStopLost"], c["rptCopied"], c["rptLcCopied"])
+
+
 def render(st, c):
     o = opts_text(st["opts"])
     lines = [
@@ -191,6 +207,8 @@ def render(st, c):
         lines += render_group("Слоти одразу після проби", group(c, 1))
     if c["txCalls0"] or c["txCalls1"] or st["probe"] == PROBES.index("sfrtx"):
         lines += ["", tx_line(c)]
+    if c["rptCalls"] or st["probe"] == PROBES.index("repeat"):
+        lines += ["", rpt_line(c)]
     lines += [
         "",
         "Проба: заплановано %d, почалось %d; вимкнено таймслотом %d, кінцем пакета %d, аварійним таймером %d" % (
@@ -283,7 +301,7 @@ def request(ser, flags, probe=0, minutes=0, every=1, opts=0):
 
 def parse_args(argv):
     a = dict(reset=False, probe=None, every=1, opts=0, minutes=0, csv=None, label="", selftest=False,
-             plan=False, start=1, calls=8, seconds=20)
+             plan=False, proto=False, start=1, calls=8, seconds=20)
     i = 1
     while i < len(argv):
         k = argv[i]
@@ -301,6 +319,10 @@ def parse_args(argv):
             a["opts"] |= OPT_KEEPLNA
         elif k == "--alt":
             a["opts"] |= OPT_ALT
+        elif k == "--copy":
+            a["opts"] |= OPT_COPY
+        elif k == "--proto":
+            a["proto"] = True
         elif k == "--selftest":
             a["selftest"] = True
         elif k == "--plan":
@@ -434,13 +456,79 @@ def run_plan(a, serial_mod, finder=None):
     print("\nНадішли файл %s." % csv)
 
 
+# План прототипу П1: (мітка, опції рації Б, пояснення). Кабель увесь час лише на Б.
+PROTO = [
+    ("1-repeat", 0, "Б повторює, вміст -- те, що HR-C6000 тримає після прийому. А, Б і В поруч"),
+    ("2-repeat-copy", OPT_COPY, "те саме, але Б ще й переписує прийняті AMBE і LC на сторінки передачі. А, Б і В поруч"),
+    ("3-repeat-far", None, "кращий із прогонів 1-2, але А далеко (інша кімната, еквівалент), В поруч із Б"),
+]
+VERDICTS = {"1": "чисто", "2": "хрипить або обривається", "3": "двоїться або луна", "4": "повтору не чути"}
+
+
+def ask_verdict():
+    print("Як звучали виклики на приймачі В?")
+    for k in sorted(VERDICTS):
+        print("  %s -- %s" % (k, VERDICTS[k]))
+    v = input("Цифра або кілька слів: ").strip()
+    v = VERDICTS.get(v, v)
+    return v.replace(",", ";").replace("\n", " ")[:60]
+
+
+def run_proto(a, serial_mod, finder=None):
+    csv = a["csv"] or "proto1.csv"
+    n = a["calls"]
+    plan = PROTO[a["start"] - 1:]
+    print("Прототип П1: %d прогони. Б -- з цією прошивкою, 50 мВт, еквівалент навантаження; А і В -- той самий DMO-канал." % len(plan))
+    print("А говорить (%d викликів по ~%d с на прогін), Б повторює, В слухає. Кабель увесь час на Б. Результати -- у %s." % (
+        n, a["seconds"], csv))
+    print("Рацію Б не вимикай до кінця плану: налаштування тесту живе лише в її пам'яті.")
+    ser = connect("Б", serial_mod, finder)
+    try:
+        for k, (label, opts, why) in enumerate(plan):
+            idx = a["start"] + k
+            if opts is None:
+                b = input("Котрий прогін звучав на В краще, 1 чи 2? [1] ").strip()
+                opts = PROTO[1][1] if b == "2" else PROTO[0][1]
+                label = label + ("-copy" if opts & OPT_COPY else "")
+                input("Віднеси рацію А далеко (інша кімната, антена -- еквівалент), В лиши поруч із Б. Потім Enter... ")
+            print("\n=== Прогін %d: %s -- %s" % (idx, label, why))
+            st, c = decode(request(ser, 0x01 | 0x02 | 0x04, PROBES.index("repeat"), 30, 1, opts))
+            if st["probe"] != PROBES.index("repeat") or not st["on"]:
+                raise RuntimeError("рація Б не прийняла режим repeat")
+            input("Б готова. Зроби %d викликів з А по ~%d с, паузи 3-5 с; слухай на В. Потім натисни Enter... " % (n, a["seconds"]))
+            st, c = decode(request(ser, 0))
+            note = ask_verdict()
+            append_csv(csv, st, c, "%s|%s" % (label, note))
+            print(rpt_line(c))
+            s0 = gstats(group(c, 0))
+            print("Прийом на Б: пакетів %d, зіпсованих кадрів %s, помилок на кадр %s" % (
+                c["g0_bursts"], fmt(s0["badPct"], "%.1f%%"), fmt(s0["errPerFrame"], "%.2f")))
+            if c["rptCalls"] == 0:
+                print("УВАГА: Б не почала повторювати жодного виклику. Той самий канал і CC на А і Б? Канал DMO, не Hotspot?")
+            if c["skipPower"]:
+                print("УВАГА: потужність Б вища за 250 мВт -- повтор пропускався. Постав 50 мВт і повтори прогін: --proto --from %d" % idx)
+            if c["actRequested"] and not c["actStarted"]:
+                print("УВАГА: передачу замовляли, але жодна не почалась.")
+        request(ser, 0x02)   # Б: вимкнути тестовий режим
+    except KeyboardInterrupt:
+        try:
+            request(ser, 0x02)
+        except Exception:
+            pass
+        print("\nПерервано. Повтор на Б вимкнено.")
+        return
+    finally:
+        ser.close()
+    print("\nГотово, повтор на Б вимкнено. Надішли файл %s." % csv)
+
+
 def selftest():
     vals = list(range(1, len(FIELDS) + 1))
     c = dict(zip(FIELDS, vals))
     c.update(calls=2, callMs=6000, g0_rxSlots=100, g0_bursts=99, g0_frames=297, g0_bad=3, g0_errC0=30, g0_errC1=60,
              g1_rxSlots=100, g1_bursts=90, g1_frames=270, g1_bad=54, g1_errF0=180, g1_errF1=45, g1_errF2=45,
              g1_rxDelayCount=0, riseCount=10, riseUsMin=27400, riseUsMax=27600, riseUsSum=275000, riseLong=10)
-    body = struct.pack("<BBBBBBHH", 4, 1, 2, OPT_EARLY, 2, 0, 7, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c[f] for f in FIELDS])
+    body = struct.pack("<BBBBBBHH", FORMAT_VERSION, 1, 2, OPT_EARLY, 2, 0, 7, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c[f] for f in FIELDS])
     st, d = decode(body)
     assert st == dict(on=True, probe=2, opts=OPT_EARLY, every=2, minutes=7), st
     assert d == c
@@ -451,7 +539,7 @@ def selftest():
     assert "Проба: c6k (early), кожен 2-й" in text and "втрачено: 10 (10.0%)" in text and "середнє 27500" in text, text
     assert "20-29 мс: 10" in text, text
     # Довший запис від новішої прошивки
-    st2, d2 = decode(struct.pack("<BBBBBBHH", 4, 0, 0, 0, 1, 0, 0, len(FIELDS) + 1) + b"\0" * 4 * (len(FIELDS) + 1))
+    st2, d2 = decode(struct.pack("<BBBBBBHH", FORMAT_VERSION, 0, 0, 0, 1, 0, 0, len(FIELDS) + 1) + b"\0" * 4 * (len(FIELDS) + 1))
     assert d2["f%d" % len(FIELDS)] == 0 and not st2["on"]
     for bad in (body[:5], body[:-1], struct.pack("<BBBBHH", 1, 0, 0, 0, 0, 0) + b"\0" * 4):
         try:
@@ -467,7 +555,7 @@ def selftest():
     assert build_request(flags_for(a), a["probe"], a["minutes"], a["every"], a["opts"]) == bytes([0x43, 0xB8, 7, 3, 5, 2, 1])
     assert flags_for(parse_args(["x", "--probe", "off"])) == 0x02
     assert flags_for(parse_args(["x"])) == 0
-    assert len(FIELDS) == 68
+    assert len(FIELDS) == 76
     a2 = parse_args(["x", "--probe", "fasttx", "--nofreq", "--keeplna"])
     assert a2["probe"] == 11 and a2["opts"] == OPT_NOFREQ | OPT_KEEPLNA and opts_text(a2["opts"]) == "nofreq+keeplna"
     assert PROBES.index("fastdry") == 10 and PROBES.index("sfrtx") == 12 and PROBES.index("rxparity") == 13
@@ -480,12 +568,23 @@ def selftest():
     c3.update(calls=8, g0_rxSlots=1000, g0_bursts=990, g0_frames=2970, g0_bad=3, g1_rxSlots=1000, g1_bursts=1000,
               g1_frames=3000, g1_bad=30, txCalls0=4, txCalls1=4, txBursts0=1300, txBursts1=1310,
               swapRxCount=1310, swapRxUsSum=131000, swapRxUsMax=150, swapTxCount=1306, swapTxUsSum=156720, swapTxUsMax=170)
-    b3 = struct.pack("<BBBBBBHH", 4, 1, 13, 0, 1, 0, 20, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c3[f] for f in FIELDS])
+    b3 = struct.pack("<BBBBBBHH", FORMAT_VERSION, 1, 13, 0, 1, 0, 20, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c3[f] for f in FIELDS])
     st3, d3 = decode(b3)
     assert d3 == c3 and d3["swapTxUsMax"] == 170
     t3 = render(st3, d3)
     assert "Виклики 2-й, 4-й" in t3 and "втрачено: 10 (1.0%)" in t3 and "з перемиканням 4" in t3 and "сер. 120 мкс" in t3, t3
     assert "звичайні:" in one_line("1-sfr", d3) and "0.1%" in one_line("1-sfr", d3)
+    # Прототип П1
+    assert PROBES.index("repeat") == 14 and OPT_COPY == 0x40 and opts_text(OPT_COPY) == "copy"
+    a4 = parse_args(["x", "--proto", "--copy"])
+    assert a4["proto"] and a4["opts"] == OPT_COPY and len(PROTO) == 3 and PROTO[2][1] is None
+    c4 = dict.fromkeys(FIELDS, 0)
+    c4.update(rptCalls=8, rptHeaders=16, rptVoice=2700, rptTerm=8, rptStale=3, actRequested=2724, actStarted=2720)
+    b4 = struct.pack("<BBBBBBHH", FORMAT_VERSION, 1, 14, OPT_COPY, 1, 0, 25, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c4[f] for f in FIELDS])
+    st4, d4 = decode(b4)
+    assert d4 == c4 and st4["probe"] == 14
+    t4 = render(st4, d4)
+    assert "Повтор (рація Б): викликів 8" in t4 and "голосових 2700" in t4 and "почалось 2720 з 2724" in t4, t4
     print("sfr_test selftest: ок")
 
 
@@ -499,6 +598,16 @@ def main():
         selftest()
         return 0
     import serial
+    if a["proto"]:
+        if not 1 <= a["start"] <= len(PROTO):
+            print("помилка: --from від 1 до %d" % len(PROTO))
+            return 2
+        try:
+            run_proto(a, serial)
+        except (RuntimeError, ValueError) as e:
+            print("помилка: %s" % e)
+            return 1
+        return 0
     if a["plan"]:
         if not 1 <= a["start"] <= len(PLAN):
             print("помилка: --from від 1 до %d" % len(PLAN))
