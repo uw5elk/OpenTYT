@@ -3036,7 +3036,20 @@ void hrc6000TxInterruptHandler(void)
 		if ((sfrTestConfig.probe == SFR_PROBE_FASTTX) || (sfrTestConfig.probe == SFR_PROBE_REPEAT))
 		{
 			// Етап 2 / прототип П1: легке перемикання на передачу (без RX вимк./увімк., HRC6000SetDMR, калібрування)
-			radioSfrTestFastTx(true, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0), true);
+			if ((sfrTestConfig.probe == SFR_PROBE_REPEAT) && (sfrTestConfig.opts & SFR_OPT_RETUNE))
+			{
+				radioSfrTestFullTuneTx();          // П1в: повне перелаштування AT1846S на частоту передачі
+				sfrTestCounters.rptRetuneTx++;
+			}
+			else
+			{
+				radioSfrTestFastTx(true, ((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0), true);
+			}
+			if (sfrTestConfig.probe == SFR_PROBE_REPEAT)
+			{
+				sfrTestCounters.rptDac = txDACDrivePower;
+				sfrTestCounters.rptTxFreq = currentRadioDevice->currentTxFrequency;
+			}
 			trxIsTransmittingDMR = true;
 			trxDMRstartTime = ticksGetMillis();
 			sfrTestNoteTxIsr(sfrTestCycToUs(sfrTestTxFallCyc - sfrTestFreeSlotCyc), sfrTestCycToUs(DWT->CYCCNT - sfrA0));

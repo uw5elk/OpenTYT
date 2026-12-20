@@ -66,7 +66,7 @@
 
 #if defined(SFR_TEST)
 
-#define SFR_TEST_FORMAT_VERSION      5
+#define SFR_TEST_FORMAT_VERSION      6
 // Код тесту лежить у флеші за кодеком (STM32F405VGTX_FLASH_RODATA_AFTER_CODEC.ld, .sfr_test_text): до кодека місця немає
 #define SFR_TEST_FAR                 __attribute__((section(".sfr_test_text")))
 #define SFR_TEST_MAX_POWER_LEVEL     1      // 0 = 50 мВт, 1 = 250 мВт; на вищій потужності тест НЕ випромінює
@@ -109,6 +109,8 @@ enum
 #define SFR_OPT_ALT        0x20   // SFRTX: перемикання лише в кожному другому виклику (2-й, 4-й, ...)
 #define SFR_OPT_COPY       0x40   // REPEAT: записувати прийняті AMBE/LC на сторінки передачі HR-C6000
 #define SFR_OPT_MARK       0x80   // REPEAT: передавати з LC «груповий TG 99, той самий позивний» замість справжнього
+#define SFR_OPT_RETUNE     0x01   // REPEAT (П1в; той самий біт, що LEAN, яка в REPEAT не діє): повне перелаштування AT1846S
+                                  // (прийом вимк., частота, прийом увімк.) перед кожним пакетом і після нього
 #define SFR_OPT_MASK       0xFF
 
 // Способи повернення в прийом (trxSfrTestRestoreRx)
@@ -185,6 +187,11 @@ typedef struct
 	uint32_t rptStopLost;    // повтор зупинено: довше SFR_RPT_HOLD_MS нічого не прийнято
 	uint32_t rptCopied;      // COPY: записано AMBE на сторінку 0x03
 	uint32_t rptLcCopied;    // записано LC на сторінку 0x02 (COPY -- справжнє, MARK -- з TG 99)
+	uint32_t rptRetuneTx;    // П1в: повних перелаштувань на передачу
+	uint32_t rptRetuneRx;    // П1в: повних перелаштувань назад на прийом
+	uint32_t rptDac;         // ЦАП потужності, записаний перед останнім пакетом повтору
+	uint32_t rptTxFreq;      // частота передачі останнього пакета (одиниці 10 Гц, як currentTxFrequency)
+	uint32_t rptRxFreq;      // частота прийому, на яку повертались
 } sfrTestCounters_t;
 
 typedef struct
@@ -244,6 +251,8 @@ void radioSfrTestRxCycle(void);                          // 0x30: RX вимк. -
 void radioSfrTestWriteFreqRegs(uint32_t f_in, bool tx);  // 0x05/0x29/0x2A/0x49, з поправкою +3 кГц для tx
 void radioSfrTestFastTx(bool pa, bool changeFreq, bool lnaOff);
 void radioSfrTestFastRx(bool changeFreq);
+void radioSfrTestFullTuneTx(void);
+void radioSfrTestFullTuneRx(void);
 // етап 3: між пакетами звичайного виклику (0x30 і PA тут не чіпаємо -- це робить radioFastTx)
 void radioSfrTestTxSwap(bool toTx, bool changeFreq);
 

@@ -27,7 +27,9 @@ sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у 
   прототип П1 (три пристрої: А говорить, Б повторює, В слухає):
     repeat   рація Б: кожен прийнятий пакет DMO-виклику передає ще раз у вільному слоті на тій самій частоті;
              --copy -- ще й переписувати прийняті AMBE/LC на сторінки передачі HR-C6000;
-             --mark (П1б) -- повторювати з груповим TG 99 замість справжнього: приймач, що показує TG 99, чує саме Б
+             --mark (П1б) -- повторювати з груповим TG 99 замість справжнього: приймач, що показує TG 99, чує саме Б;
+             --retune (П1в) -- повне перелаштування AT1846S (прийом вимк., частота, прийом увімк.) перед кожним
+             пакетом повтору й після нього; стан показує ЦАП потужності й частоти передачі/прийому
 
 Опції: --every N (проба в кожному N-му вільному слоті; 2 = чергування, порівняння всередині одного прогону),
        --lean (швидке повернення), --hwend (tx: вимикати PA по кінцю пакета HR-C6000), --early (restore/setdmr/retune
@@ -41,10 +43,11 @@ sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у 
     python sfr_test.py --proto --csv proto1.csv # покроковий план прототипу П1 (кабель лише на рації Б)
     python sfr_test.py --compat --csv compat.csv # етап 2: сумісність, кілька приймачів В одночасно
     python sfr_test.py --compat --mark --from 2 --csv mark.csv  # П1б: повтор з TG 99 -- доказ, що В чує Б
+    python sfr_test.py --reset --probe repeat --mark --retune --minutes 30  # П1в: Б з повним перелаштуванням
     python sfr_test.py --selftest               # перевірка без рації
 
 Запит: 'C', 0xB8, прапорці (біт0 скинути, біт1 задати режим, біт2 увімк.), проба, хвилин, N, опції.
-Відповідь: 'C', len_hi, len_lo, ver=5, on, probe, opts, everyN, 0, хвилин u16 LE, полів u16 LE, поля uint32 LE
+Відповідь: 'C', len_hi, len_lo, ver=6, on, probe, opts, everyN, 0, хвилин u16 LE, полів u16 LE, поля uint32 LE
 (порядок -- sfrTestCounters_t у application/include/functions/sfr_test.h).
 """
 import os
@@ -55,11 +58,12 @@ import time
 APP_VID, APP_PID = 0x1FC9, 0x0094
 OPCODE = 0xB8
 HDR = 10
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 
 PROBES = ["none", "tx", "c6k", "rfdry", "carrier", "restore", "setdmr", "retune", "rxcycle", "freqregs", "fastdry", "fasttx",
           "sfrtx", "rxparity", "repeat"]
 OPT_LEAN, OPT_HWEND, OPT_EARLY, OPT_NOFREQ, OPT_KEEPLNA, OPT_ALT, OPT_COPY, OPT_MARK = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
+OPT_RETUNE = OPT_LEAN  # для repeat той самий біт означає повне перелаштування AT1846S (П1в)
 MARK_TG = 99
 
 TOP_FIELDS = [
@@ -80,6 +84,7 @@ TX_FIELDS = [
 ]
 RPT_FIELDS = [
     "rptCalls", "rptHeaders", "rptVoice", "rptTerm", "rptStale", "rptStopLost", "rptCopied", "rptLcCopied",
+    "rptRetuneTx", "rptRetuneRx", "rptDac", "rptTxFreq", "rptRxFreq",
 ]
 FIELDS = TOP_FIELDS + ["g0_" + f for f in GROUP_FIELDS] + ["g1_" + f for f in GROUP_FIELDS] + TX_FIELDS + RPT_FIELDS
 NONE_U32 = 0xFFFFFFFF
@@ -91,7 +96,7 @@ def decode(body):
         raise ValueError("відповідь коротша за заголовок (%d Б)" % len(body))
     ver, on, probe, opts, every, _z, minutes, nf = struct.unpack_from("<BBBBBBHH", body, 0)
     if ver != FORMAT_VERSION:
-        raise ValueError("версія формату %d, а цей скрипт для %d (прототип П1). Інша прошивка? Візьми sfr_test.py з тієї ж теки, що й прошивку."
+        raise ValueError("версія формату %d, а цей скрипт для %d (прототип П1в). Інша прошивка? Візьми sfr_test.py з тієї ж теки, що й прошивку."
                          % (ver, FORMAT_VERSION))
     if len(body) < HDR + nf * 4:
         raise ValueError("обірвана відповідь: %d полів потребують %d Б, є %d" % (nf, HDR + nf * 4, len(body)))
@@ -109,10 +114,10 @@ def probe_name(p):
     return PROBES[p] if 0 <= p < len(PROBES) else "?%d" % p
 
 
-def opts_text(o):
+def opts_text(o, probe=None):
     t = []
     if o & OPT_LEAN:
-        t.append("lean")
+        t.append("retune" if probe == PROBES.index("repeat") else "lean")
     if o & OPT_HWEND:
         t.append("hwend")
     if o & OPT_EARLY:
@@ -190,11 +195,17 @@ def rpt_line(c):
     return ("Повтор (рація Б): викликів %d; замовлено заголовків %d, голосових %d (з них без нового прийнятого %d), "
             "термінаторів %d; передач почалось %d з %d; зупинено через тишу %d; записано AMBE %d, LC %d") % (
         c["rptCalls"], c["rptHeaders"], c["rptVoice"], c["rptStale"], c["rptTerm"], c["actStarted"], c["actRequested"],
-        c["rptStopLost"], c["rptCopied"], c["rptLcCopied"])
+        c["rptStopLost"], c["rptCopied"], c["rptLcCopied"]) + (
+        "\nП1в: повних перелаштувань на передачу %d, назад на прийом %d; ЦАП потужності %d; передача %s МГц, прийом %s МГц" % (
+        c["rptRetuneTx"], c["rptRetuneRx"], c["rptDac"], mhz(c["rptTxFreq"]), mhz(c["rptRxFreq"])))
+
+
+def mhz(f):
+    return "%.4f" % (f / 100000.0) if f else "-"
 
 
 def render(st, c):
-    o = opts_text(st["opts"])
+    o = opts_text(st["opts"], st["probe"])
     lines = [
         "Проба: %s%s, кожен %d-й вільний слот; %s" % (
             probe_name(st["probe"]), (" (" + o + ")") if o else "", st["every"] or 1,
@@ -253,7 +264,7 @@ def to_csv_row(st, c, label):
     cols = ["time", "label", "on", "probe", "opts", "every"] + FIELDS + CSV_EXTRA
     s0, s1 = gstats(group(c, 0)), gstats(group(c, 1))
     extra = [s0["lostPct"], s0["badPct"], s0["errPerFrame"], s1["lostPct"], s1["badPct"], s1["errPerFrame"]]
-    vals = [time.strftime("%Y-%m-%d %H:%M:%S"), label, int(st["on"]), probe_name(st["probe"]), opts_text(st["opts"]), st["every"]] + \
+    vals = [time.strftime("%Y-%m-%d %H:%M:%S"), label, int(st["on"]), probe_name(st["probe"]), opts_text(st["opts"], st["probe"]), st["every"]] + \
         [c[f] for f in FIELDS] + ["" if v is None else ("%.3f" % v) for v in extra]
     return ",".join(cols), ",".join(str(v).replace(",", ";") for v in vals)
 
@@ -329,6 +340,8 @@ def parse_args(argv):
             a["opts"] |= OPT_COPY
         elif k == "--mark":
             a["opts"] |= OPT_MARK
+        elif k == "--retune":
+            a["opts"] |= OPT_RETUNE
         elif k == "--proto":
             a["proto"] = True
         elif k == "--compat":
@@ -634,7 +647,7 @@ def selftest():
     assert build_request(flags_for(a), a["probe"], a["minutes"], a["every"], a["opts"]) == bytes([0x43, 0xB8, 7, 3, 5, 2, 1])
     assert flags_for(parse_args(["x", "--probe", "off"])) == 0x02
     assert flags_for(parse_args(["x"])) == 0
-    assert len(FIELDS) == 76
+    assert len(FIELDS) == 81
     a2 = parse_args(["x", "--probe", "fasttx", "--nofreq", "--keeplna"])
     assert a2["probe"] == 11 and a2["opts"] == OPT_NOFREQ | OPT_KEEPLNA and opts_text(a2["opts"]) == "nofreq+keeplna"
     assert PROBES.index("fastdry") == 10 and PROBES.index("sfrtx") == 12 and PROBES.index("rxparity") == 13
@@ -668,6 +681,15 @@ def selftest():
     assert a6["opts"] == OPT_MARK and a6["start"] == 2 and opts_text(OPT_MARK | OPT_COPY) == "copy+mark"
     a5 = parse_args(["x", "--compat", "--calls", "4"])
     assert a5["compat"] and a5["calls"] == 4 and len(COMPAT) == 3 and COMPAT[0][1] is False
+    a7 = parse_args(["x", "--reset", "--probe", "repeat", "--mark", "--retune", "--minutes", "30"])
+    assert a7["opts"] == OPT_MARK | OPT_RETUNE and opts_text(a7["opts"], PROBES.index("repeat")) == "retune+mark"
+    assert opts_text(OPT_LEAN) == "lean"
+    c7 = dict.fromkeys(FIELDS, 0)
+    c7.update(rptCalls=2, rptRetuneTx=150, rptRetuneRx=150, rptDac=1234, rptTxFreq=43852500, rptRxFreq=43850000)
+    b7 = struct.pack("<BBBBBBHH", FORMAT_VERSION, 1, 14, OPT_MARK | OPT_RETUNE, 1, 0, 30, len(FIELDS)) + struct.pack("<%dI" % len(FIELDS), *[c7[f] for f in FIELDS])
+    st7, d7 = decode(b7)
+    t7 = render(st7, d7)
+    assert "repeat (retune+mark)" in t7 and "ЦАП потужності 1234" in t7 and "передача 438.5250 МГц" in t7, t7
     print("sfr_test selftest: ок")
 
 

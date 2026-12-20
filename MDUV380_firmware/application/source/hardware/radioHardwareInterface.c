@@ -463,6 +463,53 @@ SFR_TEST_FAR void radioSfrTestFastRx(bool changeFreq)
 	trxIsTransmitting = false;
 }
 
+// П1в (REPEAT + RETUNE): так само, як звичайна передача (radioSetFrequency(tx) + radioSetTx): приймач вимк.,
+// частота передачі, приймач увімк. (AT1846S перелаштовує синтезатор), ЦАП потужності, 0x30 = передача, PA.
+SFR_TEST_FAR void radioSfrTestFullTuneTx(void)
+{
+	uint8_t hi = currentRadioDevice->currentBandWidthIs25kHz ? 0x70 : 0x60;
+
+	HAL_GPIO_WritePin(R5_V_SW_GPIO_Port, R5_V_SW_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(R5_U_SW_GPIO_Port, R5_U_SW_Pin, GPIO_PIN_RESET);
+
+	radioWriteReg2byte(0x30, hi, 0x06); // RX off
+	radioSfrTestWriteFreqRegs(currentRadioDevice->currentTxFrequency, true);
+	radioWriteReg2byte(0x30, hi, 0x26); // RX on
+
+	dacOut(1, txDACDrivePower);
+	radioWriteReg2byte(0x30, 0x60, 0xC6); // Digital Tx
+
+	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_SET);
+	if (currentRadioDevice->trxCurrentBand[TRX_TX_FREQ_BAND] == RADIO_BAND_VHF)
+	{
+		HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_RESET);
+	}
+	else
+	{
+		HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_SET);
+	}
+	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_SET);
+
+	trxIsTransmitting = true;
+}
+
+// П1в: назад у прийом так само, як radioSetFrequency(rx): PA вимк., приймач вимк., частота прийому, приймач увімк.
+SFR_TEST_FAR void radioSfrTestFullTuneRx(void)
+{
+	uint8_t hi = currentRadioDevice->currentBandWidthIs25kHz ? 0x70 : 0x60;
+
+	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_RESET);
+
+	radioWriteReg2byte(0x30, hi, 0x06); // RX off
+	radioSfrTestWriteFreqRegs(currentRadioDevice->currentRxFrequency, false);
+	radioWriteReg2byte(0x30, hi, 0x26); // RX on
+
+	dacOut(1, 0);
+	radioSetRxLNAForDevice(currentRadioDeviceId);
+	trxIsTransmitting = false;
+}
+
 // Етап 3 (SFRTX): між пакетами звичайного голосового виклику. PA і 0x30 перемикає radioFastTx() як завжди,
 // тут -- лише те, що ще потрібно ретранслятору: частота, ЦАП (спільний з підстройкою VHF-приймача) і LNA.
 // toTx = false -- після radioFastTx(false); toTx = true -- перед radioFastTx(true).

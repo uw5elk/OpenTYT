@@ -878,7 +878,16 @@ SFR_TEST_FAR void trxSfrTestRestoreRx(uint8_t restoreMode)
 	if (restoreMode == SFR_TEST_RESTORE_FAST)
 	{
 		// Етап 2: PA вимк., 0x30 = прийом, частота прийому, LNA увімк. -- без RX вимк./увімк. і без HRC6000SetDMR()
-		radioSfrTestFastRx((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0);
+		if ((sfrTestConfig.probe == SFR_PROBE_REPEAT) && (sfrTestConfig.opts & SFR_OPT_RETUNE))
+		{
+			radioSfrTestFullTuneRx();
+			sfrTestCounters.rptRetuneRx++;
+			sfrTestCounters.rptRxFreq = currentRadioDevice->currentRxFrequency;
+		}
+		else
+		{
+			radioSfrTestFastRx((sfrTestConfig.opts & SFR_OPT_NOFREQ) == 0);
+		}
 		trxIsTransmittingDMR = false;
 		trxIsTransmitting = false;
 		return;
