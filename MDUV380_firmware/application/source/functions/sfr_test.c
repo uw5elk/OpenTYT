@@ -77,7 +77,8 @@ uint8_t sfrTestRestoreModeFor(uint8_t probe)
 	return (sfrTestConfig.opts & SFR_OPT_LEAN) ? SFR_TEST_RESTORE_LEAN : SFR_TEST_RESTORE_FULL;
 }
 
-void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t everyN, uint8_t opts)
+// txccReq: 0 -- повтор із CC каналу, 1..16 -- CC 0..15 (П1г)
+void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t everyN, uint8_t opts, uint8_t txccReq)
 {
 	if (minutes == 0)
 	{
@@ -108,6 +109,7 @@ void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t every
 	sfrTestConfig.probe = probe;
 	sfrTestConfig.opts = opts & SFR_OPT_MASK;
 	sfrTestConfig.everyN = everyN;
+	sfrTestConfig.txcc = ((txccReq >= 1) && (txccReq <= 16)) ? (uint8_t)(txccReq - 1) : SFR_TXCC_OFF;
 	sfrTestConfig.expiresAtMs = ticksGetMillis() + ((uint32_t)minutes * 60U * 1000U);
 	s_freeIdx = 0;
 	s_cycleAct = false;
@@ -416,7 +418,7 @@ int sfrTestDump(uint8_t *out, int maxLen)
 	out[2] = sfrTestConfig.probe;
 	out[3] = sfrTestConfig.opts;
 	out[4] = sfrTestConfig.everyN;
-	out[5] = 0;
+	out[5] = (sfrTestConfig.txcc == SFR_TXCC_OFF) ? 0 : (uint8_t)(sfrTestConfig.txcc + 1);
 	out[6] = (uint8_t)(minutesLeft & 0xFF);
 	out[7] = (uint8_t)((minutesLeft >> 8) & 0xFF);
 	out[8] = (uint8_t)(nFields & 0xFF);

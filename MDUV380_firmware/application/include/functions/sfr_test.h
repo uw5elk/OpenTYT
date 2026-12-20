@@ -66,7 +66,7 @@
 
 #if defined(SFR_TEST)
 
-#define SFR_TEST_FORMAT_VERSION      6
+#define SFR_TEST_FORMAT_VERSION      7
 // Код тесту лежить у флеші за кодеком (STM32F405VGTX_FLASH_RODATA_AFTER_CODEC.ld, .sfr_test_text): до кодека місця немає
 #define SFR_TEST_FAR                 __attribute__((section(".sfr_test_text")))
 #define SFR_TEST_MAX_POWER_LEVEL     1      // 0 = 50 мВт, 1 = 250 мВт; на вищій потужності тест НЕ випромінює
@@ -111,6 +111,9 @@ enum
 #define SFR_OPT_MARK       0x80   // REPEAT: передавати з LC «груповий TG 99, той самий позивний» замість справжнього
 #define SFR_OPT_RETUNE     0x01   // REPEAT (П1в; той самий біт, що LEAN, яка в REPEAT не діє): повне перелаштування AT1846S
                                   // (прийом вимк., частота, прийом увімк.) перед кожним пакетом і після нього
+#define SFR_OPT_COPYNOW    0x02   // REPEAT (П1г; біт HWEND): COPY як у П1в -- писати AMBE одразу по прийому (посеред своєї передачі)
+#define SFR_OPT_CCEARLY    0x04   // REPEAT (П1г; біт EARLY): TXCC ставити разом із замовленням передачі (на початку прийомного слота)
+#define SFR_TXCC_OFF       0xFF   // sfrTestConfig.txcc: повтор із CC каналу
 #define SFR_OPT_MASK       0xFF
 
 // Способи повернення в прийом (trxSfrTestRestoreRx)
@@ -192,6 +195,8 @@ typedef struct
 	uint32_t rptDac;         // ЦАП потужності, записаний перед останнім пакетом повтору
 	uint32_t rptTxFreq;      // частота передачі останнього пакета (одиниці 10 Гц, як currentTxFrequency)
 	uint32_t rptRxFreq;      // частота прийому, на яку повертались
+	uint32_t rptCcTx;        // П1г: пакетів повтору, переданих з TXCC
+	uint32_t rptAmbeQueued;  // П1г: AMBE записано на сторінку 0x03 перед передачею (COPY без COPYNOW)
 } sfrTestCounters_t;
 
 typedef struct
@@ -200,6 +205,7 @@ typedef struct
 	uint8_t  probe;          // SFR_PROBE_*
 	uint8_t  opts;           // SFR_OPT_*
 	uint8_t  everyN;         // проба в кожному N-му вільному слоті (1..8)
+	uint8_t  txcc;           // П1г: CC пакетів повтору (0..15) або SFR_TXCC_OFF
 	uint32_t expiresAtMs;    // ticksGetMillis(), після якого режим вимикається сам
 } sfrTestConfig_t;
 
@@ -210,7 +216,7 @@ extern volatile bool              sfrTestBurstActive;    // проба трив�
 extern volatile bool              sfrTestRiseExpected;   // чекаємо задній фронт RF_TX тестового пакета
 
 void sfrTestReset(void);
-void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t everyN, uint8_t opts);
+void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t everyN, uint8_t opts, uint8_t txccReq);
 bool sfrTestActiveNow(void);                             // увімкнено, не прострочено
 bool sfrTestProbeRadiates(uint8_t probe);                // проба вмикає підсилювач
 bool sfrTestProbeUsesC6kTx(uint8_t probe);               // проба планує передачу в HR-C6000 (є RF_TX)

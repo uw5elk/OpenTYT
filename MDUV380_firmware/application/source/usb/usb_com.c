@@ -1966,7 +1966,7 @@ static void cpsHandleCommand(void)
 #endif // !USB_DIAG_OFF (0x98-0x9A)
 #if defined(SFR_TEST)
 		case 0xB8: // SFR-TEST v2 (tools/sfr_test.py). Запит: [2]=прапорці, [3]=проба (sfrTestProbe_t), [4]=хвилин (0 -> 10, макс. 60),
-			   //  [5]=кожен N-й вільний слот (1..8), [6]=опції (біт0 LEAN, біт1 HWEND, біт2 EARLY).
+			   //  [5]=кожен N-й вільний слот (1..8), [6]=опції (біт0 LEAN, біт1 HWEND, біт2 EARLY), [7]=TXCC (0 вимк., 1..16 = CC 0..15).
 			   //  Прапорці: біт0=1 -> скинути лічильники; біт1=1 -> задати режим, біт2 -- увімк./вимк.
 			   //  Відповідь завжди: [cmd, len_hi, len_lo, заголовок 10 Б, поля uint32 LE] -- див. sfrTestDump().
 			if (com_requestbuffer[2] & 0x01)
@@ -1976,7 +1976,7 @@ static void cpsHandleCommand(void)
 			if (com_requestbuffer[2] & 0x02)
 			{
 				sfrTestConfigure(((com_requestbuffer[2] & 0x04) != 0), com_requestbuffer[3], com_requestbuffer[4],
-						com_requestbuffer[5], com_requestbuffer[6]);
+						com_requestbuffer[5], com_requestbuffer[6], com_requestbuffer[7]);
 			}
 			{
 				int n = sfrTestDump((uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);

@@ -77,12 +77,16 @@ static volatile bool     sfrRptEndPending;       // прийнято термі�
 static volatile bool     sfrRptTermSent;         // термінатор замовлено -- на наступному прийомному слоті виходимо (RX_END)
 static volatile bool     sfrRptLcValid;
 static uint8_t           sfrRptLc[LC_DATA_LENGTH];// LC із заголовка (для COPY)
+static uint8_t           sfrRptAmbe[AMBE_AUDIO_LENGTH];// П1г: останні прийняті AMBE, чекають запису перед передачею
+static volatile bool     sfrRptAmbeFresh;
+static volatile bool     sfrRptCcChanged;        // П1г: CC HR-C6000 зараз = TXCC, треба повернути
 static void hrc6000SfrRptReset(void);
 static void hrc6000SfrRptOnHeader(void);
 static void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t *ambe27);
 static bool hrc6000SfrRptOnTerminator(void);
 static void hrc6000SfrRptSchedule(void);
 static void hrc6000SfrRptWriteMark(void);
+static void hrc6000SfrRptRestoreCc(void);
 #endif
 #include "interfaces/gps.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -1846,6 +1850,7 @@ static SFR_TEST_FAR void hrc6000SfrTestEndBurst(int how)
 
 		trxFastDMRTx(false);                              // PA off (з таймслот-переривання це вже зроблено -- повтор нешкідливий)
 		trxSfrTestRestoreRx(sfrTestRestoreModeFor(sfrTestConfig.probe));
+		hrc6000SfrRptRestoreCc();                         // П1г: назад CC каналу перед прийомом
 		sfrTestNoteRestore(sfrTestCycToUs(DWT->CYCCNT - c0));
 	}
 
@@ -2027,6 +2032,28 @@ static SFR_TEST_FAR void hrc6000SfrRptReset(void)
 	sfrRptTermSent = false;
 	sfrRptLcValid = false;
 	sfrRptTxSeq = 0;
+	sfrRptAmbeFresh = false;
+	hrc6000SfrRptRestoreCc();
+}
+
+// П1г: CC пакета повтору (TXCC) і повернення CC каналу
+static SFR_TEST_FAR void hrc6000SfrRptSetTxCc(void)
+{
+	if ((sfrTestConfig.txcc != SFR_TXCC_OFF) && sfrTestRepeatOn())
+	{
+		SPI0WritePageRegByte(0x04, 0x1F, (uint8_t)(sfrTestConfig.txcc << 4));
+		sfrRptCcChanged = true;
+		sfrTestCounters.rptCcTx++;
+	}
+}
+
+static SFR_TEST_FAR void hrc6000SfrRptRestoreCc(void)
+{
+	if (sfrRptCcChanged)
+	{
+		SPI0WritePageRegByte(0x04, 0x1F, (uint8_t)(trxGetDMRColourCode() << 4));
+		sfrRptCcChanged = false;
+	}
 }
 
 static SFR_TEST_FAR void hrc6000SfrRptStart(void)
@@ -2102,7 +2129,15 @@ static SFR_TEST_FAR void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t 
 
 	if (sfrTestConfig.opts & SFR_OPT_COPY)
 	{
-		SPI1WritePageRegByteArray(0x03, 0x00, (uint8_t *)ambe27, AMBE_AUDIO_LENGTH);
+		if (sfrTestConfig.opts & SFR_OPT_COPYNOW)
+		{
+			SPI1WritePageRegByteArray(0x03, 0x00, (uint8_t *)ambe27, AMBE_AUDIO_LENGTH);   // як у П1в: одразу
+		}
+		else
+		{
+			memcpy(sfrRptAmbe, ambe27, AMBE_AUDIO_LENGTH);   // П1г: запишемо перед наступною передачею (Schedule)
+			sfrRptAmbeFresh = true;
+		}
 		sfrTestCounters.rptCopied++;
 		if (sfrRptLcValid && ((sfrTestConfig.opts & SFR_OPT_MARK) == 0))
 		{
@@ -2188,10 +2223,24 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 
 	hrc6000SfrRptWriteMark();
 
-	if ((sfrRptLast == SFR_RPT_VOICE) && (sfrRptRxSince == false))
+	if ((sfrTestConfig.opts & SFR_OPT_COPY) && ((sfrTestConfig.opts & SFR_OPT_COPYNOW) == 0) && (type != 0x10) && (type != 0x20))
+	{
+		// П1г: увесь пакет звуку -- до початку передачі (затримка на пакет, без змішування кадрів)
+		SPI1WritePageRegByteArray(0x03, 0x00, sfrRptAmbeFresh ? sfrRptAmbe : (uint8_t *)SILENCE_AUDIO, AMBE_AUDIO_LENGTH);
+		if (sfrRptAmbeFresh)
+		{
+			sfrTestCounters.rptAmbeQueued++;
+		}
+		sfrRptAmbeFresh = false;
+	}
+	else if ((sfrRptLast == SFR_RPT_VOICE) && (sfrRptRxSince == false))
 	{
 		// П1б: попередній пакет загубився -- кладемо тишу; якщо наступний таки прийде, HR-C6000 запише його поверх
 		SPI1WritePageRegByteArray(0x03, 0x00, SILENCE_AUDIO, AMBE_AUDIO_LENGTH);
+	}
+	if (sfrTestConfig.opts & SFR_OPT_CCEARLY)
+	{
+		hrc6000SfrRptSetTxCc();                       // П1г: CC ставимо разом із замовленням
 	}
 
 	sfrRptRxSince = false;
@@ -3047,6 +3096,10 @@ void hrc6000TxInterruptHandler(void)
 			}
 			if (sfrTestConfig.probe == SFR_PROBE_REPEAT)
 			{
+				if ((sfrTestConfig.opts & SFR_OPT_CCEARLY) == 0)
+				{
+					hrc6000SfrRptSetTxCc();                // П1г: CC пакета повтору на початку передачі
+				}
 				sfrTestCounters.rptDac = txDACDrivePower;
 				sfrTestCounters.rptTxFreq = currentRadioDevice->currentTxFrequency;
 			}
