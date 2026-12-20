@@ -38,6 +38,7 @@ sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у 
     python sfr_test.py --probe off              # вимкнути
     python sfr_test.py --plan --csv stage3.csv  # покроковий план етапу 3 з двома раціями
     python sfr_test.py --proto --csv proto1.csv # покроковий план прототипу П1 (кабель лише на рації Б)
+    python sfr_test.py --compat --csv compat.csv # етап 2: сумісність, кілька приймачів В одночасно
     python sfr_test.py --selftest               # перевірка без рації
 
 Запит: 'C', 0xB8, прапорці (біт0 скинути, біт1 задати режим, біт2 увімк.), проба, хвилин, N, опції.
@@ -301,7 +302,7 @@ def request(ser, flags, probe=0, minutes=0, every=1, opts=0):
 
 def parse_args(argv):
     a = dict(reset=False, probe=None, every=1, opts=0, minutes=0, csv=None, label="", selftest=False,
-             plan=False, proto=False, start=1, calls=8, seconds=20)
+             plan=False, proto=False, compat=False, start=1, calls=8, seconds=20)
     i = 1
     while i < len(argv):
         k = argv[i]
@@ -323,6 +324,8 @@ def parse_args(argv):
             a["opts"] |= OPT_COPY
         elif k == "--proto":
             a["proto"] = True
+        elif k == "--compat":
+            a["compat"] = True
         elif k == "--selftest":
             a["selftest"] = True
         elif k == "--plan":
@@ -522,6 +525,73 @@ def run_proto(a, serial_mod, finder=None):
     print("\nГотово, повтор на Б вимкнено. Надішли файл %s." % csv)
 
 
+# Етап 2, сумісність: (мітка, повтор увімк., де стоїть А). Приймачів В може бути кілька одночасно.
+COMPAT = [
+    ("1-far-off", False, "А далеко, повтор ВИМКНЕНО -- контроль: чи В чує А сама"),
+    ("2-far-on", True, "А далеко, повтор увімкнено -- чи В чує через Б"),
+    ("3-near-on", True, "А, Б і В поруч, повтор увімкнено -- В чує обидва потоки, А і Б"),
+]
+COMPAT_VERDICTS = {"1": "чисто", "2": "обриви або хрип", "3": "двоїться або луна", "4": "не чути", "5": "канал зайнятий або дивний екран"}
+
+
+def ask_compat_verdicts(listeners):
+    print("Як було на кожному приймачі В?")
+    for k in sorted(COMPAT_VERDICTS):
+        print("  %s -- %s" % (k, COMPAT_VERDICTS[k]))
+    out = []
+    for name in listeners:
+        v = input("  %s: цифра або кілька слів (позивний на екрані -- теж сюди): " % name).strip()
+        v = COMPAT_VERDICTS.get(v, v)
+        out.append("%s=%s" % (name, v))
+    return ";".join(out).replace(",", ";").replace("\n", " ")[:200]
+
+
+def run_compat(a, serial_mod, finder=None):
+    csv = a["csv"] or "compat.csv"
+    n = a["calls"]
+    plan = COMPAT[a["start"] - 1:]
+    print("Етап 2, сумісність: %d прогони по %d викликів з А по ~%d с. Кабель увесь час на Б, Б не вимикай." % (len(plan), n, a["seconds"]))
+    names = input("Які приймачі В слухають? Через кому, наприклад: TYT сток, Hytera, Pi-Star: ").strip()
+    listeners = [x.strip() for x in names.split(",") if x.strip()] or ["В"]
+    ser = connect("Б", serial_mod, finder)
+    try:
+        for k, (label, on, why) in enumerate(plan):
+            idx = a["start"] + k
+            print("\n=== Прогін %d: %s -- %s" % (idx, label, why))
+            if "far" in label:
+                input("А далеко (інша кімната, еквівалент), Б і В поруч. Потім Enter... ")
+            else:
+                input("Постав А, Б і В поруч на столі. Потім Enter... ")
+            if on:
+                st, c = decode(request(ser, 0x01 | 0x02 | 0x04, PROBES.index("repeat"), 30, 1, 0))
+                if st["probe"] != PROBES.index("repeat") or not st["on"]:
+                    raise RuntimeError("рація Б не прийняла режим repeat")
+            else:
+                st, c = decode(request(ser, 0x01 | 0x02, 0, 30, 1, 0))
+            input("Б готова (%s). Зроби %d викликів з А по ~%d с, паузи 3-5 с; слухай на всіх В. Потім Enter... " % (
+                "повтор увімкнено" if on else "повтор вимкнено", n, a["seconds"]))
+            st, c = decode(request(ser, 0))
+            note = ask_compat_verdicts(listeners)
+            append_csv(csv, st, c, "%s|%s" % (label, note))
+            if on:
+                print(rpt_line(c))
+                if c["rptCalls"] == 0:
+                    print("УВАГА: Б не почала повторювати жодного виклику -- Б чує А? Той самий канал і CC?")
+                if c["skipPower"]:
+                    print("УВАГА: потужність Б вища за 250 мВт -- повтор пропускався. Постав 50 мВт і повтори: --compat --from %d" % idx)
+        request(ser, 0x02)
+    except KeyboardInterrupt:
+        try:
+            request(ser, 0x02)
+        except Exception:
+            pass
+        print("\nПерервано. Повтор на Б вимкнено.")
+        return
+    finally:
+        ser.close()
+    print("\nГотово, повтор на Б вимкнено. Надішли файл %s." % csv)
+
+
 def selftest():
     vals = list(range(1, len(FIELDS) + 1))
     c = dict(zip(FIELDS, vals))
@@ -585,6 +655,8 @@ def selftest():
     assert d4 == c4 and st4["probe"] == 14
     t4 = render(st4, d4)
     assert "Повтор (рація Б): викликів 8" in t4 and "голосових 2700" in t4 and "почалось 2720 з 2724" in t4, t4
+    a5 = parse_args(["x", "--compat", "--calls", "4"])
+    assert a5["compat"] and a5["calls"] == 4 and len(COMPAT) == 3 and COMPAT[0][1] is False
     print("sfr_test selftest: ок")
 
 
@@ -598,6 +670,16 @@ def main():
         selftest()
         return 0
     import serial
+    if a["compat"]:
+        if not 1 <= a["start"] <= len(COMPAT):
+            print("помилка: --from від 1 до %d" % len(COMPAT))
+            return 2
+        try:
+            run_compat(a, serial)
+        except (RuntimeError, ValueError) as e:
+            print("помилка: %s" % e)
+            return 1
+        return 0
     if a["proto"]:
         if not 1 <= a["start"] <= len(PROTO):
             print("помилка: --from від 1 до %d" % len(PROTO))
