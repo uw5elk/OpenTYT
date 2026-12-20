@@ -26,7 +26,8 @@ sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у 
     rxparity рація А: лише ділить прийняті виклики на групи за парністю (1-й, 3-й ... / 2-й, 4-й ...)
   прототип П1 (три пристрої: А говорить, Б повторює, В слухає):
     repeat   рація Б: кожен прийнятий пакет DMO-виклику передає ще раз у вільному слоті на тій самій частоті;
-             --copy -- ще й переписувати прийняті AMBE/LC на сторінки передачі HR-C6000
+             --copy -- ще й переписувати прийняті AMBE/LC на сторінки передачі HR-C6000;
+             --mark (П1б) -- повторювати з груповим TG 99 замість справжнього: приймач, що показує TG 99, чує саме Б
 
 Опції: --every N (проба в кожному N-му вільному слоті; 2 = чергування, порівняння всередині одного прогону),
        --lean (швидке повернення), --hwend (tx: вимикати PA по кінцю пакета HR-C6000), --early (restore/setdmr/retune
@@ -39,6 +40,7 @@ sfr_test.py -- SFR-TEST (етапи 1-3 і прототип П1): проби у 
     python sfr_test.py --plan --csv stage3.csv  # покроковий план етапу 3 з двома раціями
     python sfr_test.py --proto --csv proto1.csv # покроковий план прототипу П1 (кабель лише на рації Б)
     python sfr_test.py --compat --csv compat.csv # етап 2: сумісність, кілька приймачів В одночасно
+    python sfr_test.py --compat --mark --from 2 --csv mark.csv  # П1б: повтор з TG 99 -- доказ, що В чує Б
     python sfr_test.py --selftest               # перевірка без рації
 
 Запит: 'C', 0xB8, прапорці (біт0 скинути, біт1 задати режим, біт2 увімк.), проба, хвилин, N, опції.
@@ -57,7 +59,8 @@ FORMAT_VERSION = 5
 
 PROBES = ["none", "tx", "c6k", "rfdry", "carrier", "restore", "setdmr", "retune", "rxcycle", "freqregs", "fastdry", "fasttx",
           "sfrtx", "rxparity", "repeat"]
-OPT_LEAN, OPT_HWEND, OPT_EARLY, OPT_NOFREQ, OPT_KEEPLNA, OPT_ALT, OPT_COPY = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40
+OPT_LEAN, OPT_HWEND, OPT_EARLY, OPT_NOFREQ, OPT_KEEPLNA, OPT_ALT, OPT_COPY, OPT_MARK = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
+MARK_TG = 99
 
 TOP_FIELDS = [
     "calls", "callMs", "missedBySeq", "missedByTime",
@@ -122,6 +125,8 @@ def opts_text(o):
         t.append("alt")
     if o & OPT_COPY:
         t.append("copy")
+    if o & OPT_MARK:
+        t.append("mark")
     return "+".join(t)
 
 
@@ -183,7 +188,7 @@ def tx_line(c):
 
 def rpt_line(c):
     return ("Повтор (рація Б): викликів %d; замовлено заголовків %d, голосових %d (з них без нового прийнятого %d), "
-            "термінаторів %d; передач почалось %d з %d; зупинено через тишу %d; COPY: AMBE %d, LC %d") % (
+            "термінаторів %d; передач почалось %d з %d; зупинено через тишу %d; записано AMBE %d, LC %d") % (
         c["rptCalls"], c["rptHeaders"], c["rptVoice"], c["rptStale"], c["rptTerm"], c["actStarted"], c["actRequested"],
         c["rptStopLost"], c["rptCopied"], c["rptLcCopied"])
 
@@ -322,6 +327,8 @@ def parse_args(argv):
             a["opts"] |= OPT_ALT
         elif k == "--copy":
             a["opts"] |= OPT_COPY
+        elif k == "--mark":
+            a["opts"] |= OPT_MARK
         elif k == "--proto":
             a["proto"] = True
         elif k == "--compat":
@@ -540,7 +547,7 @@ def ask_compat_verdicts(listeners):
         print("  %s -- %s" % (k, COMPAT_VERDICTS[k]))
     out = []
     for name in listeners:
-        v = input("  %s: цифра або кілька слів (позивний на екрані -- теж сюди): " % name).strip()
+        v = input("  %s: цифра або кілька слів (позивний і TG на екрані чи в журналі -- теж сюди): " % name).strip()
         v = COMPAT_VERDICTS.get(v, v)
         out.append("%s=%s" % (name, v))
     return ";".join(out).replace(",", ";").replace("\n", " ")[:200]
@@ -551,6 +558,8 @@ def run_compat(a, serial_mod, finder=None):
     n = a["calls"]
     plan = COMPAT[a["start"] - 1:]
     print("Етап 2, сумісність: %d прогони по %d викликів з А по ~%d с. Кабель увесь час на Б, Б не вимикай." % (len(plan), n, a["seconds"]))
+    if a["opts"] & OPT_MARK:
+        print("Б повторює з TG %d. Приймач, що показує TG %d (на екрані, в Last Heard чи в журналі Pi-Star), чує саме Б." % (MARK_TG, MARK_TG))
     names = input("Які приймачі В слухають? Через кому, наприклад: TYT сток, Hytera, Pi-Star: ").strip()
     listeners = [x.strip() for x in names.split(",") if x.strip()] or ["В"]
     ser = connect("Б", serial_mod, finder)
@@ -563,7 +572,7 @@ def run_compat(a, serial_mod, finder=None):
             else:
                 input("Постав А, Б і В поруч на столі. Потім Enter... ")
             if on:
-                st, c = decode(request(ser, 0x01 | 0x02 | 0x04, PROBES.index("repeat"), 30, 1, 0))
+                st, c = decode(request(ser, 0x01 | 0x02 | 0x04, PROBES.index("repeat"), 30, 1, a["opts"]))
                 if st["probe"] != PROBES.index("repeat") or not st["on"]:
                     raise RuntimeError("рація Б не прийняла режим repeat")
             else:
@@ -655,6 +664,8 @@ def selftest():
     assert d4 == c4 and st4["probe"] == 14
     t4 = render(st4, d4)
     assert "Повтор (рація Б): викликів 8" in t4 and "голосових 2700" in t4 and "почалось 2720 з 2724" in t4, t4
+    a6 = parse_args(["x", "--compat", "--mark", "--from", "2"])
+    assert a6["opts"] == OPT_MARK and a6["start"] == 2 and opts_text(OPT_MARK | OPT_COPY) == "copy+mark"
     a5 = parse_args(["x", "--compat", "--calls", "4"])
     assert a5["compat"] and a5["calls"] == 4 and len(COMPAT) == 3 and COMPAT[0][1] is False
     print("sfr_test selftest: ок")

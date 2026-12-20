@@ -82,6 +82,7 @@ static void hrc6000SfrRptOnHeader(void);
 static void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t *ambe27);
 static bool hrc6000SfrRptOnTerminator(void);
 static void hrc6000SfrRptSchedule(void);
+static void hrc6000SfrRptWriteMark(void);
 #endif
 #include "interfaces/gps.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -2038,6 +2039,27 @@ static SFR_TEST_FAR void hrc6000SfrRptStart(void)
 	}
 }
 
+// П1б (MARK): LC повтору -- груповий виклик на TG 99 від того самого позивного (RS-перевірку HR-C6000 рахує сам).
+// Пишемо і перед кожною передачею, і одразу після кожного прийнятого пакета: прийом кладе на сторінку 0x02 справжнє LC.
+static SFR_TEST_FAR void hrc6000SfrRptWriteMark(void)
+{
+	if (((sfrTestConfig.opts & SFR_OPT_MARK) == 0) || (sfrRptLcValid == false))
+	{
+		return;
+	}
+
+	uint8_t lc[LC_DATA_LENGTH];
+
+	memcpy(lc, sfrRptLc, LC_DATA_LENGTH);
+	lc[0] = 0x00;                                     // FLCO: груповий виклик
+	lc[3] = (uint8_t)((SFR_RPT_MARK_TG >> 16) & 0xFF);
+	lc[4] = (uint8_t)((SFR_RPT_MARK_TG >> 8) & 0xFF);
+	lc[5] = (uint8_t)(SFR_RPT_MARK_TG & 0xFF);
+	lc[9] = lc[10] = lc[11] = 0x00;
+	SPI0WritePageRegByteArray(0x02, 0x00, lc, LC_DATA_LENGTH);
+	sfrTestCounters.rptLcCopied++;
+}
+
 // Заголовок LC (дані, тип 1) з правильним CC: наступний вільний слот -- теж заголовок
 static SFR_TEST_FAR void hrc6000SfrRptOnHeader(void)
 {
@@ -2054,6 +2076,7 @@ static SFR_TEST_FAR void hrc6000SfrRptOnHeader(void)
 	sfrRptTxSeq = 0;
 	sfrRptRxSince = true;
 	sfrRptLastRxMs = ticksGetMillis();
+	hrc6000SfrRptWriteMark();
 }
 
 // Голосовий пакет (номер у суперкадрі 1..6 = A..F)
@@ -2064,6 +2087,14 @@ static SFR_TEST_FAR void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t 
 		return;
 	}
 	hrc6000SfrRptStart();
+	if ((sfrRptLcValid == false) && (sfrTestConfig.opts & SFR_OPT_MARK) && (sequenceNumber == SUPERFRAME_NUM_FRAMES))
+	{
+		// Пізній вхід без заголовка: після пакета F вбудоване LC суперкадру вже на сторінці 0x02
+		if (SPI0ReadPageRegByteArray(0x02, 0x00, sfrRptLc, LC_DATA_LENGTH) == kStatus_Success)
+		{
+			sfrRptLcValid = true;
+		}
+	}
 	sfrRptLast = SFR_RPT_VOICE;
 	sfrRptTxSeq = (uint8_t)(sequenceNumber % SUPERFRAME_NUM_FRAMES);   // наступний після прийнятого, 0-based
 	sfrRptRxSince = true;
@@ -2073,12 +2104,13 @@ static SFR_TEST_FAR void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t 
 	{
 		SPI1WritePageRegByteArray(0x03, 0x00, (uint8_t *)ambe27, AMBE_AUDIO_LENGTH);
 		sfrTestCounters.rptCopied++;
-		if (sfrRptLcValid)
+		if (sfrRptLcValid && ((sfrTestConfig.opts & SFR_OPT_MARK) == 0))
 		{
 			SPI0WritePageRegByteArray(0x02, 0x00, sfrRptLc, LC_DATA_LENGTH);
 			sfrTestCounters.rptLcCopied++;
 		}
 	}
+	hrc6000SfrRptWriteMark();
 }
 
 // Термінатор виклику. true -- повтор іде: вихід із прийому (RX_END) відкладаємо, доки не передамо свій термінатор
@@ -2152,6 +2184,14 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 				sfrTestCounters.rptStale++;
 			}
 			break;
+	}
+
+	hrc6000SfrRptWriteMark();
+
+	if ((sfrRptLast == SFR_RPT_VOICE) && (sfrRptRxSince == false))
+	{
+		// П1б: попередній пакет загубився -- кладемо тишу; якщо наступний таки прийде, HR-C6000 запише його поверх
+		SPI1WritePageRegByteArray(0x03, 0x00, SILENCE_AUDIO, AMBE_AUDIO_LENGTH);
 	}
 
 	sfrRptRxSince = false;
