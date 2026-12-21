@@ -745,6 +745,9 @@ menuStatus_t uiVFOMode(uiEvent_t *ev, bool isFirstRun)
 	else
 	{
 		menuVFOExitStatus = MENU_STATUS_SUCCESS;
+#if defined(SFR_TEST)
+		uiUtilitySfrHeaderTick();   // SFR-UI
+#endif
 
 #if ! defined(PLATFORM_GD77S)
 		// Don't go any further while APRS is beaconing

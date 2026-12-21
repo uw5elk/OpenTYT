@@ -79,6 +79,7 @@ static volatile bool     sfrRptLcValid;
 static uint8_t           sfrRptLc[LC_DATA_LENGTH];// LC із заголовка (для COPY)
 static uint8_t           sfrRptAmbe[AMBE_AUDIO_LENGTH];// П1г: останні прийняті AMBE, чекають запису перед передачею
 static volatile bool     sfrRptAmbeFresh;
+static volatile bool     sfrRptSynthTerm;        // SFR-UI: термінатор свій (від A не прийняли) -- після нього RX_END не ставимо
 static volatile bool     sfrRptCcChanged;        // П1г: CC HR-C6000 зараз = TXCC, треба повернути
 static void hrc6000SfrRptReset(void);
 static void hrc6000SfrRptOnHeader(void);
@@ -2033,7 +2034,13 @@ static SFR_TEST_FAR void hrc6000SfrRptReset(void)
 	sfrRptLcValid = false;
 	sfrRptTxSeq = 0;
 	sfrRptAmbeFresh = false;
+	sfrRptSynthTerm = false;
 	hrc6000SfrRptRestoreCc();
+}
+
+bool hrc6000SfrRptIsActive(void)
+{
+	return sfrRptActive;
 }
 
 // П1г: CC пакета повтору (TXCC) і повернення CC каналу
@@ -2182,17 +2189,39 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 		return;
 	}
 
-	if ((sfrRptRxSince == false) && ((ticksGetMillis() - sfrRptLastRxMs) > SFR_RPT_HOLD_MS))
+	if (sfrTestRepeatOn() == false)
 	{
-		sfrTestCounters.rptStopLost++;
+		// SFR-UI: повтор вимкнули або канал більше не дозволяє (сканування, Hotspot, ...) -- зупиняємося без свого термінатора
+		if (sfrRptEndPending)
+		{
+			slotState = DMR_STATE_RX_END;             // відкладений вихід із прийому (термінатор від A вже прийнято)
+		}
 		hrc6000SfrRptReset();
 		SPI0WritePageRegByte(0x04, 0x41, 0x00);
 		return;
 	}
 
-	if ((trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL) || sfrTestBurstActive || trxIsTransmittingDMR)
+	if ((sfrRptRxSince == false) && ((ticksGetMillis() - sfrRptLastRxMs) > SFR_RPT_HOLD_MS) && (sfrRptLast != SFR_RPT_TERM))
 	{
-		if (trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL)
+		sfrTestCounters.rptStopLost++;
+		if ((sfrRptLast == SFR_RPT_VOICE) && sfrRptLcValid && sfrUserMode())
+		{
+			// SFR-UI: термінатор від A не прийняли -- закриваємо виклик своїм (LC виклику), щоб приймачі не чекали тайм-ауту.
+			// Вихід із прийому тут не відкладаємо: власний стан приймача й так закінчиться сам.
+			sfrRptLast = SFR_RPT_TERM;
+			sfrRptSynthTerm = true;
+		}
+		else
+		{
+			hrc6000SfrRptReset();
+			SPI0WritePageRegByte(0x04, 0x41, 0x00);
+			return;
+		}
+	}
+
+	if (sfrRptPowerTooHigh() || sfrTestBurstActive || trxIsTransmittingDMR)
+	{
+		if (sfrRptPowerTooHigh())
 		{
 			sfrTestCounters.skipPower++;
 		}
@@ -2218,6 +2247,10 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 			type = 0x20;                              // Terminator with LC
 			sfrTestCounters.rptTerm++;
 			sfrRptTermSent = true;
+			if (sfrRptLcValid && ((sfrTestConfig.opts & SFR_OPT_MARK) == 0))
+			{
+				SPI0WritePageRegByteArray(0x02, 0x00, sfrRptLc, LC_DATA_LENGTH);   // SFR-UI: LC виклику в термінаторі
+			}
 			break;
 		default:
 			type = (uint8_t)(0x08 + (sfrRptTxSeq << 4));  // Voice A..F
@@ -2290,9 +2323,14 @@ void hrc6000TimeslotInterruptHandler(void)
 	if ((slotState == DMR_STATE_RX_1) && sfrRptTermSent && (sfrTestBurstActive == false))
 	{
 		// Прототип П1: свій термінатор відпередавали (або не змогли) -- тепер відкладений вихід із прийому
+		bool synth = sfrRptSynthTerm;
+
 		sfrTestBurstPending = false;
 		hrc6000SfrRptReset();
-		slotState = DMR_STATE_RX_END;
+		if (synth == false)
+		{
+			slotState = DMR_STATE_RX_END;
+		}
 	}
 #endif
 
@@ -2499,7 +2537,7 @@ void hrc6000TimeslotInterruptHandler(void)
 						hrc6000SfrRptSchedule();                 // прототип П1: сам пише 0x41/0x50 для вільного слота
 					}
 					else if (sfrTestCycleAct() && sfrTestProbeUsesC6kTx(probe) && sfrTestProbeRadiates(probe) &&
-							(trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL))
+							sfrRptPowerTooHigh())
 					{
 						sfrTestCounters.skipPower++;
 						sfrTestCancelNextAct();

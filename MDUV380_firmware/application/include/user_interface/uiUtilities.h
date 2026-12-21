@@ -216,6 +216,9 @@ unsigned uiUnreadCount(char kind);   /* R98 Д1; R98-FIX13 В: 'D' -- непро
 #endif
 void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning, bool forceBatteryDisplay);
 void uiUtilityRedrawHeaderOnly(bool isVFODualWatchScanning, bool isVFOSweepScanning, bool forceBatteryDisplay);
+#if defined(SFR_TEST)
+void uiUtilitySfrHeaderTick(void);   /* SFR-UI: перемалювати шапку, коли повтор почався / закінчився */
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 /* R97-FIX3: шапка обраного каналу з даних кодплага (екран «Подвійного прийому» без активності); без S-метра. ch -- на стеку викликача. */
 typedef struct

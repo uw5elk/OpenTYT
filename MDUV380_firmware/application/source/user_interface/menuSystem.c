@@ -139,6 +139,12 @@ menuDataGlobal_t menuDataGlobal =
 #if defined(QUICK_GRID_ENABLED)
 				[MENU_QUICK_GRID] = NULL,// R149: швидке меню плитками (власної таблиці нема -- малює uiQuickGrid); явний індекс, як і вище
 #endif
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+				[MENU_HOTSPOT_SETUP] = NULL,// SFR-UI: плитка «Hotspot» (малює menuHotspotSetup); явний індекс, як і вище
+#endif
+#if defined(SFR_UI_ENABLED)
+				[MENU_SFR] = NULL,// SFR-UI: плитка «SFR ретранслятор» (малює menuSfr); явний індекс, як і вище
+#endif
 		}
 };
 
@@ -225,6 +231,12 @@ static menuFunctionData_t menuFunctions[] =
 #endif
 #if defined(QUICK_GRID_ENABLED)
 		{ uiQuickGrid,              NULL, NULL, 0 },// R149: швидке меню плитками 3x3
+#endif
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+		{ menuHotspotSetup,         NULL, NULL, 0 },// SFR-UI: плитка «Hotspot»
+#endif
+#if defined(SFR_UI_ENABLED)
+		{ menuSfr,                  NULL, NULL, 0 },// SFR-UI: плитка «SFR ретранслятор»
 #endif
 };
 
@@ -798,6 +810,17 @@ const menuItemNewData_t mainMenuItems[] =
 	// R100: «Тон-відгук» -- ОСТАННІЙ пункт (наявні не зсуваються); назву малює menuDisplayMenuList.c за menuNum (TONEREPLY_MAIN, tonereply_ua.h), stringOffset формальний.
 	{ 0, MENU_TONE_REPLY },
 #endif
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+	// SFR-UI (2026-12-21): «Hotspot», «Ключі AES» і «SFR ретранслятор» -- останні плитки (наявні не зсуваються). «Hotspot» має рядок у мовній
+	// таблиці (hotspot_mode) -- є й голосова підказка; «SFR ретранслятор» -- текст не з таблиці (mainextra_ua.h), stringOffset формальний, як у «Роумінгу».
+	{ (int)(offsetof(stringsTable_t, hotspot_mode) / LANGUAGE_TEXTS_LENGTH), MENU_HOTSPOT_SETUP },
+#if defined(ENABLE_AES)
+	{ (int)(offsetof(stringsTable_t, aes_keys) / LANGUAGE_TEXTS_LENGTH), MENU_AES_KEYS },
+#endif
+#if defined(SFR_UI_ENABLED)
+	{ 0, MENU_SFR },
+#endif
+#endif
 };
 
 #if defined(APRS_RX)
@@ -849,8 +872,9 @@ static const menuItemNewData_t optionsMenuItems[] =
 	// Умова -- APRS_R21_MENU (є хаб «APRS»), а не LANGUAGE_BUILD_UKRAINIAN: українська збірка БЕЗ приймача APRS (ua/uacr) хаба не має і іншого входу в налаштування APRS теж.
 	{ 257, MENU_APRS            },
 #endif
-#if defined(ENABLE_AES)
+#if defined(ENABLE_AES) && !defined(MAIN_MENU_EXTRA_ENABLED)
 	// stringOffset = the ordinal of stringsTable_t.aes_keys (computed, so it can't drift)
+	// SFR-UI: з плитками «Ключі AES» -- окрема плитка головного меню; тут пункт прибрано (швидкі клавіші зберігають ID меню, не позицію)
 	{ (int)(offsetof(stringsTable_t, aes_keys) / LANGUAGE_TEXTS_LENGTH), MENU_AES_KEYS },
 #endif
 	// MENU_MESSAGES перенесено в mainMenuItems[] вище (2026-08-31) - Messages тепер у

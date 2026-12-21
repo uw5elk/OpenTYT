@@ -268,7 +268,8 @@ def test_without_flag():
 # ---------------------------------------------------------------- Ц1: кольори
 COLORS = {"ZONE_LIST": 0x00B4FF, "CODEPLUG_CHANNELS": 0x00D23C, "CONTACTS_MENU": 0x0055FF, "OPTIONS": 0x8C9BB4, "LAST_HEARD": 0xFF8C00,
           "RADIO_INFOS": 0x4B3CFF, "SATELLITE": 0xFF2800, "MESSAGES": 0xB400FF, "APRS_HUB": 0x00D0A0, "RCTL_REMOTE": 0xE6001E, "ROAM": 0x00C8E0,
-          "RXGROUPS": 0xC87800, "TONE_REPLY": 0xFF28B4}
+          "RXGROUPS": 0xC87800, "TONE_REPLY": 0xFF28B4,
+          "HOTSPOT_SETUP": 0x46C846, "AES_KEYS": 0xFFC800, "SFR": 0xFF5050}   # SFR-UI (2026-12-21)
 
 
 def test_colors():

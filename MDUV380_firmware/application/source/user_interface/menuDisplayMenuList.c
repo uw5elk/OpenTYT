@@ -179,6 +179,15 @@ static const menuGridStyle_t menuGridStyles[] =
 #if defined(TONE_REPLY_ENABLED)
 	{ MENU_TONE_REPLY,         MENU_GRID_ICON_TONE,       0xFF28B4U },
 #endif
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+	{ MENU_HOTSPOT_SETUP,      MENU_GRID_ICON_HOTSPOT,    0x46C846U },   // SFR-UI
+#if defined(ENABLE_AES)
+	{ MENU_AES_KEYS,           MENU_GRID_ICON_AES,        0xFFC800U },
+#endif
+#if defined(SFR_UI_ENABLED)
+	{ MENU_SFR,                MENU_GRID_ICON_SFR,        0xFF5050U },
+#endif
+#endif
 };
 
 /* Назва пункту й чи є в нього голосова підказка: «Роумінг», «Списки прийому» і «Тон-відгук» -- тексти не з мовної таблиці,
@@ -206,6 +215,12 @@ static const char *gridItemName(int mNum, bool *hasPrompt)
 	if (menuNum == MENU_TONE_REPLY)
 	{
 		return TONEREPLY_MAIN;
+	}
+#endif
+#if defined(SFR_UI_ENABLED)
+	if (menuNum == MENU_SFR)
+	{
+		return MAIN_MENU_SFR_NAME;
 	}
 #endif
 	*hasPrompt = true;

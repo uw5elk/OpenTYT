@@ -240,7 +240,15 @@ void sfrTestNoteRise(uint32_t widthUs);
 void sfrTestNoteRiseToTs(uint32_t us);
 void sfrTestNoteSwap(bool toTx, uint32_t us);
 uint32_t sfrTestCycToUs(uint32_t cycles);
-bool sfrTestRepeatOn(void);                              // REPEAT увімкнено й не прострочено
+bool sfrTestRepeatOn(void);                              // REPEAT увімкнено й не прострочено (у робочому режимі -- ще й дозволено зараз)
+// SFR-UI: робочий режим з меню (плитка «SFR ретранслятор»). Не зберігається: після вмикання рації -- Off.
+void sfrUserSet(bool on);
+bool sfrUserIsOn(void);                                  // увімкнено з меню
+bool sfrUserMode(void);
+bool sfrUserRepeatAllowed(void);                         // канал/режим дозволяють повтор (як PTT: RX only, TX inhibit, межі, DMO)
+void sfrUserTick(void);                                  // головний цикл: перерахувати дозвіл (кеш для переривання)
+bool sfrRptPowerTooHigh(void);                           // межа 250 мВт -- лише для тестів по USB
+bool hrc6000SfrRptIsActive(void);                        // HR-C6000.c: зараз повторюємо виклик (для напису SFR у шапці)
 int  sfrTestDump(uint8_t *out, int maxLen);               // відповідь 0xB8 (без 'C', len)
 
 // codec.c: кількість виправлених біт даних у C0 і C1 одного кадру AMBE (9 байт), як mbelib (errs / errs2 - errs)

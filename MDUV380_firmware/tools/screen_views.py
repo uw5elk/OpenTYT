@@ -65,7 +65,7 @@ UA = {
     "hotspot_mode": "Hotspot", "temperature_calibration": "Кор.темп.", "battery_calibration": "Кор. акум.", "eco_level": "Рівень Eco",
     "off": "Off", "celcius": "°C", "maximum": "Макс", "radio_options": "Опції рації", "display_options": "Дисплей",
     "radio_info": "Параметри", "aprs_options": "APRS", "cp_channels": "Канали", "rx_only": "Тільки RX", "symbols": "NSEW",
-    "list_empty": "Список пустий", "pass": "Проліт", "voice_prompt_level_1": "Голос",
+    "list_empty": "Список пустий", "aes_keys": "Ключі AES", "pass": "Проліт", "voice_prompt_level_1": "Голос",
 }
 # Рядки, що не є полями stringsTable_t: #define у languages/slogans_ua.h та languages/txerr_ua.h.
 SLOGAN_POWER_ON = "СЛАВА УКРАЇНІ!"
@@ -78,6 +78,8 @@ MAIN_MENU_TILES = (
     ("satellite", None, "satellite", 0xFF2800), ("messages", None, "sms", 0xB400FF), ("aprs_options", None, "aprs", 0x00D0A0),
     ("remote_control", None, "rctl", 0xE6001E), (None, "Роумінг", "roam", 0x00C8E0), (None, "Списки прийому", "rxgroups", 0xC87800),
     (None, "Тон-відгук", "tone", 0xFF28B4),
+    # SFR-UI (2026-12-21): «Hotspot», «Ключі AES», «SFR ретранслятор» (остання -- лише в збірці з SFR_TEST)
+    ("hotspot_mode", None, "hotspot", 0x46C846), ("aes_keys", None, "aes", 0xFFC800), (None, "SFR ретранслятор", "sfr", 0xFF5050),
 )
 MAIN_MENU_FIELDS = tuple(f for f, _t, _i, _c in MAIN_MENU_TILES if f is not None)
 # Геометрія плиток (menu_grid.h; звіряє test_r139menugrid).

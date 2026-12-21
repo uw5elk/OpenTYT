@@ -27,6 +27,7 @@
  *
  */
 
+#include "functions/sfr_test.h"   // SFR-UI: sfrUserTick()
 #include <hardware/HX8353E.h>
 #include <stdbool.h>
 #include <memory.h>
@@ -688,6 +689,9 @@ void applicationMainTask(void)
 		tick_com_request();
 		handleTimerCallbacks();
 		batteryUpdate();
+#if defined(SFR_TEST)
+		sfrUserTick();   // SFR-UI: чи дозволяє канал повтор (RX only, TX inhibit, межі, DMO) -- кеш для переривання HR-C6000
+#endif
 
 		// Ignore any input when APRS is TXing (avoiding changing the channel in the middle of a packet).
 		if ((currentChannelData->aprsConfigIndex == 0) ||

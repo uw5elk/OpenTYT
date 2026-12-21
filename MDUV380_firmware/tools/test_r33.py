@@ -421,12 +421,13 @@ def test_language():
     ms = open(os.path.join(APP, "source", "user_interface", "menuSystem.c"), encoding="utf-8", errors="replace").read()
     block = ms[ms.index("const menuItemNewData_t mainMenuItems[]"): ms.index("const menuItemsList_t menuDataMainMenu")]
     ids = ("MENU_ZONE_LIST", "MENU_CODEPLUG_CHANNELS", "MENU_CONTACTS_MENU", "MENU_OPTIONS", "MENU_LAST_HEARD", "MENU_RADIO_INFOS", "MENU_SATELLITE",
-           "MENU_MESSAGES", "MENU_APRS_HUB", "MENU_RCTL_REMOTE", "MENU_ROAM", "MENU_RXGROUPS", "MENU_TONE_REPLY")
+           "MENU_MESSAGES", "MENU_APRS_HUB", "MENU_RCTL_REMOTE", "MENU_ROAM", "MENU_RXGROUPS", "MENU_TONE_REPLY",
+           "MENU_HOTSPOT_SETUP", "MENU_AES_KEYS", "MENU_SFR")   # SFR-UI (2026-12-21)
     for must in ids:
         check(must in block, "Z5/мова: %s є в mainMenuItems[]" % must)
     order = [block.index(x) for x in ids]
     check(order == sorted(order), "Z5/мова: порядок пунктів головного меню в передпоказі збігається з прошивкою")
-    check(len(sv.MAIN_MENU_TILES) == len(ids) and "gps" not in sv.MAIN_MENU_FIELDS, "Z5/мова: у меню передпоказу 13 пунктів і нема GPS")
+    check(len(sv.MAIN_MENU_TILES) == len(ids) and "gps" not in sv.MAIN_MENU_FIELDS, "Z5/мова: у меню передпоказу 16 пунктів і нема GPS")
 
 
 # ----------------------------------------------------------------------------------------------------------------------

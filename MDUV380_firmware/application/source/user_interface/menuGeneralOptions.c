@@ -63,7 +63,9 @@ enum
 #if defined(PLATFORM_MD2017)
 	GENERAL_OPTIONS_TRACKBALL_ENABLED,
 #endif
+#if !defined(MAIN_MENU_EXTRA_ENABLED)   /* SFR-UI: «Hotspot» -- окрема плитка головного меню */
 	GENERAL_OPTIONS_MENU_HOTSPOT_TYPE,
+#endif
 	GENERAL_OPTIONS_MENU_TEMPERATURE_CALIBRATON,
 	GENERAL_OPTIONS_MENU_BATTERY_CALIBRATON,
 #if !defined(PLATFORM_MD9600) && !defined(PLATFORM_MD380)
@@ -212,6 +214,7 @@ static void updateScreen(bool isFirstRun)
 							(settingsIsOptionBitSet(BIT_TRACKBALL_FAST_MOTION) ? currentLanguage->high : currentLanguage->low) : currentLanguage->off);
 					break;
 #endif
+#if !defined(MAIN_MENU_EXTRA_ENABLED)
 				case GENERAL_OPTIONS_MENU_HOTSPOT_TYPE:
 					leftSide = currentLanguage->hotspot_mode;
 #if defined(PLATFORM_RD5R)
@@ -236,6 +239,7 @@ static void updateScreen(bool isFirstRun)
 					}
 #endif
 					break;
+#endif
 				case GENERAL_OPTIONS_MENU_TEMPERATURE_CALIBRATON:
 					{
 						int absValue = abs(nonVolatileSettings.temperatureCalibration);
@@ -553,6 +557,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 #endif
+#if !defined(MAIN_MENU_EXTRA_ENABLED)
 				case GENERAL_OPTIONS_MENU_HOTSPOT_TYPE:
 #if !defined(PLATFORM_RD5R)
 					if ((uiDataGlobal.dmrDisabled == false) && (nonVolatileSettings.hotspotType < HOTSPOT_TYPE_BLUEDV))
@@ -561,6 +566,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 #endif
 					break;
+#endif
 				case GENERAL_OPTIONS_MENU_TEMPERATURE_CALIBRATON:
 					if (nonVolatileSettings.temperatureCalibration < 20)
 					{
@@ -691,6 +697,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 #endif
+#if !defined(MAIN_MENU_EXTRA_ENABLED)
 				case GENERAL_OPTIONS_MENU_HOTSPOT_TYPE:
 #if !defined(PLATFORM_RD5R)
 					if ((uiDataGlobal.dmrDisabled == false) && (nonVolatileSettings.hotspotType > HOTSPOT_TYPE_OFF))
@@ -699,6 +706,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 #endif
 					break;
+#endif
 				case GENERAL_OPTIONS_MENU_TEMPERATURE_CALIBRATON:
 					if (nonVolatileSettings.temperatureCalibration > -20)
 					{

@@ -507,7 +507,8 @@ def main():
     # ---- Г
     en = SH[SH.index("enum MENU_SCREENS"):]
     en = en[:en.index("NUM_MENU_ENTRIES")]
-    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n\t$", en) is not None, "Г1: MENU_QUICK_GRID -- останній")
+    en = re.sub(r"#if defined\(MAIN_MENU_EXTRA_ENABLED\)\n\tMENU_HOTSPOT_SETUP,[^\n]*\n#endif\n#if defined\(SFR_UI_ENABLED\)\n\tMENU_SFR,[^\n]*\n#endif\n\t$", "\t", en)   # SFR-UI: плитки після нього
+    check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n\t$", en) is not None, "Г1: MENU_QUICK_GRID -- останній (до плиток SFR-UI)")
     check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+\[MENU_QUICK_GRID\] = NULL,", SC) is not None, "Г2: явний індекс у data[]")
     check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\n\t+\{ uiQuickGrid,", SC) is not None, "Г3: функція в menuFunctions[]")
     check(re.search(r"#if defined\(QUICK_GRID_ENABLED\)\nmenuStatus_t uiQuickGrid\(", SH) is not None, "Г4: оголошення під власним #if")

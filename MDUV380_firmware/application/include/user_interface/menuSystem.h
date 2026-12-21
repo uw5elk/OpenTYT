@@ -37,6 +37,7 @@
 #include "user_interface/rxgroup_ui.h"   /* R65B: RXGROUP_UI_ENABLED -- MENU_RXGROUPS нижче */
 #include "functions/tone_reply.h"   /* R100: TONE_REPLY_ENABLED -- MENU_TONE_REPLY нижче */
 #include "user_interface/quick_grid.h"   /* R149: QUICK_GRID_ENABLED -- MENU_QUICK_GRID нижче */
+#include "user_interface/menu_main_extra.h"   /* SFR-UI: MAIN_MENU_EXTRA_ENABLED / SFR_UI_ENABLED -- MENU_HOTSPOT_SETUP, MENU_SFR нижче */
 
 
 #if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
@@ -460,6 +461,12 @@ enum MENU_SCREENS
 #if defined(QUICK_GRID_ENABLED)
 	MENU_QUICK_GRID,          // R149: швидке меню плитками 3x3 (утримання зеленої). ПІСЛЯ межі швидких клавіш: ID 0..31 не зсуваються; швидкої клавіші на нього нема
 #endif
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+	MENU_HOTSPOT_SETUP,       // SFR-UI: головне меню -> «Hotspot» (Режим:Off/MMDVM/BlueDV). ПІСЛЯ межі швидких клавіш
+#endif
+#if defined(SFR_UI_ENABLED)
+	MENU_SFR,                 // SFR-UI: головне меню -> «SFR ретранслятор» (Режим:Off/On). ПІСЛЯ межі швидких клавіш
+#endif
 	NUM_MENU_ENTRIES
 };
 
@@ -632,6 +639,12 @@ menuStatus_t menuRxGroups(uiEvent_t *ev, bool isFirstRun);   /* R65B: «Спис
 #endif
 #if defined(TONE_REPLY_ENABLED)
 menuStatus_t menuToneReply(uiEvent_t *ev, bool isFirstRun);   /* R100: «Тон-відгук» (menuToneReply.c) */
+#if defined(MAIN_MENU_EXTRA_ENABLED)
+menuStatus_t menuHotspotSetup(uiEvent_t *ev, bool isFirstRun); /* SFR-UI: плитка «Hotspot» (menuMainExtra.c) */
+#endif
+#if defined(SFR_UI_ENABLED)
+menuStatus_t menuSfr(uiEvent_t *ev, bool isFirstRun);          /* SFR-UI: плитка «SFR ретранслятор» (menuMainExtra.c) */
+#endif
 #endif
 #if defined(QUICK_GRID_ENABLED)
 menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);     /* R149: швидке меню плитками (uiQuickGrid.c) */

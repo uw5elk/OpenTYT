@@ -152,8 +152,8 @@ def test_m4_preview():
     check("#define MENU_GRID_OTHER_RGB  0x8C8C8CU" in dl and "uint8_t icon = MENU_GRID_ICON_OTHER;" in dl, "М4: пункт без свого значка -- запасний значок і сірий (R140: яскравіший)")
     check(gen.main(["--check"]) == 0, "М4: menu_grid_icons.h і _data.py згенеровані з menu_grid_icons.txt")
     icons = gen.parse(rd(os.path.join(HERE, "menu_grid_icons.txt")))
-    check(dict(icons) == data.ICONS and len(icons) == 14 and all(len(d) == 72 for _n, d in icons), "М4: 14 значків 24x24 по 72 байти")
-    check(len({d for _n, d in icons}) == 14, "М4: усі значки різні")
+    check(dict(icons) == data.ICONS and len(icons) == 17 and all(len(d) == 72 for _n, d in icons), "М4: 17 значків 24x24 по 72 байти (SFR-UI: +hotspot, aes, sfr)")
+    check(len({d for _n, d in icons}) == 17, "М4: усі значки різні")
     d0 = sv.render("menu", dict(sv.SAMPLE, menu_index=0))
     d8 = sv.render("menu", dict(sv.SAMPLE, menu_index=8))
     px = lambda d, x, y: d.px[y * 160 + x]

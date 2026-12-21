@@ -239,14 +239,16 @@ def main():
     en = sh[sh.index("enum MENU_SCREENS"):] if "enum MENU_SCREENS" in sh else sh
     en = en[:en.index("NUM_MENU_ENTRIES")]
     # R149: після «Тон-відгуку» дозволено лише MENU_QUICK_GRID під QUICK_GRID_ENABLED (екран, не пункт меню; теж поза межею швидких клавіш)
-    check(re.search(r"MENU_RXGROUPS,[^\n]*\n#endif\n#if defined\(TONE_REPLY_ENABLED\)\n\tMENU_TONE_REPLY,[^\n]*\n#endif\n(?:#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n)?\t$", en) is not None,
+    check(re.search(r"MENU_RXGROUPS,[^\n]*\n#endif\n#if defined\(TONE_REPLY_ENABLED\)\n\tMENU_TONE_REPLY,[^\n]*\n#endif\n(?:#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n)?(?:#if defined\(MAIN_MENU_EXTRA_ENABLED\)\n\tMENU_HOTSPOT_SETUP,[^\n]*\n#endif\n)?(?:#if defined\(SFR_UI_ENABLED\)\n\tMENU_SFR,[^\n]*\n#endif\n)?\t$", en) is not None,
           "Д1: MENU_TONE_REPLY -- після MENU_RXGROUPS, останній перед NUM_MENU_ENTRIES (крім R149 MENU_QUICK_GRID), під TONE_REPLY_ENABLED (ID > 31: наявні швидкі клавіші не зсуваються)")
     check('#include "functions/tone_reply.h"' in sh, "Д1: menuSystem.h бачить TONE_REPLY_ENABLED")
     check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n\t+\[MENU_TONE_REPLY\] = NULL,", sc) is not None, "Д2: явний індекс у menuDataGlobal.data[]")
     check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n\t+\{ menuToneReply, +NULL, NULL, 0 \},", sc) is not None, "Д3: menuFunctions[] -- menuToneReply")
     mm = sc[sc.index("mainMenuItems"):]
     mm = mm[:mm.index("};")]
-    check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n(?:\s*//[^\n]*\n)*\s*\{ 0, MENU_TONE_REPLY \},\n#endif\n$", mm) is not None, "Д4: «Тон-відгук» -- останній пункт головного меню")
+    if "#if defined(MAIN_MENU_EXTRA_ENABLED)" in mm:   # SFR-UI (2026-12-21): після «Тон-відгуку» -- плитки «Hotspot», «Ключі AES», «SFR ретранслятор»
+        mm = mm[:mm.index("#if defined(MAIN_MENU_EXTRA_ENABLED)")]
+    check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n(?:\s*//[^\n]*\n)*\s*\{ 0, MENU_TONE_REPLY \},\n#endif\n$", mm) is not None, "Д4: «Тон-відгук» -- останній пункт головного меню (до плиток SFR-UI)")
     check("menuName = TONEREPLY_MAIN;" in dl and re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n\t+if \(isToneItem == false\)\n\t+\{\n#endif", dl) is not None,
           "Д5: назва пункту -- TONEREPLY_MAIN, голосової підказки за вказівником на таблицю нема")
     check("#if defined(TONE_REPLY_ENABLED)" in menu and "TRM_ROWS };" in menu and "enum { TRM_ON = 0, TRM_FREQ, TRM_DUR, TRM_DELAY, TRM_THRESH, TRM_START, TRM_ROWS };" in menu,

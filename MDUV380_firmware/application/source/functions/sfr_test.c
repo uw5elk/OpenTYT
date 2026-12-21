@@ -9,6 +9,13 @@
 #include <string.h>
 #include "main.h"
 #include "functions/ticks.h"
+#include "functions/trx.h"
+#include "functions/settings.h"
+#include "functions/codeplug.h"
+#include "user_interface/uiGlobals.h"
+#if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
+#include "functions/dmr_rctl_cfg.h"
+#endif
 
 volatile sfrTestCounters_t sfrTestCounters;
 volatile sfrTestConfig_t   sfrTestConfig;
@@ -29,6 +36,8 @@ static bool     s_rxSlotValid;        // s_rxSlotStartCyc задано і пак
 static uint32_t s_tentSlots[2];       // прийомні слоти, ще не підтверджені пакетом того самого виклику
 static uint32_t s_txCallIdx;          // SFRTX: викликів рації Б від моменту налаштування
 static uint8_t  s_callGroup;          // RXPARITY: група поточного виклику (0 -- 1-й, 3-й ..., 1 -- 2-й, 4-й ...)
+static volatile bool s_userMode;      // SFR-UI: повтор увімкнено з меню (не тестом по USB) -- без строку дії й без межі 250 мВт
+static volatile bool s_userGateOk;    // SFR-UI: sfrUserRepeatAllowed(), пораховано в головному циклі (sfrUserTick) -- переривання лише читає
 
 void sfrTestReset(void)
 {
@@ -65,7 +74,80 @@ bool sfrTestProbeUsesC6kTx(uint8_t probe)
 
 bool sfrTestRepeatOn(void)
 {
-	return (sfrTestConfig.probe == SFR_PROBE_REPEAT) && sfrTestActiveNow();
+	if ((sfrTestConfig.probe != SFR_PROBE_REPEAT) || (sfrTestActiveNow() == false))
+	{
+		return false;
+	}
+	return (s_userMode == false) || s_userGateOk;
+}
+
+// ---- SFR-UI: робочий режим, вмикається плиткою «SFR ретранслятор» ------------------------------------------------
+// Налаштування -- те, що довели прогони 21-22.12: повтор на тій самій частоті (швидке перемикання AT1846S), звук
+// копіюється й пишеться перед передачею (COPY, П1д), справжнє LC, CC каналу, кожен вільний слот.
+void sfrUserSet(bool on)
+{
+	if (on)
+	{
+		sfrTestReset();
+		sfrTestConfigure(true, SFR_PROBE_REPEAT, SFR_TEST_MAX_MINUTES, 1, SFR_OPT_COPY, 0);
+		s_userMode = true;                         // після sfrTestConfigure (вона скидає)
+	}
+	else if (s_userMode)
+	{
+		sfrTestConfigure(false, SFR_PROBE_NONE, 0, 1, 0, 0);
+	}
+}
+
+bool sfrUserIsOn(void)
+{
+	return s_userMode && sfrTestConfig.enabled;
+}
+
+bool sfrUserMode(void)
+{
+	return s_userMode;
+}
+
+// Чи можна зараз повторювати (головний цикл, див. sfrUserTick). Повтор -- це передача, тож ті самі
+// заборони, що й для PTT: канал «лише прийом», «Заборона TX», межі діапазону, блокування RCTL. Плюс: лише цифровий
+// симплексний канал (DMO, RX = TX), не в Hotspot і не під час сканування.
+bool sfrUserRepeatAllowed(void)
+{
+	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (settingsUsbMode == USB_MODE_HOTSPOT) || uiDataGlobal.Scan.active)
+	{
+		return false;
+	}
+	if ((currentChannelData == NULL) || (currentChannelData->rxFreq != currentChannelData->txFreq))
+	{
+		return false;
+	}
+	if ((codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_RX_ONLY) != 0) || settingsIsOptionBitSet(BIT_TX_INHIBIT))
+	{
+		return false;
+	}
+	if ((nonVolatileSettings.txFreqLimited != BAND_LIMITS_NONE) && (trxCheckFrequencyInAmateurBand(currentChannelData->txFreq) == false))
+	{
+		return false;
+	}
+#if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
+	if (dmrRctlIsInhibited())
+	{
+		return false;
+	}
+#endif
+	return true;
+}
+
+// Головний цикл (applicationMain.c): перерахувати дозвіл повтору. Не з переривання: dmrRctlIsInhibited() першого разу читає флеш.
+void sfrUserTick(void)
+{
+	s_userGateOk = s_userMode && sfrUserRepeatAllowed();
+}
+
+// Межа 250 мВт -- лише для стендових тестів по USB; у робочому режимі потужність каналу
+bool sfrRptPowerTooHigh(void)
+{
+	return (s_userMode == false) && (trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL);
 }
 
 uint8_t sfrTestRestoreModeFor(uint8_t probe)
@@ -106,6 +188,7 @@ void sfrTestConfigure(bool enable, uint8_t probe, uint8_t minutes, uint8_t every
 	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
 	sfrTestConfig.enabled = false;   // спершу вимкнути, щоб переривання не бачили напівзмінену конфігурацію
+	s_userMode = false;              // SFR-UI: будь-яке налаштування тестом по USB скасовує режим з меню
 	sfrTestConfig.probe = probe;
 	sfrTestConfig.opts = opts & SFR_OPT_MASK;
 	sfrTestConfig.everyN = everyN;
@@ -136,7 +219,7 @@ bool sfrTestActiveNow(void)
 		return false;
 	}
 
-	if ((int32_t)(ticksGetMillis() - sfrTestConfig.expiresAtMs) >= 0)
+	if ((s_userMode == false) && ((int32_t)(ticksGetMillis() - sfrTestConfig.expiresAtMs) >= 0))
 	{
 		sfrTestConfig.enabled = false;   // час вийшов -- вимикаємося самі
 		EXTI->RTSR &= ~((uint32_t)RF_TX_INTER_Pin);

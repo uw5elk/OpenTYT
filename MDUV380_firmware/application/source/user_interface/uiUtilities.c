@@ -178,6 +178,7 @@ void uiDrawAesIconAt(int16_t x, int16_t y)
 #include "interfaces/gps.h"
 #endif
 #endif
+#include "functions/sfr_test.h"   // SFR-UI: напис «SFR» у шапці
 
 #if !defined(SQUARE)
 #define SQUARE(a) ((a) * (a))
@@ -2685,7 +2686,20 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 							displayFillRect(1, 1, (3 * 6), 8 + 1, false);
 						}
 
-						displayPrintCore(MODE_TEXT_X_OFFSET, DISPLAY_Y_POS_HEADER, (isVFODualWatchScanning ? "[DW]" : "DMR"), ((nonVolatileSettings.hotspotType != HOTSPOT_TYPE_OFF) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, isInverted);
+						const char *modeText = (isVFODualWatchScanning ? "[DW]" : "DMR");
+#if defined(SFR_TEST)
+						// SFR-UI: повтор увімкнено з меню -- «SFR» замість «DMR»; поки рація повторює виклик -- інвертований
+						if ((isVFODualWatchScanning == false) && sfrUserIsOn())
+						{
+							modeText = "SFR";
+							if (hrc6000SfrRptIsActive() && (isInverted == false))
+							{
+								isInverted = true;
+								displayFillRect(1, 1, (3 * 6), 8 + 1, false);
+							}
+						}
+#endif
+						displayPrintCore(MODE_TEXT_X_OFFSET, DISPLAY_Y_POS_HEADER, modeText, ((nonVolatileSettings.hotspotType != HOTSPOT_TYPE_OFF) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, isInverted);
 
 						if (audioIsMuted)
 						{
@@ -5970,6 +5984,21 @@ void uiUtilityRenderMenuStatus(void)
 		int16_t h = ((i < level) ? (int16_t)(3 + (i * 2)) : 1);
 
 		displayFillRect((int16_t)(batteryX - 20 + (i * 4)), (int16_t)(barsBaseY - h), 3, h, false);
+	}
+}
+#endif
+
+#if defined(SFR_TEST)
+// SFR-UI: шапка міняється, коли повтор починається й закінчується («SFR» інвертований / звичайний) -- перемалювати лише її
+void uiUtilitySfrHeaderTick(void)
+{
+	static bool shown = false;
+	bool now = (sfrUserIsOn() && hrc6000SfrRptIsActive());
+
+	if ((now != shown) && (trxTransmissionEnabled == false))
+	{
+		shown = now;
+		uiUtilityRedrawHeaderOnly(false, false, false);
 	}
 }
 #endif
