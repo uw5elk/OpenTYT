@@ -2123,7 +2123,16 @@ static SFR_TEST_FAR void hrc6000SfrRptOnVoice(int sequenceNumber, const uint8_t 
 		}
 	}
 	sfrRptLast = SFR_RPT_VOICE;
-	sfrRptTxSeq = (uint8_t)(sequenceNumber % SUPERFRAME_NUM_FRAMES);   // наступний після прийнятого, 0-based
+	if ((sfrTestConfig.opts & SFR_OPT_COPY) && ((sfrTestConfig.opts & SFR_OPT_COPYNOW) == 0))
+	{
+		// П1д: звук цього пакета піде в наступній передачі (Schedule) -- позначаємо її тією самою буквою A..F,
+		// інакше перший пакет повтору (звук A) іде як B, і приймач чекає наступного суперкадру
+		sfrRptTxSeq = (uint8_t)((sequenceNumber + SUPERFRAME_NUM_FRAMES - 1) % SUPERFRAME_NUM_FRAMES);
+	}
+	else
+	{
+		sfrRptTxSeq = (uint8_t)(sequenceNumber % SUPERFRAME_NUM_FRAMES);   // наступний після прийнятого, 0-based
+	}
 	sfrRptRxSince = true;
 	sfrRptLastRxMs = ticksGetMillis();
 
