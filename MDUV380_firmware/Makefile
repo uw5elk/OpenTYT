@@ -80,31 +80,6 @@ ifeq ($(ENABLE_ROAM_RETRY),1)
 DEFS += -DENABLE_ROAM_RETRY
 endif
 
-# AES-fix1 A2: у late entry передавати MI ПОТОЧНОГО суперфрейму (типово -- наступного, look-ahead).
-# Збірка-кандидат для польової звірки зі стоковою; потребує ENABLE_AES=1 (поза ним нічого не змінює).
-ifeq ($(AES_TX_MI_CURRENT),1)
-DEFS += -DAES_TX_MI_CURRENT
-endif
-
-# AES-fix2: фаза шифрування TX за ефіром (dmrAesTxSkipBurst). AES_TX_PHASE_FIX=0 ВИМИКАЄ її -- лише для вимірювання
-# «до фіксу» (BO2) в діагностичній збірці; у збірках для користування лишати типове значення 1.
-AES_TX_PHASE_FIX ?= 1
-ifeq ($(AES_TX_PHASE_FIX),0)
-DEFS += -DAES_TX_PHASE_FIX_OFF
-endif
-
-ifeq ($(DMR_AES_DIAG_PATTERN),1)
-DEFS += -DDMR_AES_DIAG_PATTERN
-endif
-
-ifeq ($(DMR_AES_DIAG_ENCPAT),1)
-DEFS += -DDMR_AES_DIAG_ENCPAT
-endif
-
-ifeq ($(DMR_AES_DIAG_RX),1)
-DEFS += -DDMR_AES_DIAG_RX
-endif
-
 # Faster ANALOG scanning: adds sub-30 ms steps (20/15/10/6 ms) to the existing
 # "Scan dwell time" setting, selectable on the radio and via CHIRP. Digital scanning is
 # unchanged (it takes the larger of this and its own DMR timeslot minimum). It is a user-facing

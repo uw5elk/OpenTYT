@@ -44,33 +44,6 @@ int  dmrAesTxEmbSb(uint8_t out4[4]);               /* burst-F EMB Late-Entry Sin
 void dmrAesTxSkipBurst(void);                      /* AES-fix2: в ефір пішов burst тиші (SILENCE_AUDIO) -- просунути фазу шифрування (з ISR) */
 int  dmrAesRxIsSilence(const uint8_t *blk27, const uint8_t *silence27); /* AES-fix2 B3: блок = канонічна тиша (з маскою біт late entry)? */
 void dmrAesRxSilentBlock(int silent);              /* AES-fix2 B3: codecDecode далі обробляє блок тиші -- не розшифровувати */
-#ifdef DMR_AES_DIAG_PATTERN
-int  dmrAesDiagPattern(uint16_t *b49);             /* DIAGNOSTIC: inject known params, returns 1 */
-#endif
-#ifdef DMR_AES_DIAG_ENCPAT
-int  dmrAesDiagConstPattern(uint16_t *b49);        /* DIAGNOSTIC: constant known plaintext (then encrypted) */
-#endif
-#ifdef DMR_AES_DIAG_RX
-void dmrAesDiagRxMark(uint8_t type);               /* DIAGNOSTIC: log an RX event (3=LCRESET 4=RXEND) */
-void dmrAesDiagLateEntry(uint8_t slotState, uint8_t gatePassed); /* DIAGNOSTIC: chip late-entry int (reg0x82 b4) fired */
-void dmrAesDiagTxBurst(int txSequence, int silent); /* DIAGNOSTIC (AES-fix2): голосовий burst передачі; silent=1 -- пішов SILENCE_AUDIO */
-void dmrAesDiagRawCtx(uint8_t dt, uint8_t syncClass, uint8_t pi); /* DIAGNOSTIC (AES-fix3): контекст наступного читання LC (reg 0x51) */
-void dmrAesDiagRawLC(const uint8_t *lc12);         /* DIAGNOSTIC (AES-fix3): сирі 12 байтів CRC-валідного LC, який віддав чип */
-void dmrAesDiagEmb(const uint8_t *emb4);           /* DIAGNOSTIC (AES-fix3): кандидат EMB (page 0x02:0x29..0x2C) як прочитано */
-void hrc6000DiagOursLC(uint8_t lc12[12]);          /* DIAGNOSTIC (AES-fix3): реалізація в HR-C6000.c -- «наш» Voice LC для шифрованого виклику (клон, без побічних ефектів) */
-void dmrAesResetRxDiag(void);                      /* DIAGNOSTIC: clear the RX event ring */
-int  dmrAesGetRxDiag(uint8_t *out, int max);       /* DIAGNOSTIC: snapshot the RX event ring */
-void dmrAesDiagCapArm(void);                       /* DIAGNOSTIC: arm one-superframe raw-burst capture */
-int  dmrAesGetCapData(uint8_t *out, int max);      /* DIAGNOSTIC: dump the captured raw bursts */
-/* AES-fix6 G1/G2: що робить фільтр hrc6000SysReceivedDataInt з PI-burst-ами (див. коментар у dmr_aes_hook.c) */
-#define PIF_LOG 0x100
-#define PIF_FEED_PI 0x200
-#define PIF_FEED_DT0 0x400
-int  dmrAesDiagPiClassify(uint8_t dt, uint8_t sc, uint8_t rx, uint8_t piRaw, uint8_t piEff, uint8_t crcOk, uint8_t ccOk); /* лічильники + що робити далі (PIF_*) */
-void dmrAesDiagPiLog(int fl, uint8_t dt, uint8_t slot, const uint8_t *lc12);  /* запис burst-а в кільце (лише коли PIF_LOG) */
-void dmrAesDiagPiSetMode(uint8_t m);                /* G2: 0 вимкнено, 1 PI-гілка, 2 + dataType 0 з невалідним CRC */
-int  dmrAesGetPiDiag(uint8_t *out, int max);        /* дамп (USB 0x87) */
-#endif
 #else
 static inline void dmrAesInit(void){ }
 static inline void dmrAesSetKeyRam(uint8_t k, const uint8_t *p){ (void)k; (void)p; }

@@ -8,10 +8,9 @@
  * Ефір моделюється так: шифротекст усього виклику створюється наперед справжнім TX, а біти late entry
  * збираються тут самим тестом (dmr_le_mi_build) для ОБРАНОЇ конвенції: conv=0 -- MI наступного суперфрейму
  * (look-ahead), conv=1 -- MI поточного. Так обидві конвенції перевіряються в одній збірці. Окремо
- * перевіряється, що ВЛАСНЕ TX-«набивання» (dmrAesTxStuffMI) дає саме ті біти, що типова для цієї збірки
- * конвенція (AES_TX_MI_CURRENT перемикає її) -- це T3.
+ * перевіряється, що ВЛАСНЕ TX-«набивання» (dmrAesTxStuffMI) дає біти конвенції «наступний MI» -- це T3.
  *
- * Збірка: tests/run_tests.sh (двічі: звичайна і з -DAES_TX_MI_CURRENT -> test_aes_resync_cur). */
+ * Збірка: tests/run_tests.sh. */
 #include "../application/source/crypto/dmr_aes_hook.c"
 
 #include <stdio.h>
@@ -24,10 +23,6 @@ bool SPI_Flash_write(uint32_t a, uint8_t *b, int n) { (void)a; (void)b; (void)n;
 uint8_t codeplugChannelGetFlag(CodeplugChannel_t *c, ChannelFlag_t f) { (void)c; (void)f; return 0; }
 bool codeplugGetOpenGD77CustomDataBounded(CodeplugCustomDataType_t t, uint8_t *d, int m) { (void)t; (void)d; (void)m; return false; }
 bool codeplugSetOpenGD77CustomData(CodeplugCustomDataType_t t, uint8_t *d, int l) { (void)t; (void)d; (void)l; return false; }
-#ifdef DMR_AES_DIAG_RX
-uint32_t ticksGetMillis(void) { return 0; }
-void hrc6000DiagOursLC(uint8_t lc12[12]) { memset(lc12, 0, 12); }   /* AES-fix3: справжня -- у HR-C6000.c */
-#endif
 
 #define NSF   40                 /* суперфреймів у виклику */
 #define NFR   (NSF * 18)         /* кадрів AMBE */
@@ -159,11 +154,7 @@ static int all_ok(const run_t *r)
 /* T3: власне TX «набивання» дає біти late entry саме такої конвенції, яка типова для цієї збірки */
 static void test_tx_stuffing(void)
 {
-#ifdef AES_TX_MI_CURRENT
-    const int conv = 1;
-#else
     const int conv = 0;
-#endif
     make_call(0x5A5A1234u);
     /* пройти TX заново, збираючи реально «набиті» біти в ambe27 для кожного бурсту */
     dmrAesTxStart(KEYID, g_mi[0]);

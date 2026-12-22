@@ -793,56 +793,6 @@ static void cpsHandleCommand(void)
 				replyLength = 3;
 				return; // bypass the trailing generic '-' reply (it overwrites usbComSendBuf)
 			}
-#ifdef DMR_AES_DIAG_RX
-		case 0x84: // DIAGNOSTIC: dump the AES-RX event ring -> [cmd, len_hi, len_lo, data...]
-			{
-				int n = dmrAesGetRxDiag((uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);
-				usbComSendBuf[0] = com_requestbuffer[0];
-				usbComSendBuf[1] = (n >> 8) & 0xFF;
-				usbComSendBuf[2] = n & 0xFF;
-				hasToReply = true;
-				replyLength = n + 3;
-				return; // bypass the trailing generic '-' reply (it overwrites usbComSendBuf)
-			}
-		case 0x85: // DIAGNOSTIC: clear/arm the AES-RX event ring
-			dmrAesResetRxDiag();
-			usbComSendBuf[0] = com_requestbuffer[0];
-			hasToReply = true;
-			replyLength = 1;
-			return;
-		case 0x88: // DIAGNOSTIC: arm a one-superframe raw-burst capture
-			dmrAesDiagCapArm();
-			usbComSendBuf[0] = com_requestbuffer[0];
-			hasToReply = true;
-			replyLength = 1;
-			return;
-		case 0x89: // DIAGNOSTIC: dump the captured raw bursts -> [cmd, len_hi, len_lo, data...]
-			{
-				int n = dmrAesGetCapData((uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);
-				usbComSendBuf[0] = com_requestbuffer[0];
-				usbComSendBuf[1] = (n >> 8) & 0xFF;
-				usbComSendBuf[2] = n & 0xFF;
-				hasToReply = true;
-				replyLength = n + 3;
-				return;
-			}
-		case 0x87: // DIAGNOSTIC (AES-fix6): дамп лічильників і кілець PI-burst-ів -> [cmd, len_hi, len_lo, data...]
-			{
-				int n = dmrAesGetPiDiag((uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);
-				usbComSendBuf[0] = com_requestbuffer[0];
-				usbComSendBuf[1] = (n >> 8) & 0xFF;
-				usbComSendBuf[2] = n & 0xFF;
-				hasToReply = true;
-				replyLength = n + 3;
-				return;
-			}
-		case 0xB6: // DIAGNOSTIC (AES-fix6): режим G2 (0 вимкнено, 1 PI-гілка, 2 + dataType 0 з невалідним CRC), [2]=режим
-			dmrAesDiagPiSetMode((uint8_t)com_requestbuffer[2]);
-			usbComSendBuf[0] = com_requestbuffer[0];
-			hasToReply = true;
-			replyLength = 1;
-			return;
-#endif
 #endif
 #if defined(ENABLE_DMR_DATA)
 		case 0x90: // SUB reboot into the STM32 ROM DFU bootloader (button-free USB flashing)

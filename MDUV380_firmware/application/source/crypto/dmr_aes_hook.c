@@ -114,425 +114,6 @@ static volatile uint8_t s_txSkipIsr  DMR_AES_CCM;
 static volatile uint8_t s_txSkipSeen DMR_AES_CCM;
 static uint8_t       s_rxSilentBlk DMR_AES_CCM;  /* AES-fix2 B3: 1, поки codecDecode обробляє блок канонічної тиші (розшифровку пропускаємо) */
 
-#ifdef DMR_AES_DIAG_PATTERN
-/* ---- DIAGNOSTIC (compile-time): inject a known bit pattern as the voice params,
- * UNENCRYPTED, to recover the codec encode->decode param permutation P offline from
- * an over-the-air decode. No on-radio buffer (a CCM buffer collides with the codec).
- * Pattern cycles in 7 blocks of BLK frames: phases 0..5 set b[i]=(i>>phase)&1, phase 6
- * = all-zero marker. Offline: segment by the marker, read P[j] = sum_k(ambe_d_k[j]<<k). */
-#define DMR_AES_DIAG_BLK 40
-static uint32_t s_diagCtr DMR_AES_CCM;
-/* Override b49 with the current pattern; returns 1 (caller then skips encryption). */
-int dmrAesDiagPattern(uint16_t *b49)
-{
-    uint32_t blk = s_diagCtr / DMR_AES_DIAG_BLK;
-    int phase = (int)(blk % 7);
-    for (int i = 0; i < 49; i++)
-    {
-        b49[i] = (phase < 6) ? (uint16_t)((i >> phase) & 1) : 0;
-    }
-    s_diagCtr++;
-    return 1;
-}
-#endif
-
-#ifdef DMR_AES_DIAG_ENCPAT
-/* ---- DIAGNOSTIC (compile-time): set a CONSTANT, known, non-silence/non-CCR plaintext
- * as the 49 voice params, which the caller then ENCRYPTS via dmrAesTxCodecFrame. With a
- * constant plaintext the received ciphertext IS the firmware's applied keystream:
- *   enc[i] = const[i] ^ firmware_ks[i]   ->   firmware_ks[i] = enc[i] ^ const[i].
- * Offline we compute our_ks = AES-256-OFB(IV recovered from the conveyed MI) and compare,
- * which pinpoints whether the TX keystream is wrong by key, IV, or offset. const = all-ones
- * (bits 24..43 = 1 -> not CCR; not the silence vector -> not skipped). */
-int dmrAesDiagConstPattern(uint16_t *b49)
-{
-    for (int i = 0; i < 49; i++) { b49[i] = 1; }
-    return 1;
-}
-#endif
-
-#ifdef DMR_AES_DIAG_RX
-/* ---- RX state-machine DIAGNOSTIC (compile-time, DMR_AES_DIAG_RX) -------------
- * A small CCM ring of the AES-RX decrypt events, dumped over USB CDC (CPS 0x84)
- * AFTER a call (CPS mode suspends live RX, but the ISR records regardless). Lets
- * the rapid-re-PTT garble be READ OUT instead of guessed at: chip-LC PI seeds (and
- * the MI they carry), superframe wraps (late-entry-decode MI vs the LFSR self-advance
- * fallback), the IV (re)gen at a (re)seed, and the new-call resets — all timestamped.
- * NOT committed: strip with the rest of the DMR_AES_DIAG_* scaffolding before commit. */
-#include "functions/ticks.h"
-#define RXD_RING 24
-typedef struct {            /* 16 bytes */
-    uint8_t  type;          /* 1=PI 2=WRAP 3=LCRESET 4=RXEND 5=IVGEN 6=BOOTSTRAP 7=RESEED 8=LATEENTRY */
-    uint8_t  flags;         /* see the recording sites */
-    uint8_t  seq;           /* burst seq (rxDataType & 7) for WRAP/IVGEN/BOOTSTRAP/RESEED */
-    int8_t   lastSeq;       /* s_rxLastSeq before the wrap update */
-    uint16_t ts;            /* ticksGetMillis() & 0xFFFF (gap timing across the boundary) */
-    uint16_t pad;
-    uint32_t mi;            /* PI: parsed p.mi; WRAP/IVGEN/BOOTSTRAP/RESEED: the resulting s_rx.mi */
-    uint32_t aux;           /* PI/IVGEN: s_rxInitMi; WRAP/BOOTSTRAP/RESEED: the decoded late-entry MI */
-} rxd_evt_t;
-static rxd_evt_t s_rxd[RXD_RING] DMR_AES_CCM;
-static uint16_t  s_rxdW DMR_AES_CCM;        /* ring write index (free-running) */
-static uint16_t  s_rxdCnt[9] DMR_AES_CCM;   /* per-type aggregate counters (survive ring wrap); [8]=LATEENTRY */
-static uint16_t  s_rxdLe[2] DMR_AES_CCM;    /* [0]=late-entry decode OK, [1]=fail */
-static uint16_t  s_rxdAdopt[3] DMR_AES_CCM; /* AES-fix1: [0]=прийнято «двічі поспіль», [1]=«пропущено один суперфрейм», [2]=розбіжне MI відхилено (лише запам'ятано) */
-/* AES-fix2 B0/B2: діагностика ФАЗИ ПЕРЕДАЧІ. Те, що дає зняти вимірювання на одній рації в еквівалент:
- *   - скільки burst-ів за передачу пішло SILENCE_AUDIO-гілкою (черга кодувальника < 3 кадрів) при активній шифрованій TX і
- *     на якому txSequence (і абсолютному номері burst від початку голосу) це трапилось уперше;
- *   - для перших TXD_FR кадрів: пара «фаза шифрування кадру» (s_txFrameCnt%18 у мить кодування) <-> «позиція кадру в ефірі»
- *     ((txSequence*3 + індекс кадру в burst)%18). Різниця pos-cnt (mod 18) = зсув k; має бути 0.
- * Пара пишеться у мить, коли кадр реально йде в ефір (dmrAesDiagTxBurst з HR-C6000.c). */
-#define TXD_FR 24
-static uint16_t  s_txdSilent DMR_AES_CCM;      /* тихих burst-ів (underrun) при dmrAesTxActive() */
-static uint8_t   s_txdFirstSeq DMR_AES_CCM;    /* txSequence першого тихого burst (0xFF = не було) */
-static uint8_t   s_txdFirstBurst DMR_AES_CCM;  /* його абсолютний номер від першого голосового burst (з нуля, насичення 255) */
-static uint16_t  s_txdBursts DMR_AES_CCM;      /* усього голосових burst-ів (тихих і з голосом) */
-static uint16_t  s_txdEncN DMR_AES_CCM;        /* закодовано кадрів */
-static uint16_t  s_txdConsumed DMR_AES_CCM;    /* кадрів, що пішли в ефір (по 3 на burst з голосом) */
-static uint8_t   s_txdEnc[TXD_FR] DMR_AES_CCM; /* (s_txFrameCnt%18) у мить кодування кадру з порядковим номером i */
-static uint16_t  s_txdPair[TXD_FR] DMR_AES_CCM;/* bit15 = є; bits14..8 = фаза шифрування; bits7..0 = позиція в ефірі (%18) */
-static void txdReset(void)
-{
-    s_txdSilent = 0; s_txdFirstSeq = 0xFF; s_txdFirstBurst = 0; s_txdBursts = 0;
-    s_txdEncN = 0; s_txdConsumed = 0;
-    memset(s_txdEnc, 0, sizeof s_txdEnc);
-    memset(s_txdPair, 0, sizeof s_txdPair);
-}
-static uint16_t  s_rxdMisc[3] DMR_AES_CCM;  /* [0]=LC reads, [1]=valid PI parses, [2]=RxBurst calls */
-static uint32_t  s_rxdLastPiMi DMR_AES_CCM; /* PI dedup: last logged PI MI */
-/* Захоплення сирих burst-ів (AES-fix4 D1; знайти справжні позиції бітів late-entry MI -- tools/le_bitsearch.py).
- * CAP_BURSTS = 24 (AES-fix5; у AES-fix4 було 12): чотири повні суперфрейми ПОСПІЛЬ (seq 1..6, 1..6, ...). Захоплення не залежить від s_rxActive: на виклику стокової PI
- * не приходить, розшифровка не піднімається, але burst-и йдуть. Старт -- на першому burst із seq 1 після озброєння; будь-який розрив
- * послідовності (втрачений burst) скидає захоплення на початок (лічильник s_capRestart). Поля «істинного MI» (s_capMi/s_capExp) прибрано:
- * на чужій передачі істини нема, а CCM потрібен під 12 буферів. */
-#define CAP_BURSTS 24   /* AES-fix5 F1: чотири суперфрейми поспіль (було 12). 24x27 = 648 Б; у діагностичній збірці CCM вільно 20144 Б (виміряно mem_report.py) */
-static uint8_t   s_capState DMR_AES_CCM;     /* 0 idle, 1 armed, 2 capturing, 3 done */
-static uint8_t   s_capN DMR_AES_CCM;
-static uint8_t   s_capRestart DMR_AES_CCM;   /* скільки разів захоплення скидалось через розрив seq (насичення 255) */
-static uint8_t   s_capBuf[CAP_BURSTS][27] DMR_AES_CCM;
-static uint8_t   s_capSeq[CAP_BURSTS] DMR_AES_CCM;
-
-static void rxd_log(uint8_t type, uint8_t flags, int seq, int lastSeq, uint32_t mi, uint32_t aux)
-{
-    rxd_evt_t *e = &s_rxd[s_rxdW % RXD_RING];
-    e->type = type; e->flags = flags;
-    e->seq = (uint8_t)seq; e->lastSeq = (int8_t)lastSeq;
-    e->ts = (uint16_t)(ticksGetMillis() & 0xFFFF); e->pad = 0;
-    e->mi = mi; e->aux = aux;
-    s_rxdW++;
-    if (type < 9) { s_rxdCnt[type]++; }
-}
-/* Called from HR-C6000.c at the two dmrAesRxEnd sites (LCRESET=3, RXEND=4). */
-void dmrAesDiagRxMark(uint8_t type) { rxd_log(type, (uint8_t)(s_rxActive ? 1 : 0), 0, s_rxLastSeq, s_rx.mi, s_rxInitMi); }
-/* Called from HR-C6000.c hrc6000SysPostAccessInt: the chip's native Late-Entry interrupt
- * (reg 0x82 bit4 / SYS_INT_POST_ACCESS) fired. seq = slotState at the moment it fired;
- * flags bit0 = gatePassed (OpenGD77's IDLE gate let the handler act), bit1 = s_rxActive
- * (a stale AES decrypt from the previous call was still running). Decides whether the
- * late-entry interrupt is a usable rapid-RX new-call trigger (esp. when slotState != IDLE). */
-void dmrAesDiagLateEntry(uint8_t slotState, uint8_t gatePassed)
-{
-    rxd_log(8 /*LATEENTRY*/, (uint8_t)((gatePassed ? 1 : 0) | (s_rxActive ? 2 : 0)),
-            (int)slotState, s_rxLastSeq, s_rx.mi, s_rxInitMi);
-}
-/* Викликається з ISR (HR-C6000.c, DMR_STATE_TX_2) на КОЖЕН голосовий burst передачі: silent=1 -- в ефір пішов SILENCE_AUDIO
- * (черга кодувальника < 3 кадрів), silent=0 -- пішли 3 закодовані кадри. Лише читає s_txdEnc[] (його пише кодувальник
- * раніше, ніж кадр потрапляє в чергу), тож гонки нема. */
-void dmrAesDiagTxBurst(int txSequence, int silent)
-{
-    if (!s_txActive) { return; }
-    if (silent)
-    {
-        s_txdSilent++;
-        if (s_txdFirstSeq == 0xFF) { s_txdFirstSeq = (uint8_t)txSequence; s_txdFirstBurst = (s_txdBursts > 255) ? 255 : (uint8_t)s_txdBursts; }
-    }
-    else
-    {
-        for (int j = 0; j < 3; j++)
-        {
-            uint32_t e = (uint32_t)s_txdConsumed + (uint32_t)j;
-            if (e < TXD_FR && e < s_txdEncN)
-            {
-                s_txdPair[e] = (uint16_t)(0x8000u | ((uint16_t)s_txdEnc[e] << 8) | (uint16_t)((txSequence * 3 + j) % 18));
-            }
-        }
-        s_txdConsumed = (uint16_t)(s_txdConsumed + 3);
-    }
-    s_txdBursts++;
-}
-/* ---- AES-fix6 G1/G2: оголошення (логіка й опис -- нижче, у блоці після dmrAesGetCapData) ---- */
-#define PIFC_INTS 0          /* усього data-переривань (не TX), що дійшли до фільтра */
-#define PIFC_RAWPI 1         /* сирий reg 0x51 bit3 = 1 (ДО перекриття ключем) */
-#define PIFC_CLEARED 2       /* з них обнулено перекриттям «ключ завантажено» */
-#define PIFC_DROP 3          /* фільтр відкинув (RX_1/RX_2 і PI або !CRC або !колір-код) */
-#define PIFC_DROP_PI 4       /* G1.2: з них гілка PI спрацювала (незалежно від CRC/колір-коду) */
-#define PIFC_DROP_PI_ONLY 5  /* G1.2: ...а CRC і колір-код були в нормі, тобто причина ЛИШЕ PI */
-#define PIFC_DROP_CRC 6      /* апаратний CRC невалідний (у RX_1/RX_2) */
-#define PIFC_DROP_CC 7       /* колір-код не збігся (у RX_1/RX_2) */
-#define PIFC_DT0 8           /* data-sync dataType 0 (кандидат PI Header) побачено */
-#define PIFC_DT0_DROP 9      /* ...з них відкинуто фільтром */
-#define PIFC_FED_PI 10       /* G2 режим 1: віддано в dmrAesRxPI() */
-#define PIFC_FED_DT0 11      /* G2 режим 2: dataType 0 з невалідним CRC віддано в dmrAesRxPI() */
-#define PIF_CNT_N 12
-#define PIF_N 4
-typedef struct {            /* 18 байтів */
-    uint8_t  dt;
-    uint8_t  flags;         /* PIF_F_* */
-    uint8_t  slot;          /* slotState на момент burst-а */
-    uint8_t  pad;
-    uint16_t ts;            /* ticksGetMillis() & 0xFFFF */
-    uint8_t  lc[12];
-} pif_t;
-_Static_assert(sizeof(pif_t) == 18, "AES-fix6: pif_t size");
-static pif_t    s_pif[2][PIF_N] DMR_AES_CCM;
-static uint8_t  s_pifW[2] DMR_AES_CCM;
-static uint16_t s_pifCnt[PIF_CNT_N] DMR_AES_CCM;
-static uint8_t  s_pifMode DMR_AES_CCM;     /* CCM-INIT(dmrAesInit): 0 лише замір, 1 / 2 -- G2 */
-
-/* ---- AES-fix3 C1: СИРІ байти LC/EMB, які реально віддає чип (лише вимірювання, без зміни поведінки) -------------------------
- * Мета -- порівняти з ефіром стокової рації те, що її TX (FID/SO у Voice LC, PI-заголовок, EMB Single Block burst F) НЕСЕ насправді,
- * з тим, що надсилаємо ми. Тут -- сторона прийому: кільце останніх відмінних CRC-валідних LC (12 байтів page 0x02:0x00..0x0B) і
- * кільце «кандидатів у EMB» (page 0x02:0x29..0x2C, прочитаних на тому самому проході). Без інтерпретації: сирий hex.
- * Дедуп проти ВСІХ записів кільця: чип повторно віддає той самий LC на кожен burst, без дедупу кільце за секунду заповнилось би одним LC. */
-#define RLC_N 4     /* AES-fix4: було 8; CCM віддано під 12 буферів захоплення (виміряно: за 3 хв шифрованого виклику стокової було лише 3 різні LC) */
-#define EMBR_N 2    /* AES-fix4: було 8; EMB-кандидат на RX виміряно як сміття -- канал закрито */
-typedef struct {            /* 20 байтів */
-    uint8_t  dt;            /* rxDataType (reg 0x51 bits 7..4) на момент читання */
-    uint8_t  flags;         /* bits1..0 = syncClass, bit2 = reg0x51 bit3 (privacy indicator), bit3 = CRC OK (завжди 1 у цьому кільці) */
-    uint8_t  hits;          /* скільки разів той самий LC повторно віддано (насичення 255) */
-    uint8_t  pad;
-    uint16_t ts;            /* ticksGetMillis() & 0xFFFF першого появлення */
-    uint16_t tsLast;        /* останнього повтору */
-    uint8_t  lc[12];
-} rlc_t;
-typedef struct {            /* 8 байтів */
-    uint8_t  dt;
-    uint8_t  flags;         /* bits1..0 = syncClass */
-    uint16_t ts;
-    uint8_t  emb[4];        /* page 0x02 регістри 0x29..0x2C як їх прочитано */
-} embr_t;
-static rlc_t     s_rlc[RLC_N] DMR_AES_CCM;
-static embr_t    s_embr[EMBR_N] DMR_AES_CCM;
-static uint8_t   s_rlcW DMR_AES_CCM, s_embrW DMR_AES_CCM;     /* вільнобіжні, RLC_N/EMBR_N = 8 ділить 256 */
-static uint16_t  s_rlcSeen DMR_AES_CCM, s_rlcDup DMR_AES_CCM; /* усього CRC-валідних LC / з них повторів (не внесених) */
-static uint16_t  s_embrReads DMR_AES_CCM, s_embrDup DMR_AES_CCM;
-static uint8_t   s_rawDt DMR_AES_CCM, s_rawSc DMR_AES_CCM, s_rawPi DMR_AES_CCM; /* контекст читання: HR-C6000.c ставить перед hrc6000HandleLCData() */
-#define DIAG3_HDR 48                                       /* заголовок другого хвоста (див. dmrAesGetRxDiag) */
-#define DIAG3_LEN (DIAG3_HDR + RLC_N * 20 + EMBR_N * 8)    /* 144 при RLC_N=4, EMBR_N=2; 20 = sizeof(rlc_t), 8 = sizeof(embr_t) (перевіряє _Static_assert нижче) */
-#define DIAG3_DEMO_MI 0x11223344u                          /* довільний MI для «наших» байтів (PI несе MI) */
-_Static_assert(sizeof(rlc_t) == 20 && sizeof(embr_t) == 8, "AES-fix3: ring record size");
-
-void dmrAesDiagRawCtx(uint8_t dt, uint8_t syncClass, uint8_t pi) { s_rawDt = dt; s_rawSc = syncClass; s_rawPi = pi; }
-void dmrAesDiagRawLC(const uint8_t *lc12)
-{
-    uint16_t ts = (uint16_t)(ticksGetMillis() & 0xFFFF);
-    s_rlcSeen++;
-    uint8_t n = (s_rlcW < RLC_N) ? s_rlcW : RLC_N;
-    for (uint8_t i = 0; i < n; i++)
-    {
-        if (memcmp(s_rlc[i].lc, lc12, 12) == 0)
-        {
-            if (s_rlc[i].hits < 255) { s_rlc[i].hits++; }
-            s_rlc[i].tsLast = ts;
-            s_rlcDup++;
-            return;
-        }
-    }
-    rlc_t *e = &s_rlc[s_rlcW % RLC_N];
-    e->dt = s_rawDt;
-    e->flags = (uint8_t)((s_rawSc & 3) | ((s_rawPi & 1) << 2) | 8);
-    e->hits = 0; e->pad = 0; e->ts = ts; e->tsLast = ts;
-    memcpy(e->lc, lc12, 12);
-    s_rlcW++;
-}
-void dmrAesDiagEmb(const uint8_t *emb4)
-{
-    uint16_t ts = (uint16_t)(ticksGetMillis() & 0xFFFF);
-    s_embrReads++;
-    uint8_t n = (s_embrW < EMBR_N) ? s_embrW : EMBR_N;
-    for (uint8_t i = 0; i < n; i++)
-    {
-        if (memcmp(s_embr[i].emb, emb4, 4) == 0) { s_embrDup++; return; }
-    }
-    embr_t *e = &s_embr[s_embrW % EMBR_N];
-    e->dt = s_rawDt; e->flags = (uint8_t)(s_rawSc & 3); e->ts = ts;
-    memcpy(e->emb, emb4, 4);
-    s_embrW++;
-}
-void dmrAesResetRxDiag(void)
-{
-    memset(s_rxd, 0, sizeof s_rxd);
-    s_rxdW = 0; s_rxdLastPiMi = 0;
-    memset(s_rxdCnt, 0, sizeof s_rxdCnt);
-    memset(s_rxdLe, 0, sizeof s_rxdLe);
-    memset(s_rxdMisc, 0, sizeof s_rxdMisc);
-    memset(s_rxdAdopt, 0, sizeof s_rxdAdopt);
-    txdReset();
-    memset(s_rlc, 0, sizeof s_rlc); memset(s_embr, 0, sizeof s_embr);
-    s_rlcW = 0; s_embrW = 0; s_rlcSeen = 0; s_rlcDup = 0; s_embrReads = 0; s_embrDup = 0;
-    s_rawDt = 0; s_rawSc = 0; s_rawPi = 0;
-    memset(s_pif, 0, sizeof s_pif); memset(s_pifW, 0, sizeof s_pifW); memset(s_pifCnt, 0, sizeof s_pifCnt);   /* AES-fix6: режим G2 (s_pifMode) цим НЕ скидається */
-    s_capState = 0; s_capN = 0; s_capRestart = 0;
-    memset(s_capBuf, 0, sizeof s_capBuf);   /* R12: CCM при старті сміття -- знімок читає dmrAesGetCapData() */
-    memset(s_capSeq, 0, sizeof s_capSeq);
-}
-/* Copy a self-describing snapshot into out (<= max). Header (32 bytes, LE):
- *  [0]=0xA5 magic, [1]=ring size, [2]=record size, [3]=0, [4..5]=write index,
- *  [6..19]=cnt[1..7] (u16 each), [20..21]=leOk, [22..23]=leFail, [24..25]=LC reads,
- *  [26..27]=valid PI parses, [28..29]=RxBurst calls, [30..31]=LATEENTRY count, then the
- *  raw ring (RXD_RING * 16 bytes, ring order; the host reorders chronologically),
- *  потім хвіст out[3] байт (AES-fix1, див. нижче). */
-int dmrAesGetRxDiag(uint8_t *out, int max)
-{
-    int hdr = 32, body = (int)sizeof s_rxd, trl = 8 + 10 + 2 * TXD_FR, n = hdr + body + trl + DIAG3_LEN;
-    if (n > max) { return 0; }
-    memset(out, 0, hdr);
-    out[0] = 0xA5; out[1] = RXD_RING; out[2] = (uint8_t)sizeof(rxd_evt_t);
-    out[3] = (uint8_t)trl;   /* AES-fix1: довжина хвоста ПІСЛЯ кільця (старі читачі його не бачать і не ламаються) */
-    out[4] = (uint8_t)(s_rxdW & 0xFF); out[5] = (uint8_t)((s_rxdW >> 8) & 0xFF);
-    for (int i = 1; i <= 7; i++) { out[6 + (i - 1) * 2] = (uint8_t)(s_rxdCnt[i] & 0xFF); out[7 + (i - 1) * 2] = (uint8_t)((s_rxdCnt[i] >> 8) & 0xFF); }
-    out[20] = (uint8_t)(s_rxdLe[0] & 0xFF); out[21] = (uint8_t)((s_rxdLe[0] >> 8) & 0xFF);
-    out[22] = (uint8_t)(s_rxdLe[1] & 0xFF); out[23] = (uint8_t)((s_rxdLe[1] >> 8) & 0xFF);
-    for (int i = 0; i < 3; i++) { out[24 + i * 2] = (uint8_t)(s_rxdMisc[i] & 0xFF); out[25 + i * 2] = (uint8_t)((s_rxdMisc[i] >> 8) & 0xFF); }
-    out[30] = (uint8_t)(s_rxdCnt[8] & 0xFF); out[31] = (uint8_t)((s_rxdCnt[8] >> 8) & 0xFF); /* LATEENTRY count */
-    memcpy(out + hdr, s_rxd, body);
-    /* хвіст: [0..1] прийнято «двічі поспіль», [2..3] «пропущено один суперфрейм», [4..5] відхилено,
-     * [6] s_rxMiFlags (bit0 PI-якір, bit1 конвенція «поточний MI», bit2 конвенцію підтверджено), [7]=0 */
-    for (int i = 0; i < 3; i++) { out[hdr + body + i * 2] = (uint8_t)(s_rxdAdopt[i] & 0xFF); out[hdr + body + i * 2 + 1] = (uint8_t)(s_rxdAdopt[i] >> 8); }
-    out[hdr + body + 6] = (uint8_t)s_rxMiFlags;
-    out[hdr + body + 7] = 0;
-    /* AES-fix2: TX-фаза (хвіст довшає; старі читачі беруть лише перші 8 байтів). Далі, з зсуву 8 хвоста:
-     * [8..9] тихих burst-ів, [10] txSequence першого тихого (0xFF = нема), [11] його абсолютний № burst,
-     * [12..13] усього голосових burst-ів, [14..15] закодовано кадрів, [16..17] кадрів, що пішли в ефір,
-     * далі TXD_FR слів (LE): bit15 = є, bits14..8 = фаза шифрування, bits7..0 = позиція в ефірі (%18) */
-    uint8_t *t = out + hdr + body + 8;
-    t[0] = (uint8_t)(s_txdSilent & 0xFF);   t[1] = (uint8_t)(s_txdSilent >> 8);
-    t[2] = s_txdFirstSeq;                   t[3] = s_txdFirstBurst;
-    t[4] = (uint8_t)(s_txdBursts & 0xFF);   t[5] = (uint8_t)(s_txdBursts >> 8);
-    t[6] = (uint8_t)(s_txdEncN & 0xFF);     t[7] = (uint8_t)(s_txdEncN >> 8);
-    t[8] = (uint8_t)(s_txdConsumed & 0xFF); t[9] = (uint8_t)(s_txdConsumed >> 8);
-    for (int i = 0; i < TXD_FR; i++) { t[10 + i * 2] = (uint8_t)(s_txdPair[i] & 0xFF); t[11 + i * 2] = (uint8_t)(s_txdPair[i] >> 8); }
-    /* AES-fix3: ДРУГИЙ хвіст (out[3] -- один байт і вже 66, тож новий блок має власний заголовок з довжиною; старі читачі його не бачать).
-     * Розкладка від зсуву f = hdr + body + trl:
-     *  [0]=0xF3 [1]=RLC_N [2]=sizeof(rlc_t) [3]=EMBR_N [4]=sizeof(embr_t) [5..6]=довжина всього блоку (LE)
-     *  [7]=s_rlcW [8]=s_embrW (вільнобіжні u8)  [9..10]=LC усього  [11..12]=LC повторів  [13..14]=читань EMB  [15..16]=повторів EMB
-     *  [17]=ключ «наших» байтів [18]=джерело (1 = вибір TX-ключа, 2 = останній RX-ключ, 3 = за замовчуванням 1) [19]=прапорці (bit0 = блок заповнено)
-     *  [20..23]=MI «наших» (LE) [24..30]=PI (7) [31..42]=Voice LC (12) [43..46]=EMB SB (4) [47]=0
-     *  далі RLC_N * rlc_t, потім EMBR_N * embr_t (порядок кільця, хост перевпорядковує за s_*W). */
-    uint8_t *f = out + hdr + body + trl;
-    f[0] = 0xF3; f[1] = RLC_N; f[2] = (uint8_t)sizeof(rlc_t); f[3] = EMBR_N; f[4] = (uint8_t)sizeof(embr_t);
-    f[5] = (uint8_t)(DIAG3_LEN & 0xFF); f[6] = (uint8_t)(DIAG3_LEN >> 8);
-    f[7] = s_rlcW; f[8] = s_embrW;
-    f[9] = (uint8_t)(s_rlcSeen & 0xFF);   f[10] = (uint8_t)(s_rlcSeen >> 8);
-    f[11] = (uint8_t)(s_rlcDup & 0xFF);   f[12] = (uint8_t)(s_rlcDup >> 8);
-    f[13] = (uint8_t)(s_embrReads & 0xFF); f[14] = (uint8_t)(s_embrReads >> 8);
-    f[15] = (uint8_t)(s_embrDup & 0xFF);  f[16] = (uint8_t)(s_embrDup >> 8);
-    {   /* «наші» байти: чиста копія TX-побудови з тими самими функціями (dmr_pi_build / dmr_emb_sb_build) і клоном Voice LC з HR-C6000.c */
-        uint8_t key = 0, src = 0;
-        if (s_txKeyId != 0)       { key = s_txKeyId; src = 1; }
-        else if (s_rxKeyId != 0)  { key = s_rxKeyId; src = 2; }
-        else                      { key = 1; src = 3; }
-        f[17] = key; f[18] = src; f[19] = 1;
-        f[20] = (uint8_t)(DIAG3_DEMO_MI & 0xFF);         f[21] = (uint8_t)((DIAG3_DEMO_MI >> 8) & 0xFF);
-        f[22] = (uint8_t)((DIAG3_DEMO_MI >> 16) & 0xFF); f[23] = (uint8_t)(DIAG3_DEMO_MI >> 24);
-        dmr_pi_build(DMR_ALG_AES256, key, DIAG3_DEMO_MI, f + 24);
-        hrc6000DiagOursLC(f + 31);
-        dmr_emb_sb_build(key, (uint8_t)(DMR_ALG_AES256 & 0x07), f + 43);
-        f[47] = 0;
-    }
-    memcpy(f + DIAG3_HDR, s_rlc, sizeof s_rlc);
-    memcpy(f + DIAG3_HDR + sizeof s_rlc, s_embr, sizeof s_embr);
-    return n;
-}
-
-/* ---- Raw-burst capture (crack the RX late-entry bit layout) ------------------
- * cw=0 of each burst decodes correctly but cw=1/cw=2 do not, so the chip's 27-byte
- * AMBE buffer is NOT three plain 9-byte MSB-first codewords. Capture one clean
- * superframe's six raw bursts + the MI its late-entry should encode (the LFSR
- * self-advance truth on a clear call) + the firmware-built expected fragment, and
- * solve the actual bit mapping offline. */
-void dmrAesDiagCapArm(void) { s_capState = 1; s_capN = 0; s_capRestart = 0; }
-/* Дамп захоплення (USB 0x89), самоописовий: [0]=стан (0 нічого, 1 озброєно, 2 іде, 3 готово), [1]=захоплено burst-ів, [2]=CAP_BURSTS,
- * [3]=скидань через розрив seq, далі CAP_BURSTS байтів seq і CAP_BURSTS x 27 сирих байтів (рівно те, що віддав чип, без жодної обробки). */
-int dmrAesGetCapData(uint8_t *out, int max)
-{
-    int o = 0, i;
-    int n = 4 + CAP_BURSTS + CAP_BURSTS * 27;
-    if (n > max) { return 0; }
-    out[o++] = s_capState; out[o++] = s_capN; out[o++] = CAP_BURSTS; out[o++] = s_capRestart;
-    for (i = 0; i < CAP_BURSTS; i++) { out[o++] = s_capSeq[i]; }
-    for (i = 0; i < CAP_BURSTS; i++) { memcpy(out + o, s_capBuf[i], 27); o += 27; }
-    return o;
-}
-
-/* ---- AES-fix6 G1/G2: чи відкидаємо ми заголовок PI власним фільтром (HR-C6000.c, hrc6000SysReceivedDataInt) ------------------
- * ГІПОТЕЗА (прочитано з коду, не виміряно): при slotState RX_1/RX_2 фільтр `rxPrivacyIndicator || !CRC || !колір-код` робить return ДО
- * hrc6000HandleLCData(), звідки dmrAesRxPI() отримує MI. УВАГА: у збірці із завантаженим ключем (dmr_aes_first_keyid() >= 0) HR-C6000.c
- * ОБНУЛЯЄ rxPrivacyIndicator ще до фільтра -- тож гілка «PI» тоді не спрацьовує взагалі, а колишній замір «PI=0 на всіх LC» був знятий ПІСЛЯ
- * обнулення і про сирий біт нічого не казав. Тому тут рахується і сирий біт (reg 0x51 bit3), і реальна причина відкидання (PI/CRC/колір-код).
- * G1 -- лише вимірювання: лічильники + два кільця по PIF_N burst-ів із сирими 12 байтами page 0x02:
- *   кільце 0 -- burst-и з СИРИМ privacy-бітом (будь-який тип), кільце 1 -- burst-и data-sync з dataType 0 (кандидати в PI Header) незалежно від біта.
- * G2 -- ЛИШЕ за явним режимом (USB 0xB6, типово 0 = вимкнено; після перезавантаження знову 0), щоб один і той самий прошитий файл давав і чистий замір, і фікс:
- *   режим 1: burst, відкинутий гілкою PI (CRC і колір-код у нормі) -> LC у dmrAesRxPI();
- *   режим 2: те саме + data-sync dataType 0, відкинутий через НЕВАЛІДНИЙ апаратний CRC (колір-код у нормі) -- ДОДАТКОВА гіпотеза, поза початковим брифом.
- * Фільтр і все інше (QSO-дані, SMS, індикація) не змінюються: з відкинутого burst-а береться лише LC для розбору PI. */
-
-int dmrAesDiagPiClassify(uint8_t dt, uint8_t sc, uint8_t rx, uint8_t piRaw, uint8_t piEff, uint8_t crcOk, uint8_t ccOk)
-{
-    int fl;
-    uint8_t dt0 = (uint8_t)((sc == 2) && (dt == 0));   /* data-sync, dataType 0 = PI Header */
-    uint8_t drop = (uint8_t)(rx && (piEff || !crcOk || !ccOk));
-    s_pifCnt[PIFC_INTS]++;
-    if (piRaw)                { s_pifCnt[PIFC_RAWPI]++; }
-    if (piRaw && !piEff)      { s_pifCnt[PIFC_CLEARED]++; }
-    if (drop)                 { s_pifCnt[PIFC_DROP]++; }
-    if (rx && piEff)          { s_pifCnt[PIFC_DROP_PI]++; if (crcOk && ccOk) { s_pifCnt[PIFC_DROP_PI_ONLY]++; } }
-    if (rx && !crcOk)         { s_pifCnt[PIFC_DROP_CRC]++; }
-    if (rx && !ccOk)          { s_pifCnt[PIFC_DROP_CC]++; }
-    if (dt0)                  { s_pifCnt[PIFC_DT0]++; if (drop) { s_pifCnt[PIFC_DT0_DROP]++; } }
-    /* прапорці запису (pif_t.flags): 0..1 syncClass, 2 сирий privacy-біт, 3 CRC OK, 4 колір-код OK, 5 фільтр відкинув, 6 PI після перекриття ключем, 7 віддано в dmrAesRxPI */
-    fl = (sc & 3) | (piRaw ? 0x04 : 0) | (crcOk ? 0x08 : 0) | (ccOk ? 0x10 : 0) | (drop ? 0x20 : 0) | (piEff ? 0x40 : 0);
-    if (piRaw || dt0)
-    {
-        fl |= PIF_LOG;
-        if ((s_pifMode >= 1) && rx && piEff && crcOk && ccOk) { fl |= PIF_FEED_PI; }
-        else if ((s_pifMode >= 2) && rx && dt0 && !crcOk && ccOk) { fl |= PIF_FEED_DT0; }
-    }
-    return fl;
-}
-/* fl -- результат dmrAesDiagPiClassify; викликати лише коли PIF_LOG, після вдалого читання LC. */
-void dmrAesDiagPiLog(int fl, uint8_t dt, uint8_t slot, const uint8_t *lc12)
-{
-    uint16_t ts = (uint16_t)(ticksGetMillis() & 0xFFFF);
-    uint8_t flags = (uint8_t)(fl & 0x7F);
-    if (fl & PIF_FEED_PI)  { s_pifCnt[PIFC_FED_PI]++;  flags |= 0x80; }
-    if (fl & PIF_FEED_DT0) { s_pifCnt[PIFC_FED_DT0]++; flags |= 0x80; }
-    for (int r = 0; r < 2; r++)
-    {
-        /* кільце 0 -- сирий privacy-біт; кільце 1 -- data-sync (syncClass 2) з dataType 0 */
-        if ((r == 0) ? ((fl & 0x04) != 0) : (((fl & 3) == 2) && (dt == 0)))
-        {
-            pif_t *e = &s_pif[r][s_pifW[r] % PIF_N];
-            e->dt = dt; e->flags = flags; e->slot = slot; e->pad = 0; e->ts = ts;
-            memcpy(e->lc, lc12, 12);
-            s_pifW[r]++;
-        }
-    }
-}
-void dmrAesDiagPiSetMode(uint8_t m) { s_pifMode = (m > 2) ? 2 : m; }
-/* Дамп (USB 0x87), самоописовий: [0]=0xB6 магія, [1]=версія 1, [2]=режим G2, [3]=ключ завантажено (1/0), [4]=PIF_N, [5]=sizeof(pif_t),
- * [6]=W кільця 0, [7]=W кільця 1, далі PIFC_N x u16 LE лічильники, далі 2 x PIF_N x 18 байтів (порядок кільця, хост перевпорядковує за W). */
-int dmrAesGetPiDiag(uint8_t *out, int max)
-{
-    int o = 0, i, n = 8 + PIF_CNT_N * 2 + 2 * PIF_N * (int)sizeof(pif_t);
-    if (n > max) { return 0; }
-    out[o++] = 0xB6; out[o++] = 1; out[o++] = s_pifMode; out[o++] = (uint8_t)(dmr_aes_first_keyid() >= 0 ? 1 : 0);
-    out[o++] = PIF_N; out[o++] = (uint8_t)sizeof(pif_t); out[o++] = s_pifW[0]; out[o++] = s_pifW[1];
-    for (i = 0; i < PIF_CNT_N; i++) { out[o++] = (uint8_t)(s_pifCnt[i] & 0xFF); out[o++] = (uint8_t)(s_pifCnt[i] >> 8); }
-    memcpy(out + o, s_pif, sizeof s_pif); o += (int)sizeof s_pif;
-    return o;
-}
-#endif
-
 /* Zero the AES state at boot. REQUIRED: this state lives in .ccmram, which the
  * startup code does NOT initialize (it only copies .data and zeroes .bss), so at
  * power-on s_keysLoaded / s_rxActive / s_keys etc. are garbage — which leaves keys
@@ -554,11 +135,7 @@ void dmrAesInit(void)
     s_rxKeyId = 0;
     /* типова конвенція late entry на прийомі збігається з тим, що передає ЦЯ збірка (так наша <-> наша
      * працює навіть у швидкому виклику без PI, де вчитись нема з чого); PI-якір її перевчить */
-#ifdef AES_TX_MI_CURRENT
-    s_rxMiFlags = RXMI_LECUR;
-#else
     s_rxMiFlags = 0;
-#endif
     s_rxPendMi = 0;
     s_rxPendKeyId = 0;
     s_rxDeniedKeyId = 0;
@@ -573,13 +150,6 @@ void dmrAesInit(void)
     s_txSkipIsr = 0;
     s_txSkipSeen = 0;
     s_rxSilentBlk = 0;
-#ifdef DMR_AES_DIAG_PATTERN
-    s_diagCtr = 0;
-#endif
-#ifdef DMR_AES_DIAG_RX
-    dmrAesResetRxDiag();
-    s_pifMode = 0;   /* AES-fix6: після перезавантаження G2 завжди вимкнено (вмикається лише USB 0xB6) */
-#endif
     dmr_aes_clear_keys();   /* zeroes the s_keys/s_have store in dmr_aes.c */
 }
 
@@ -850,9 +420,6 @@ void dmrAesRxPI(const uint8_t *pi, int len)
     dmr_pi_t p;
     /* ISR context (HR-C6000 sys-interrupt): never lazy-load keys here — they are
      * eager-loaded at boot. An unloaded store simply yields clear passthrough. */
-#ifdef DMR_AES_DIAG_RX
-    s_rxdMisc[0]++;   /* every CRC-valid LC handed to dmrAesRxPI (a seed/parse opportunity) */
-#endif
     if (!s_rxActive && !rxChannelAllowsAesDetect()) { return; }  /* канал позначено Off: тут ніколи не (пере)ініціалізовуємо */
     if (dmr_pi_parse(pi, (size_t)len, &p) && p.valid)
     {
@@ -874,10 +441,6 @@ void dmrAesRxPI(const uint8_t *pi, int len)
          * MI change mid-call: that resets s_rxLastSeq and kills the late-entry wrap-resync,
          * and on a rapid call the HR-C6000 re-feeds the previous call's (laggy) LC. A new
          * call is re-detected via the Voice LC Header reset (dmrAesRxEnd) + the late entry. */
-#ifdef DMR_AES_DIAG_RX
-        int wasActive = s_rxActive;
-        int seeded = 0;
-#endif
         if (!s_rxActive)
         {
             /* Вимагаємо ОДНАКОВИЙ (keyId, MI) на двох поспіль CRC-валідних LC, перш ніж
@@ -913,9 +476,6 @@ void dmrAesRxPI(const uint8_t *pi, int len)
                     s_rxMiFlags = (s_rxMiFlags & RXMI_LECUR) | RXMI_PISEEDED;
                     s_rxIvReady = 0;     /* generate IV from the seeded MI on the next burst */
                     s_rxLastSeq = -1;
-#ifdef DMR_AES_DIAG_RX
-                    seeded = 1;
-#endif
                 }
                 s_rxPendValid = 0;   /* кандидата спожито в будь-якому разі */
             }
@@ -926,28 +486,12 @@ void dmrAesRxPI(const uint8_t *pi, int len)
                 s_rxPendValid = 1;    /* очікує підтвердження на наступному CRC-валідному LC */
             }
         }
-#ifdef DMR_AES_DIAG_RX
-        s_rxdMisc[1]++;   /* valid PI parses (so LCreads - this = non-PI LCs the chip fed) */
-        /* Log a PI whenever it (re)seeded, whenever it was seen while IDLE (a seed
-         * opportunity — the key rapid-re-PTT signal), or when its MI changed. The chip
-         * re-surfaces the same PI-LC every burst mid-call, so the MI-change filter alone
-         * suppresses those without hiding the new-call transitions. */
-        if (seeded || !wasActive || (p.mi != s_rxdLastPiMi))
-        {
-            rxd_log(1, (uint8_t)(0x01 | (seeded ? 0x02 : 0) | (wasActive ? 0x04 : 0)),
-                    0, s_rxLastSeq, p.mi, s_rxInitMi);
-            s_rxdLastPiMi = p.mi;
-        }
-#endif
     }
 }
 /* Called per voice burst from the HR-C6000 ISR. seq is the 1..6 burst sequence
  * (A..F); each burst carries 3 AMBE frames, 6 bursts = one 18-frame superframe. */
 void dmrAesRxBurst(int seq)
 {
-#ifdef DMR_AES_DIAG_RX
-    s_rxdMisc[2]++;   /* every RxBurst call, regardless of decrypt state */
-#endif
     /* Guard the burst sequence (1..6 = A..F, raw rxDataType&7 from the chip). A stray 0
      * fakes a superframe wrap (advancing the MI mid-stream); a 7 sets an out-of-range
      * keystream base. Matches the same guard in dmrAesRxLateEntry. */
@@ -961,9 +505,6 @@ void dmrAesRxBurst(int seq)
          * seq-based offset below covers the partial superframe). */
         dmr_lfsr128d(s_rx.mi, s_rx.iv, &s_rxNextMi);
         s_rxIvReady = 1;
-#ifdef DMR_AES_DIAG_RX
-        rxd_log(5, 0, seq, s_rxLastSeq, s_rx.mi, s_rxInitMi);   /* IVGEN: first IV of this (re)seed */
-#endif
     }
     else if (wrapped)
     {
@@ -975,14 +516,12 @@ void dmrAesRxBurst(int seq)
          * Виклик, піднятий late entry (чип PI-LC не віддав), приймає розбіжне MI одразу; виклик,
          * засіяний PI, -- за правилами підтвердження в гілці «активний» нижче. Прогноз просувається
          * кожен суперфрейм навіть у простої, тож MI нового виклику видно, щойно він декодується. */
-#ifdef DMR_AES_DIAG_RX
-#endif
         uint32_t leMi;
         uint8_t  ivTmp[16];   /* лише приймач результату dmr_lfsr128d: тут потрібен next_mi, а не IV */
         int leok = dmr_le_mi_decode(s_rxFrag, &leMi);
         /* AES-fix1: конвенція late entry. Стандартна (look-ahead): слова передавача кажуть MI НАСТУПНОГО
-         * суперфрейму == s_rxNextMi. Альтернативна («поточний», збірка AES_TX_MI_CURRENT або, можливо,
-         * стокова): слова кажуть MI суперфрейму, що ЩОЙНО скінчився == s_rx.mi. Вчимося лише з виклику,
+         * суперфрейму == s_rxNextMi. Альтернативна («поточний», можливо,
+         * в інших радіостанцій): слова кажуть MI суперфрейму, що ЩОЙНО скінчився == s_rx.mi. Вчимося лише з виклику,
          * засіяного PI (там s_rx.mi/s_rxNextMi прив'язані до MI з заголовка), і лише до першого збігу:
          * збіг 32-бітного MI з одним із двох передбачень випадковим бути не може. */
         if (leok && s_rxActive && (s_rxMiFlags & RXMI_PISEEDED) && !(s_rxMiFlags & RXMI_LELOCK))
@@ -995,9 +534,6 @@ void dmrAesRxBurst(int seq)
         if (leok && (s_rxMiFlags & RXMI_LECUR)) { dmr_lfsr128d(leMi, ivTmp, &leNext); }
         int diverge = (leok && (leNext != s_rxNextMi));
         uint32_t mi = diverge ? leNext : s_rxNextMi;
-#ifdef DMR_AES_DIAG_RX
-        s_rxdLe[leok ? 0 : 1]++;
-#endif
         if (!s_rxActive)
         {
             /* BOOTSTRAP швидкого виклику: тільки late entry, що РОЗХОДИТЬСЯ з поточним станом,
@@ -1033,10 +569,6 @@ void dmrAesRxBurst(int seq)
             if (!act) { s_rx.mi = mi; }   /* rx_init already set s_rx.mi = leNext when act; else keep predicting */
             dmr_lfsr128d(s_rx.mi, s_rx.iv, &s_rxNextMi);  /* IV for the entering superframe (used once active) */
             s_rxIvReady = 1;
-#ifdef DMR_AES_DIAG_RX
-            rxd_log(6, (uint8_t)((leok ? 0x01 : 0) | (diverge ? 0x08 : 0) | (act ? 0x10 : 0)),
-                    seq, s_rxLastSeq, s_rx.mi, leNext);
-#endif
         }
         else
         {
@@ -1057,9 +589,6 @@ void dmrAesRxBurst(int seq)
              *           у правильній послідовності нереальне.
              *     Поодинокий розбіжний MI лише запам'ятовується (s_rxPendMi) і НЕ застосовується. */
             int adopt = 0;
-#ifdef DMR_AES_DIAG_RX
-            uint8_t how = 0;   /* 0 нічого, 1 «двічі поспіль», 2 «пропущено один», 3 відхилено */
-#endif
             if (diverge)
             {
                 if (!(s_rxMiFlags & RXMI_PISEEDED))
@@ -1073,16 +602,10 @@ void dmrAesRxBurst(int seq)
                     if (leNext == ahead)
                     {
                         adopt = 1;
-#ifdef DMR_AES_DIAG_RX
-                        how = 2;
-#endif
                     }
                     else if (s_rxPendValid && (leNext == s_rxPendMi))
                     {
                         adopt = 1;
-#ifdef DMR_AES_DIAG_RX
-                        how = 1;
-#endif
                     }
                     else
                     {
@@ -1090,9 +613,6 @@ void dmrAesRxBurst(int seq)
                         uint32_t cand;
                         dmr_lfsr128d(leNext, ivTmp, &cand);
                         s_rxPendMi = cand; s_rxPendValid = 1;
-#ifdef DMR_AES_DIAG_RX
-                        how = 3;
-#endif
                     }
                 }
             }
@@ -1111,10 +631,6 @@ void dmrAesRxBurst(int seq)
             }
             s_rx.mi = adopt ? leNext : s_rxNextMi;
             dmr_lfsr128d(s_rx.mi, s_rx.iv, &s_rxNextMi);
-#ifdef DMR_AES_DIAG_RX
-            if (how == 1) { s_rxdAdopt[0]++; } else if (how == 2) { s_rxdAdopt[1]++; } else if (how == 3) { s_rxdAdopt[2]++; }
-            rxd_log(adopt ? 7 : 2, (uint8_t)((leok ? 0x01 : 0) | (diverge ? 0x08 : 0) | (how << 5)), seq, s_rxLastSeq, s_rx.mi, leNext);
-#endif
         }
     }
 
@@ -1140,24 +656,6 @@ void dmrAesRxLateEntry(int seq, const uint8_t *ambe27)
                                 ((c[7] & 0x10) ? 0x01 : 0));  /* OTA bit 59 */
         s_rxFrag[seq][cw] = nib;
     }
-#ifdef DMR_AES_DIAG_RX
-    if (s_capState == 1 || s_capState == 2)
-    {
-        /* AES-fix4 D1: стан 1 (озброєно) чекає seq 1; стан 2 вимагає строго наступного seq (1..6, знову 1..6); розрив -> з початку */
-        int expect = (s_capN == 0) ? 1 : (int)(s_capSeq[s_capN - 1] % 6) + 1;
-        if (seq != expect)
-        {
-            if (s_capN > 0 && s_capRestart < 255) { s_capRestart++; }
-            s_capN = 0; s_capState = 1;
-            expect = 1;
-        }
-        if (seq == expect)
-        {
-            memcpy(s_capBuf[s_capN], ambe27, 27); s_capSeq[s_capN] = (uint8_t)seq; s_capN++;
-            s_capState = (s_capN >= CAP_BURSTS) ? 3 : 2;
-        }
-    }
-#endif
 }
 /* Called per decoded AMBE frame from codecDecode (idxInBurst 0..2). Applies the
  * OFB keystream to the 49-bit decoded voice vector in place. */
@@ -1227,19 +725,10 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
     s_txIvReady = 0;
     memset(s_txFrag, 0, sizeof s_txFrag);  /* built per-superframe in dmrAesTxCodecFrame (conveys the NEXT MI) */
     s_txSkipSeen = s_txSkipIsr;            /* AES-fix2: тихі burst-и до цього виклику не рахуються */
-#ifdef DMR_AES_DIAG_RX
-    txdReset();
-#endif
 }
-/* AES-fix1 A2: який MI передавати у late entry. Типово (як було) -- MI НАСТУПНОГО суперфрейму
- * (look-ahead, s_txNextMi). З -DAES_TX_MI_CURRENT -- MI ПОТОЧНОГО суперфрейму (s_tx.mi): збірка-кандидат
- * для польової звірки зі стоковою (невідомо, яку конвенцію чекає стокова). Шифрування від вибору не
- * залежить -- міняється лише те, що йде у біти ambe_fr[3][0..3]. Наш приймач розуміє обидві (RXMI_LECUR). */
-#ifdef AES_TX_MI_CURRENT
-#define TX_CONVEY_MI (s_tx.mi)
-#else
+/* AES-fix1 A2: у late entry передаємо MI НАСТУПНОГО суперфрейму (look-ahead, s_txNextMi) -- так розуміє заводська TYT.
+ * Наш приймач розуміє обидві конвенції (RXMI_LECUR). */
 #define TX_CONVEY_MI (s_txNextMi)
-#endif
 /* AES-fix2 B1: у ефір пішов burst тиші (SILENCE_AUDIO), якого кодувальник не шифрував, -- ефірна позиція просунулась на 3 кадри
  * ключового потоку, а s_txFrameCnt ні. Викликається З ISR (HR-C6000.c, DMR_STATE_TX_2, гілка «черга < 3 кадрів») лише при
  * активній шифрованій передачі. Тут тільки лічильник: самі s_txFrameCnt/MI/s_txFrag належать кодувальнику (інша задача), і
@@ -1253,7 +742,7 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
  * прибрати цей виклик -- це повернути зсув на 3 кадри на КОЖЕН PTT (перший голосовий burst майже завжди тиша). */
 void dmrAesTxSkipBurst(void)
 {
-#ifndef AES_TX_PHASE_FIX_OFF   /* лише для вимірювання «до фіксу» (BO2): збірка з -DAES_TX_PHASE_FIX_OFF поводиться як раніше */
+#ifndef AES_TX_PHASE_FIX_OFF   /* лише для тесту test_aes_txphase_nofix: без фіксу тест мусить знайти зсув */
     if (!s_txActive) { return; }
     s_txSkipIsr = (uint8_t)(s_txSkipIsr + 1u);
 #endif
@@ -1326,12 +815,8 @@ void dmrAesTxCodecFrame(uint16_t *b49)
     {
         s_tx.mi = s_txNextMi;
         dmr_lfsr128d(s_tx.mi, s_tx.iv, &s_txNextMi);
-        dmr_le_mi_build(TX_CONVEY_MI, s_txFrag);   /* look-ahead: MI наступного суперфрейму; AES_TX_MI_CURRENT: поточного */
+        dmr_le_mi_build(TX_CONVEY_MI, s_txFrag);   /* look-ahead: MI наступного суперфрейму */
     }
-#ifdef DMR_AES_DIAG_RX
-    if (s_txdEncN < TXD_FR) { s_txdEnc[s_txdEncN] = (uint8_t)(s_txFrameCnt % 18); }
-    s_txdEncN++;
-#endif
     dmr_aes_voice_frame(&s_tx, b49, (size_t)(s_txFrameCnt % 18) * 56);
     s_txFrameCnt++;
 }

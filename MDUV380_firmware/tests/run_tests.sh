@@ -81,8 +81,6 @@ declare -A SRCS=(
 	[test_sql_open_delay]=""   # R42: чиста логіка затримки відкриття шумодава (application/include/functions/sql_open_delay.h) -- лише заголовок
 	[test_aes_resync]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"   # AES-fix1: СПРАВЖНІЙ dmr_aes_hook.c (#include) -- ресинхронізація MI, захист від хибного CRC4, обидві конвенції late entry; залізо -- заглушки в тесті
 	[test_aes_txphase]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"   # AES-fix2: СПРАВЖНІЙ dmr_aes_hook.c (#include) -- фаза шифрування TX за ефіром при тихих burst-ах (SILENCE_AUDIO), межа 18 кадрів, B3 тиша на RX; черга кодувальника й залізо -- модель у тесті
-	[test_aes_rawdiag]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"   # AES-fix3: СПРАВЖНІЙ dmr_aes_hook.c (#include, -DDMR_AES_DIAG_RX) -- розкладка дампу сирих LC/EMB, дедуп, блок «наші байти»
-	[test_aes_pifilter]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"   # AES-fix6: СПРАВЖНІЙ dmr_aes_hook.c (#include, -DDMR_AES_DIAG_RX) -- класифікація PI-burst-ів до стокового фільтра, кільця, режими G2
 	[test_aes_retune]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"   # R98-FIX2 Е: СПРАВЖНІЙ dmr_aes_hook.c (#include) -- скидання стану RX AES при перенастроюванні A<->B
 	[test_wake_diag]="$APP/source/functions/wake_diag.c"   # R58: СПРАВЖНІЙ wake_diag.c -- журнал сеансів пробудження (кільце, prev, HOP_START, насичення, дамп 0xB7, рядки екрана); укр. варіант -- довжина рядків
 	[test_wake_hop]="$APP/source/functions/wake_hop_sel.c"   # R59: СПРАВЖНІЙ wake_hop_sel.c -- придатність каналу, випробувані (rx,tx,cc), ліміт стрибків, кільце по списку, один оберт
@@ -153,12 +151,8 @@ SMSDIAG_TOO=(test_dmr_sms_replay)
 # ui4: тести, які ще раз збираються з -DLANGUAGE_BUILD_UKRAINIAN (бінарник <назва>_ua) --
 # кириличні розкладки існують лише в українській збірці.
 UA_TOO=(test_sms_multitap test_wake_diag)
-# AES-fix1: тест ресинхронізації збирається ще й зі збіркою-кандидатом AES_TX_MI_CURRENT (бінарник <назва>_cur)
-# та з діагностикою прийому DMR_AES_DIAG_RX (<назва>_diag) -- інакше ні цей режим, ні діагностичний код у CI не компілювалися б.
-MICUR_TOO=(test_aes_resync test_aes_txphase)
-DIAGRX_TOO=(test_aes_resync test_aes_txphase test_aes_rawdiag test_aes_pifilter)
-# AES-fix2: ІНВЕРТОВАНІ збірки з вимкненим фіксом фази TX (-DAES_TX_PHASE_FIX_OFF): тест має ЗНАЙТИ зсув (ловить дефект);
-# і те саме разом з діагностикою (<назва>_diagnofix) -- дамп фази мусить показати k=3, а не 0.
+# AES-fix2: ІНВЕРТОВАНА збірка з вимкненим фіксом фази TX (-DAES_TX_PHASE_FIX_OFF, <назва>_nofix): тест має ЗНАЙТИ зсув,
+# тобто тест здатен побачити дефект. У прошивці цього перемикача нема (Makefile його не передає).
 NOFIX_TOO=(test_aes_txphase)
 
 rm -rf "$BUILD" && mkdir -p "$BUILD"
@@ -206,17 +200,12 @@ for src in "$TESTS_DIR"/test_*.c; do
 	variants=("")
 	for d in "${SMSDIAG_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DENABLE_SMS_DIAG"); done
 	for d in "${UA_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DLANGUAGE_BUILD_UKRAINIAN"); done
-	for d in "${MICUR_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DAES_TX_MI_CURRENT"); done
-	for d in "${DIAGRX_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DDMR_AES_DIAG_RX"); done
-	for d in "${NOFIX_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DAES_TX_PHASE_FIX_OFF" "-DDMR_AES_DIAG_RX -DAES_TX_PHASE_FIX_OFF"); done
+	for d in "${NOFIX_TOO[@]}"; do [ "$d" = "$name" ] && variants+=("-DAES_TX_PHASE_FIX_OFF"); done
 	for vflag in "${variants[@]}"; do
 		vname="$name"
 		[ "$vflag" = "-DENABLE_SMS_DIAG" ] && vname="${name}_smsdiag"
 		[ "$vflag" = "-DLANGUAGE_BUILD_UKRAINIAN" ] && vname="${name}_ua"
-		[ "$vflag" = "-DAES_TX_MI_CURRENT" ] && vname="${name}_cur"
-		[ "$vflag" = "-DDMR_AES_DIAG_RX" ] && vname="${name}_diag"
 		[ "$vflag" = "-DAES_TX_PHASE_FIX_OFF" ] && vname="${name}_nofix"
-		[ "$vflag" = "-DDMR_AES_DIAG_RX -DAES_TX_PHASE_FIX_OFF" ] && vname="${name}_diagnofix"
 		bin="$BUILD/$vname"
 		# shellcheck disable=SC2086
 		if ! out="$("$CC" "${CFLAGS[@]}" $xflags $vflag "${INC[@]}" -o "$bin" "$src" $extra 2>&1)"; then
@@ -349,33 +338,6 @@ if [ -z "$FILTER" ] || [[ "test_cps_link" == *"$FILTER"* ]]; then
 		pass=$((pass + 1)); echo "ok            test_cps_link (python)"
 	else
 		fail=$((fail + 1)); echo "ПРОВАЛ        test_cps_link (python)"; show_fail "$out"
-	fi
-fi
-
-# AES-fix3: розбір дампу діагностики (tools/rxdiag.py) -- сирий hex LC/EMB + «наші» байти, на синтетичному дампі.
-if [ -z "$FILTER" ] || [[ "test_rxdiag" == *"$FILTER"* ]]; then
-	if out="$(python3 -B "$TESTS_DIR/../tools/test_rxdiag.py" 2>&1)"; then
-		pass=$((pass + 1)); echo "ok            test_rxdiag (python)"
-	else
-		fail=$((fail + 1)); echo "ПРОВАЛ        test_rxdiag (python)"; show_fail "$out"
-	fi
-fi
-
-# AES-fix4: пошук позицій бітів late-entry MI (tools/le_bitsearch.py, потрібен numpy) -- золоті вектори з C, синтетичні захоплення, шум, LFSR-зв'язок.
-if [ -z "$FILTER" ] || [[ "test_le_bitsearch" == *"$FILTER"* ]]; then
-	if out="$(python3 -B "$TESTS_DIR/../tools/test_le_bitsearch.py" 2>&1)"; then
-		pass=$((pass + 1)); echo "ok            test_le_bitsearch (python)"
-	else
-		fail=$((fail + 1)); echo "ПРОВАЛ        test_le_bitsearch (python)"; show_fail "$out"
-	fi
-fi
-
-# AES-fix5: перевірка гіпотези «MI у біті ambe_fr[0][0]» (tools/le_bit21.py, потрібен numpy) -- деперемежування на кадрі тиші, синтетичні моделі, шум.
-if [ -z "$FILTER" ] || [[ "test_le_bit21" == *"$FILTER"* ]]; then
-	if out="$(python3 -B "$TESTS_DIR/../tools/test_le_bit21.py" 2>&1)"; then
-		pass=$((pass + 1)); echo "ok            test_le_bit21 (python)"
-	else
-		fail=$((fail + 1)); echo "ПРОВАЛ        test_le_bit21 (python)"; show_fail "$out"
 	fi
 fi
 

@@ -744,35 +744,6 @@ static void hrc6000TransmitTalkerAlias(void)
 	hrc.TAPhase = ((hrc.TAPhase + 1) % loopSize);
 }
 
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-static uint8_t diagRawDt, diagRawSc;   // AES-fix3: контекст останнього reg 0x51 для hrc6000HandleLCData (лише RAM діагностичної збірки)
-#endif
-
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-// AES-fix6 G1/G2: PI-burst-и ДО стокового фільтра у hrc6000SysReceivedDataInt. Лічильники й кільця -- у dmr_aes_hook.c.
-// G2 (лише за режимом USB 0xB6 > 0): LC відкинутого burst-а -> dmrAesRxPI(); з нього більше нічого не береться.
-static void hrc6000AesPiPreFilter(int dt, int sc, int piRaw, int piEff)
-{
-	uint8_t rx = ((slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2)) ? 1 : 0;
-	int fl = dmrAesDiagPiClassify((uint8_t)dt, (uint8_t)sc, rx, (uint8_t)(piRaw ? 1 : 0), (uint8_t)(piEff ? 1 : 0),
-			hrc6000CrcIsValid() ? 1 : 0, hrc6000CheckColourCodeFilter() ? 1 : 0);
-
-	if (fl & PIF_LOG)
-	{
-		uint8_t lc[LC_DATA_LENGTH];
-
-		if (SPI0ReadPageRegByteArray(0x02, 0x00, lc, LC_DATA_LENGTH) == kStatus_Success)
-		{
-			dmrAesDiagPiLog(fl, (uint8_t)dt, (uint8_t)slotState, lc);
-			if (fl & (PIF_FEED_PI | PIF_FEED_DT0))
-			{
-				dmrAesRxPI(lc, LC_DATA_LENGTH);
-			}
-		}
-	}
-}
-#endif
-
 static void hrc6000HandleLCData(void)
 {
 	uint8_t LCBuf[LC_DATA_LENGTH];
@@ -797,23 +768,6 @@ static void hrc6000HandleLCData(void)
 	// zeroing the IV for frames 2..6 of each superframe.
 	if (lcResult && hrc6000CrcIsValid())
 	{
-#ifdef DMR_AES_DIAG_RX
-		// AES-fix3 C1 (лише вимірювання): сирі 12 байтів LC, які віддав чип, ДО будь-якого розбору.
-		dmrAesDiagRawLC(LCBuf);
-		{
-			// Кандидат у EMB Single Block: чип на TX бере його з page 0x02:0x29..0x2C. Чи віддає він ті самі регістри на RX --
-			// ГІПОТЕЗА, перевіряється цим дампом (нульові/незмінні байти = не віддає). Читаємо лише на EMB-перериванні
-			// (syncClass 0, див. коментар до hrc6000SysReceivedDataInt) і на voice burst F (seq 6) -- інакше кільце забивається.
-			if ((diagRawSc == 0) || ((diagRawSc == SYNC_CLASS_VOICE) && ((diagRawDt & 0x07) == 6)))
-			{
-				uint8_t embRaw[4];
-				if (SPI0ReadPageRegByteArray(0x02, 0x29, embRaw, 4) == kStatus_Success)
-				{
-					dmrAesDiagEmb(embRaw);
-				}
-			}
-		}
-#endif
 		dmrAesRxPI(LCBuf, LC_DATA_LENGTH);
 	}
 #endif
@@ -1055,12 +1009,6 @@ static inline void hrc6000SysPostAccessInt(void)
 
 			In MSK mode, this interrupt has no substatus registers.
 	 */
-#ifdef DMR_AES_DIAG_RX
-	// AES diag: record EVERY chip Late-Entry interrupt (reg 0x82 bit4) firing + the slotState
-	// it fired in, so we can see whether the IDLE gate below drops it on rapid re-PTT.
-	dmrAesDiagLateEntry((uint8_t)slotState,
-		((slotState == DMR_STATE_IDLE) && hrc.ccHold && hrc6000CheckColourCodeFilter()) ? 1 : 0);
-#endif
 	// Late entry into ongoing RX
 	if ((slotState == DMR_STATE_IDLE) && hrc.ccHold && hrc6000CheckColourCodeFilter())
 	{
@@ -1201,9 +1149,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 	rxSyncClass = (reg_0x51 >> 0) & 0x03;//Received Sync Class  0=Sync Header 1=Voice 2=data 3=RC
 	hrc.rxCRCisValid = (((reg_0x51 >> 2) & 0x01) == 0);// CRC is OK if its 0
 	rxPrivacyIndicator = (reg_0x51 >> 3) & 0x01;
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-	const int rxPrivacyRaw = rxPrivacyIndicator; // AES-fix6: СИРИЙ біт ДО перекриття нижче (при завантаженому ключі rxPrivacyIndicator стає 0)
-#endif
 	#ifdef ENABLE_AES
 	if (dmr_aes_first_keyid() >= 0)
 	{
@@ -1267,14 +1212,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 	}
 #endif
 
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-	// AES-fix6 G1/G2: усе, що робить фільтр нижче з PI-burst-ами, видно тут ДО нього; жодних побічних ефектів на сам фільтр.
-	if (hrc.transmissionEnabled == false)
-	{
-		hrc6000AesPiPreFilter(rxDataType, rxSyncClass, rxPrivacyRaw, rxPrivacyIndicator);
-	}
-#endif
-
 	if (((slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2)) &&
 			((rxPrivacyIndicator != 0) || (hrc6000CrcIsValid() == false) || (hrc6000CheckColourCodeFilter() == false)))
 	{
@@ -1310,9 +1247,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 	// call's PI header reseed the MI cleanly.
 	if (hrc6000CrcIsValid() && (rxSyncClass == SYNC_CLASS_DATA) && (rxDataType == 1))        // Voice LC Header
 	{
-#ifdef DMR_AES_DIAG_RX
-		dmrAesDiagRxMark(3); // LCRESET: Voice LC Header new-call reset
-#endif
 		dmrAesRxEnd();
 	}
 #endif
@@ -1329,9 +1263,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 			{
 				slotState = DMR_STATE_RX_END;
 			}
-#ifdef DMR_AES_DIAG_RX
-			dmrAesDiagRxMark(4); // RXEND: CRC-valid Terminator
-#endif
 			dmrAesRxEnd(); // AES: call ended (no-op unless ENABLE_AES)
 #if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
 			dmrSmsRxReset(); // drop any partial SMS data-PDU reassembly
@@ -1566,10 +1497,6 @@ static inline void hrc6000SysReceivedDataInt(void)
 
 	if (hrc.transmissionEnabled == false) // ignore the LC data when we are transmitting
 	{
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-		diagRawDt = (uint8_t)rxDataType; diagRawSc = (uint8_t)rxSyncClass;
-		dmrAesDiagRawCtx((uint8_t)rxDataType, (uint8_t)rxSyncClass, (uint8_t)(rxPrivacyRaw & 1)); // AES-fix6: був rxPrivacyIndicator (після перекриття -- завжди 0 при ключі)
-#endif
 		hrc6000HandleLCData();
 	}
 
@@ -2855,9 +2782,6 @@ void hrc6000TimeslotInterruptHandler(void)
 					if (hrc.ambeBufferCount >= NUM_AMBE_BLOCK_PER_DMR_FRAME)
 					{
 						dmrAesTxVoice((uint8_t *)hrc.deferredUpdateBufferOutPtr, hrc.txSequence); // AES TX encrypt
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-						dmrAesDiagTxBurst(hrc.txSequence, 0); // AES-fix2: діагностика фази передачі -- burst із голосом
-#endif
 						SPI1WritePageRegByteArray(0x03, 0x00, (uint8_t*)hrc.deferredUpdateBufferOutPtr, AMBE_AUDIO_LENGTH);// send the audio bytes to the hardware
 						hrc.deferredUpdateBufferOutPtr += AMBE_AUDIO_LENGTH;
 
@@ -2875,9 +2799,6 @@ void hrc6000TimeslotInterruptHandler(void)
 						// Ефірна позиція просунулась на 3 кадри, лічильник шифрування -- ні: кажемо йому (див. dmr_aes_hook.c).
 						if (dmrAesTxActive())
 						{
-#ifdef DMR_AES_DIAG_RX
-							dmrAesDiagTxBurst(hrc.txSequence, 1);
-#endif
 							dmrAesTxSkipBurst();
 						}
 #endif
@@ -3352,26 +3273,6 @@ static void hrc6000TriggerPrivateCallQSODataDisplay(void)
 	hrc.qsoDataTimeout = QSODATA_TIMER_TIMEOUT;
 }
 
-#if defined(ENABLE_AES) && defined(DMR_AES_DIAG_RX)
-/* AES-fix3 C2: «чиста копія» hrc6000SendPcOrTgLCHeader для зрізу в дампі (0x84): ті самі 12 байтів, що пішли б на page 0x02:0x00 у шифрованому
- * виклику, але БЕЗ запису в SPI і без залежності від dmrAesTxActive() (у момент дампу передачі нема). Це ДУБЛЬ, а не рефакторинг: спільну
- * функцію не чіпаємо, щоб типова збірка лишалась без змін. Змінюєш hrc6000SendPcOrTgLCHeader -- міняй і тут. */
-void hrc6000DiagOursLC(uint8_t lc12[12])
-{
-	lc12[0] = (trxTalkGroupOrPcId >> 24) & 0xFF;
-	lc12[1] = 0x10;            // FID: DMRA / Motorola feature set (як у hrc6000SendPcOrTgLCHeader при dmrAesTxActive())
-	lc12[2] = 0x40;            // SO: encryption
-	lc12[3] = (trxTalkGroupOrPcId >> 16) & 0xFF;
-	lc12[4] = (trxTalkGroupOrPcId >> 8) & 0xFF;
-	lc12[5] = (trxTalkGroupOrPcId >> 0) & 0xFF;
-	lc12[6] = (trxDMRID >> 16) & 0xFF;
-	lc12[7] = (trxDMRID >> 8) & 0xFF;
-	lc12[8] = (trxDMRID >> 0) & 0xFF;
-	lc12[9] = 0x00;
-	lc12[10] = 0x00;
-	lc12[11] = 0x00;
-}
-#endif
 
 static void hrc6000SendPcOrTgLCHeader(void)
 {

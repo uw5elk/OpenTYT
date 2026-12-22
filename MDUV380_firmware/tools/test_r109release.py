@@ -41,7 +41,7 @@ import ram_symbols as rs       # noqa: E402
 
 FAILS = []
 N = [0]
-DIAG_JOBS = {"build-aes-mi": "aes-mi", "build-aes-diag": "aes-diag", "build-ukrainian-diag": "ukrainian-diag",
+DIAG_JOBS = {"build-ukrainian-diag": "ukrainian-diag",
              "build-ukrainian-volprobe": "volprobe", "build-ukrainian-tadiag": "tadiag",
              "build-ukrainian-roam-diag": "roam-diag", "build-ukrainian-roam": "roam"}
 RELEASE_FILES = ["openuv380-10w-ukrainian-${GITHUB_REF_NAME}.bin", "openuv380-5w-ukrainian-${GITHUB_REF_NAME}.bin", "TYT.MD-UV390UKR.exe", "RELEASE_NOTES.md", "THIRD_PARTY_NOTICES.md"]

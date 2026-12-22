@@ -11,7 +11,7 @@
  * burst), MI кадру збігається з MI його суперфрейму, а приймач його розшифровує. Кадри, що стояли в черзі (<= 2 на кожен
  * тихий burst), -- відомі втрати, їх число не більше 2 на тихий burst.
  *
- * Збирається тричі (tests/run_tests.sh): звичайно; з -DAES_TX_MI_CURRENT; з -DAES_TX_PHASE_FIX_OFF -- тоді тест ІНВЕРТОВАНИЙ:
+ * Збирається двічі (tests/run_tests.sh): звичайно і з -DAES_TX_PHASE_FIX_OFF -- тоді тест ІНВЕРТОВАНИЙ:
  * він має ЗНАЙТИ зсув (T3: тест здатен побачити дефект), і успіхом вважається саме знайдений дефект. */
 #include "../application/source/crypto/dmr_aes_hook.c"
 
@@ -25,10 +25,6 @@ bool SPI_Flash_write(uint32_t a, uint8_t *b, int n) { (void)a; (void)b; (void)n;
 uint8_t codeplugChannelGetFlag(CodeplugChannel_t *c, ChannelFlag_t f) { (void)c; (void)f; return 0; }
 bool codeplugGetOpenGD77CustomDataBounded(CodeplugCustomDataType_t t, uint8_t *d, int m) { (void)t; (void)d; (void)m; return false; }
 bool codeplugSetOpenGD77CustomData(CodeplugCustomDataType_t t, uint8_t *d, int l) { (void)t; (void)d; (void)l; return false; }
-#ifdef DMR_AES_DIAG_RX
-uint32_t ticksGetMillis(void) { return 0; }
-void hrc6000DiagOursLC(uint8_t lc12[12]) { memset(lc12, 0, 12); }   /* AES-fix3: справжня -- у HR-C6000.c */
-#endif
 
 #define KEYID 1
 #define MAXB  80            /* голосових слотів у сценарії */
@@ -119,15 +115,9 @@ static void run_sim(const int *prod, int n, uint32_t mi0, stats_t *st)
             int pend = tail - head;
             st->tainted += pend; if (pend > st->taintedMax) st->taintedMax = pend;
             st->silent++;
-#ifdef DMR_AES_DIAG_RX
-            dmrAesDiagTxBurst(seq, 1);
-#endif
             if (dmrAesTxActive()) { dmrAesTxSkipBurst(); }
         }
 
-#ifdef DMR_AES_DIAG_RX
-        if (voice) { dmrAesDiagTxBurst(seq, 0); }
-#endif
         /* ---- приймач: порядок як у HR-C6000.c ---- */
         dmrAesRxBurst(seq + 1);
         dmrAesRxLateEntry(seq + 1, ambe27);
@@ -203,34 +193,6 @@ int main(void)
     if (fixOff) { show("S1 старт, черга порожня", &st); CHECK(st.untaintedBadPhase > 0 && st.untaintedBadRx > 0, "S1: без фіксу зсуву не знайдено -- тест не бачить дефект"); }
     else { expect_fixed("S1 старт, черга порожня", &st); CHECK(st.silent == 1 && st.voiceFrames == 29 * 3, "S1: очікувалось 1 тихий burst"); }
 
-#ifdef DMR_AES_DIAG_RX
-    {   /* B0/B2: дамп діагностики відбиває те саме, що тест бачить напряму (хвіст після кільця, зсув 8 хвоста) */
-        static uint8_t dump[2048];
-        int nn = dmrAesGetRxDiag(dump, (int)sizeof dump);
-        int hdr = 32, body = (int)sizeof s_rxd, trl = dump[3];
-        CHECK(nn == hdr + body + trl + DIAG3_LEN && trl == 8 + 10 + 2 * TXD_FR, "дамп: довжина %d, хвіст %d (+ блок fix3 %d)", nn, trl, DIAG3_LEN);
-        const uint8_t *t = dump + hdr + body + 8;
-        int silent = t[0] | (t[1] << 8), bursts = t[4] | (t[5] << 8), enc = t[6] | (t[7] << 8), cons = t[8] | (t[9] << 8);
-        printf("  B0 дамп: тихих=%d перший txSequence=%d (burst №%d) усього burst=%d закодовано=%d в ефір=%d\n", silent, t[2], t[3], bursts, enc, cons);
-        CHECK(silent == 1 && t[2] == 0 && t[3] == 0, "B0: лічильник тихих/перший txSequence у дампі");
-        CHECK(bursts == 30 && cons == 29 * 3, "B0: усього burst-ів/кадрів у дампі");
-        int kbad = 0, kcnt = 0;
-        for (int i = 0; i < TXD_FR; i++)
-        {
-            int w = t[10 + i * 2] | (t[11 + i * 2] << 8);
-            if (!(w & 0x8000)) continue;
-            int cnt = (w >> 8) & 0x7F, pos = w & 0xFF, k = ((pos - cnt) % 18 + 18) % 18;
-            kcnt++;
-#ifdef AES_TX_PHASE_FIX_OFF
-            if (k != 3) kbad++;
-#else
-            if (k != 0) kbad++;
-#endif
-        }
-        printf("  B2 дамп: пар %d, невідповідних очікуваному зсуву (%s): %d\n", kcnt, fixOff ? "k=3" : "k=0", kbad);
-        CHECK(kcnt == TXD_FR && kbad == 0, "B2: зсув фази в дампі не такий, як очікувалось");
-    }
-#endif
 
     /* S2: старт, у черзі вже 2 кадри (P=2) -- вони постраждають, усі наступні мають бути в нормі */
     for (int b = 0; b < MAXB; b++) prod[b] = 3;
