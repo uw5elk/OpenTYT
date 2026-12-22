@@ -4216,7 +4216,7 @@ void uiUtilityBuildTgOrPCDisplayName(char *nameBuf, int bufferLen)
 			dmrIdDataStruct_t currentRec;
 			if (dmrIDLookup(id, &currentRec))
 			{
-				snprintf(nameBuf, bufferLen, currentRec.text);
+				snprintf(nameBuf, bufferLen, "%s", currentRec.text);
 			}
 			else
 			{
@@ -4224,7 +4224,7 @@ void uiUtilityBuildTgOrPCDisplayName(char *nameBuf, int bufferLen)
 				LinkItem_t *item = lastHeardFindInList(id);
 				if ((item != NULL) && (strlen(item->talkerAlias) != 0))
 				{
-					snprintf(nameBuf, bufferLen, item->talkerAlias);
+					snprintf(nameBuf, bufferLen, "%s", item->talkerAlias);
 				}
 				else
 				{
