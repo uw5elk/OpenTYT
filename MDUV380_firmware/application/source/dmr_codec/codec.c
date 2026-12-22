@@ -29,7 +29,7 @@
 #include "dmr_codec/codec.h"
 #include "functions/voicePrompts.h"
 #include <string.h>
-#if defined(SFR_TEST)
+#if defined(SFR_BENCH)
 #include "functions/sfr_test.h"
 #endif
 
@@ -1161,7 +1161,7 @@ void initFrame(uint8_t *indata, uint16_t bitbufferDecode[49])
 	}
 }
 
-#if defined(SFR_TEST)
+#if defined(SFR_BENCH)   // CLEAN-7: лише стенд (лічильники помилок AMBE)
 // SFR-TEST: скільки біт даних виправив код Голея (23,12) у словах C0 і C1 одного кадру AMBE (9 байт).
 // Та сама розкладка й скремблювання, що в initFrame(); лічба -- як errs / errs2 у mbelib. Кадр не змінюється.
 void codecAmbeFrameErrors(const uint8_t *indata, uint8_t *errC0, uint8_t *errC1)

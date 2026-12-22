@@ -18,7 +18,9 @@
 #include "functions/dmr_rctl_cfg.h"
 #endif
 
+#if defined(SFR_BENCH)
 volatile sfrTestCounters_t sfrTestCounters;
+#endif
 volatile sfrTestConfig_t   sfrTestConfig;
 volatile bool              sfrTestBurstPending;
 volatile bool              sfrTestBurstActive;
@@ -44,10 +46,12 @@ static bool          s_userDacReady;  // SFR-UI: ЦАП потужності п�
 
 void sfrTestReset(void)
 {
+#if defined(SFR_BENCH)
 	memset((void *)&sfrTestCounters, 0, sizeof(sfrTestCounters));
-	sfrTestCounters.g[0].rxDelayUsMin = 0xFFFFFFFFU;
-	sfrTestCounters.g[1].rxDelayUsMin = 0xFFFFFFFFU;
-	sfrTestCounters.riseUsMin = 0xFFFFFFFFU;
+	SFR_CNT(sfrTestCounters.g[0].rxDelayUsMin = 0xFFFFFFFFU);
+	SFR_CNT(sfrTestCounters.g[1].rxDelayUsMin = 0xFFFFFFFFU);
+	SFR_CNT(sfrTestCounters.riseUsMin = 0xFFFFFFFFU);
+#endif
 	s_lastSeq = -1;
 	s_inCall = false;
 	s_lastBurstMs = 0;
@@ -77,7 +81,7 @@ bool sfrTestProbeUsesC6kTx(uint8_t probe)
 
 bool sfrTestRepeatOn(void)
 {
-	if ((sfrTestConfig.probe != SFR_PROBE_REPEAT) || (sfrTestActiveNow() == false))
+	if ((SFR_CFG_PROBE != SFR_PROBE_REPEAT) || (sfrTestActiveNow() == false))
 	{
 		return false;
 	}
@@ -221,7 +225,7 @@ uint8_t sfrTestRestoreModeFor(uint8_t probe)
 	{
 		return SFR_TEST_RESTORE_FAST;
 	}
-	return (sfrTestConfig.opts & SFR_OPT_LEAN) ? SFR_TEST_RESTORE_LEAN : SFR_TEST_RESTORE_FULL;
+	return (SFR_CFG_OPTS & SFR_OPT_LEAN) ? SFR_TEST_RESTORE_LEAN : SFR_TEST_RESTORE_FULL;
 }
 
 // txccReq: 0 -- повтор із CC каналу, 1..16 -- CC 0..15 (П1г)
@@ -296,12 +300,12 @@ bool sfrTestActiveNow(void)
 
 void sfrTestRxSlotStart(uint32_t slotStartCyc)
 {
-	if ((sfrTestConfig.probe == SFR_PROBE_RXPARITY) || (sfrTestConfig.probe == SFR_PROBE_SFRTX) ||
-			(sfrTestConfig.probe == SFR_PROBE_REPEAT))
+	if ((SFR_CFG_PROBE == SFR_PROBE_RXPARITY) || (SFR_CFG_PROBE == SFR_PROBE_SFRTX) ||
+			(SFR_CFG_PROBE == SFR_PROBE_REPEAT))
 	{
 		// Етап 3 і REPEAT: розклад проб тут не потрібен (REPEAT вирішує сам у HR-C6000.c)
 		// Етап 3: у вільному слоті нічого не робимо; група -- за парністю виклику
-		s_rxGroup = (sfrTestConfig.probe == SFR_PROBE_RXPARITY) ? s_callGroup : 0;
+		s_rxGroup = (SFR_CFG_PROBE == SFR_PROBE_RXPARITY) ? s_callGroup : 0;
 		s_rxSlotStartCyc = slotStartCyc;
 		s_rxSlotValid = true;
 		s_tentSlots[s_rxGroup]++;
@@ -316,7 +320,7 @@ void sfrTestRxSlotStart(uint32_t slotStartCyc)
 
 	// Рішення для наступного вільного слота
 	bool act = false;
-	if ((sfrTestConfig.probe != SFR_PROBE_NONE) && sfrTestActiveNow())
+	if ((SFR_CFG_PROBE != SFR_PROBE_NONE) && sfrTestActiveNow())
 	{
 		act = ((s_freeIdx % sfrTestConfig.everyN) == 0);
 		s_freeIdx++;
@@ -326,14 +330,14 @@ void sfrTestRxSlotStart(uint32_t slotStartCyc)
 
 int sfrTestTxCallStart(void)
 {
-	if ((sfrTestConfig.probe != SFR_PROBE_SFRTX) || (sfrTestActiveNow() == false))
+	if ((SFR_CFG_PROBE != SFR_PROBE_SFRTX) || (sfrTestActiveNow() == false))
 	{
 		return -1;
 	}
 
-	int grp = (sfrTestConfig.opts & SFR_OPT_ALT) ? (int)(s_txCallIdx & 1U) : 1;
+	int grp = (SFR_CFG_OPTS & SFR_OPT_ALT) ? (int)(s_txCallIdx & 1U) : 1;
 	s_txCallIdx++;
-	sfrTestCounters.txCalls[grp]++;
+	SFR_CNT(sfrTestCounters.txCalls[grp]++);
 	return grp;
 }
 
@@ -348,6 +352,7 @@ void sfrTestCancelNextAct(void)
 	s_cycleAct = false;
 }
 
+#if defined(SFR_BENCH)   // CLEAN-7: заміри й відповідь USB 0xB8 -- лише стенд
 void sfrTestOnVoiceBurst(const uint8_t *ambe27, int sequenceNumber, uint32_t nowMs)
 {
 	volatile sfrTestCounters_t *c = &sfrTestCounters;
@@ -584,5 +589,7 @@ int sfrTestDump(uint8_t *out, int maxLen)
 
 	return need;
 }
+
+#endif // SFR_BENCH
 
 #endif // SFR_TEST

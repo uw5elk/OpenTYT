@@ -209,7 +209,22 @@ typedef struct
 	uint32_t expiresAtMs;    // ticksGetMillis(), після якого режим вимикається сам
 } sfrTestConfig_t;
 
+/* CLEAN-7: SFR_BENCH -- стендова збірка (make SFR_TEST=1): усі проби, опції, лічильники й USB 0xB8 (tools/sfr_test.py).
+ * Без SFR_BENCH (make ENABLE_SFR=1) -- робочий SFR: лише REPEAT + COPY з CC каналу, саме те, що ставить sfrUserSet();
+ * інших налаштувань без USB 0xB8 задати нема чим, тож тут вони сталі, і компілятор сам викидає гілки інших проб.
+ * Лічильники й заміри часу (sfrTestNote*) -- лише для стенда. */
+#if defined(SFR_BENCH)
 extern volatile sfrTestCounters_t sfrTestCounters;
+#define SFR_CNT(expr)   (expr)
+#define SFR_CFG_PROBE   (sfrTestConfig.probe)
+#define SFR_CFG_OPTS    (sfrTestConfig.opts)
+#define SFR_CFG_TXCC    (sfrTestConfig.txcc)
+#else
+#define SFR_CNT(expr)   ((void)0)
+#define SFR_CFG_PROBE   ((uint8_t)SFR_PROBE_REPEAT)
+#define SFR_CFG_OPTS    ((uint8_t)SFR_OPT_COPY)
+#define SFR_CFG_TXCC    ((uint8_t)SFR_TXCC_OFF)
+#endif
 extern volatile sfrTestConfig_t   sfrTestConfig;
 extern volatile bool              sfrTestBurstPending;   // заплановано передачу HR-C6000 у наступному слоті, RF_TX ще не прийшов
 extern volatile bool              sfrTestBurstActive;    // проба триває (передавач або AT1846S у передачі)
@@ -233,12 +248,21 @@ void sfrTestCancelNextAct(void);
 // Етап 3, рація Б: перше вмикання передавача у виклику. -1 -- SFRTX вимкнено; 0 -- звичайний виклик; 1 -- з перемиканням
 int  sfrTestTxCallStart(void);                         // пробу не зроблено -- наступний прийомний слот «чистий»
 
+#if defined(SFR_BENCH)
 void sfrTestOnVoiceBurst(const uint8_t *ambe27, int sequenceNumber, uint32_t nowMs);
 void sfrTestNoteRestore(uint32_t us);
 void sfrTestNoteTxIsr(uint32_t delayUs, uint32_t activateUs);
 void sfrTestNoteRise(uint32_t widthUs);
 void sfrTestNoteRiseToTs(uint32_t us);
 void sfrTestNoteSwap(bool toTx, uint32_t us);
+#else   // CLEAN-7: робочий SFR -- замірів нема (аргументи лише обчислюються, як і було)
+#define sfrTestOnVoiceBurst(ambe27, seq, nowMs)  ((void)0)
+#define sfrTestNoteRestore(us)                   ((void)(us))
+#define sfrTestNoteTxIsr(delayUs, activateUs)    ((void)(delayUs), (void)(activateUs))
+#define sfrTestNoteRise(widthUs)                 ((void)(widthUs))
+#define sfrTestNoteRiseToTs(us)                  ((void)(us))
+#define sfrTestNoteSwap(toTx, us)                ((void)(toTx), (void)(us))
+#endif
 uint32_t sfrTestCycToUs(uint32_t cycles);
 bool sfrTestRepeatOn(void);                              // REPEAT увімкнено й не прострочено (у робочому режимі -- ще й дозволено зараз)
 // SFR-UI: робочий режим з меню (плитка «SFR ретранслятор»). Не зберігається: після вмикання рації -- Off.
@@ -251,10 +275,14 @@ bool sfrUserRepeatAllowed(void);                         // канал/режи�
 void sfrUserTick(void);                                  // головний цикл: перерахувати дозвіл (кеш для переривання)
 bool sfrRptPowerTooHigh(void);                           // межа 250 мВт -- лише для тестів по USB
 bool hrc6000SfrRptIsActive(void);                        // HR-C6000.c: зараз повторюємо виклик (для напису SFR у шапці)
+#if defined(SFR_BENCH)
 int  sfrTestDump(uint8_t *out, int maxLen);               // відповідь 0xB8 (без 'C', len)
+#endif
 
+#if defined(SFR_BENCH)
 // codec.c: кількість виправлених біт даних у C0 і C1 одного кадру AMBE (9 байт), як mbelib (errs / errs2 - errs)
 void codecAmbeFrameErrors(const uint8_t *indata, uint8_t *errC0, uint8_t *errC1);
+#endif
 
 // trx.c: повернення в прийом після проби; вмикання AT1846S на передачу без підсилювача
 void trxSfrTestRestoreRx(uint8_t restoreMode);

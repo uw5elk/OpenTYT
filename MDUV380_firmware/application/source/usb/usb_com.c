@@ -100,7 +100,7 @@ enum CPS_ACCESS_AREA
 #if defined(ENABLE_WAKE_DIAG)
 #include "functions/wake_diag.h"   // R58: журнал пробудження (USB 0xB7)
 #endif
-#if defined(SFR_TEST)
+#if defined(SFR_BENCH)
 #include "functions/sfr_test.h"    // SFR-TEST: стендовий тест передачі у вільному слоті (USB 0xB8)
 #endif
 static void handleCPSRequest(void);
@@ -1964,7 +1964,7 @@ static void cpsHandleCommand(void)
 			replyLength = 1;
 			break;
 #endif // !USB_DIAG_OFF (0x98-0x9A)
-#if defined(SFR_TEST)
+#if defined(SFR_BENCH)   // CLEAN-7: лише стендова збірка
 		case 0xB8: // SFR-TEST v2 (tools/sfr_test.py). Запит: [2]=прапорці, [3]=проба (sfrTestProbe_t), [4]=хвилин (0 -> 10, макс. 60),
 			   //  [5]=кожен N-й вільний слот (1..8), [6]=опції (біт0 LEAN, біт1 HWEND, біт2 EARLY), [7]=TXCC (0 вимк., 1..16 = CC 0..15).
 			   //  Прапорці: біт0=1 -> скинути лічильники; біт1=1 -> задати режим, біт2 -- увімк./вимк.
