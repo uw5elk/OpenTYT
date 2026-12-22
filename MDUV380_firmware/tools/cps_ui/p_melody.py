@@ -282,7 +282,8 @@ class MelodyPanel(Panel):
             try:
                 bm.play(tones, should_stop=self.stop_event.is_set)
             except Exception as e:  # noqa: BLE001 -- звук не має ламати вікно
-                self.shell.post(lambda: self.play_label.config(text="Не вдалося зіграти: %s" % e))
+                msg = "Не вдалося зіграти: %s" % e   # e зникає після except (Python 3) -- текст готуємо тут, не в lambda
+                self.shell.post(lambda: self.play_label.config(text=msg))
             finally:
                 self.shell.post(self._play_done)
         threading.Thread(target=run, daemon=True).start()
