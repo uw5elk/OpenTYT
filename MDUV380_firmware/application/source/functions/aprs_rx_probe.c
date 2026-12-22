@@ -224,19 +224,6 @@ void aprsRxProbeVariantRegs(uint8_t v, uint8_t *e0, uint8_t *r36, uint8_t *r10)
 	*r10 = s_variants[v][2];
 }
 
-bool aprsRxProbeSavedRegs(uint8_t *e0, uint8_t *r36, uint8_t *r10, bool *readOk)
-{
-	if ((stateValid() == false) || (s_probe.engaged == false))
-	{
-		return false;
-	}
-	*e0 = s_probe.savedE0;
-	*r36 = s_probe.saved36;
-	*r10 = s_probe.saved10;
-	*readOk = s_probe.readOk;
-	return true;
-}
-
 const aprsProbeVar_t *aprsRxProbeStats(uint8_t v)
 {
 	return &s_probe.var[(v < APRS_PROBE_NUM_VARIANTS) ? v : 0];
@@ -823,11 +810,6 @@ void aprsRxProbeToggleFormat(void)
 uint8_t aprsRxProbeFormatMode(void)
 {
 	return stateValid() ? s_probe.fmtMode : APRS_PROBE_FMT_AUTO;
-}
-
-uint8_t aprsRxProbeNbits(void)
-{
-	return stateValid() ? effNbits() : 10U;
 }
 
 const apFmtDet_t *aprsRxProbeFormatDet(void)

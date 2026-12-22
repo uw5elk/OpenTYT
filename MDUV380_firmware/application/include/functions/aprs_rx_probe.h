@@ -96,9 +96,6 @@ uint8_t aprsRxProbeVariant(void);
 uint8_t aprsRxProbeVariantR2(uint8_t v);
 aprsProbeStatus_t aprsRxProbeStatus(void);
 void aprsRxProbeVariantRegs(uint8_t v, uint8_t *e0, uint8_t *r36, uint8_t *r10);
-/* Значення, прочитані на вході (їх і відновлюємо). readOk = false -- читання не вдалося або
- * значення неправдоподібне, тоді відновлюються штатні FM-значення. */
-bool aprsRxProbeSavedRegs(uint8_t *e0, uint8_t *r36, uint8_t *r10, bool *readOk);
 const aprsProbeVar_t *aprsRxProbeStats(uint8_t v);
 
 /* Виміряна частота дискретизації I2S (відліків за секунду за тиками HAL); false -- ще < 5 с. */
@@ -125,8 +122,6 @@ void aprsRxProbeDmaCounters(uint32_t *half, uint32_t *full, uint32_t *order);
 #define APRS_PROBE_FMT_MODES  4U
 void aprsRxProbeToggleFormat(void);
 uint8_t aprsRxProbeFormatMode(void);
-/* nbits, яким обробляється зараз (в «авто» -- вердикт детектора; поки його нема -- 10). */
-uint8_t aprsRxProbeNbits(void);
 /* Стан детектора (nbits, перемикань, лічильники c[j] останнього блока). */
 const apFmtDet_t *aprsRxProbeFormatDet(void);
 
