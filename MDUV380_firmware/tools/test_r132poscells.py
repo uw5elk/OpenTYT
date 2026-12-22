@@ -471,7 +471,7 @@ def main():
     cp = rd(os.path.join(INC, "functions", "codeplug.h"))
     m = re.search(r"typedef enum\s*\{([^}]*CODEPLUG_CUSTOM_DATA_TYPE_EMPTY[^}]*)\}\s*CodeplugCustomDataType_t", cp, re.S)
     names = re.findall(r"CODEPLUG_CUSTOM_DATA_TYPE_([A-Z_0-9]+)", re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)) if m else []
-    check(22 in cr.BLOCK_TYPES and cr.BLOCK_TYPES[22][0] == "POS_CELLS" and names[-1:] == ["POS_CELLS"], "П9: тип 22 POS_CELLS у custom_region і в enum codeplug.h")
+    check(22 in cr.BLOCK_TYPES and cr.BLOCK_TYPES[22][0] == "POS_CELLS" and names[22:23] == ["POS_CELLS"], "П9: тип 22 POS_CELLS у custom_region і в enum codeplug.h")
     check(pc.TYPE_POS_CELLS == 22 and 22 in dr.DOC_TYPES and 22 in dr.DOC_TITLES, "П9: тип 22 у doc_region.DOC_TYPES/DOC_TITLES")
     check(cr.BLOCK_TYPES[22][4] == "setting", "П9: тип 22 -- налаштування (входить у бекап/відновлення)")
     store = dr.RegionStore(b"\xff" * cr.REGION_LEN)

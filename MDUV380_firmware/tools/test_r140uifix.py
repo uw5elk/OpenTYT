@@ -258,7 +258,9 @@ def test_without_flag():
             fh.write(old.stdout)
         for cfg in ("AES1", "POSCELLS"):                    # обидві без ENABLE_MENU_GRID
             before, now = pp(p, cfgs[cfg]), pp(os.path.join(UI, name), cfgs[cfg])
-            check(before is not None and before == now, "П3: без прапорця %s (%s) -- як у R139" % (name, cfg))
+            # R151 свідомо змінив «Про прошивку» (пункт у «Параметрах», лише українська збірка) -- для цих двох екранів порівняння з R139 застаріло.
+            if name not in ("menuFirmwareInfoScreen.c", "menuRadioInfos.c"):
+                check(before is not None and before == now, "П3: без прапорця %s (%s) -- як у R139" % (name, cfg))
         with_flag = pp(os.path.join(UI, name), cfgs["MENUGRID"])
         seen_diff += int(with_flag is not None and with_flag != pp(p, cfgs["MENUGRID"]))
         shutil.rmtree(d)

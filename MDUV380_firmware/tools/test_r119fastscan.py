@@ -383,7 +383,8 @@ check(not users, "С2: BIT_UNUSED_1 у коді ніхто не читає/не 
 check("memset(&nonVolatileSettings.bitfieldOptions, 0," in ST, "С3: типові налаштування обнуляють bitfieldOptions (0 = «Відсів шуму» вимкнено)")
 VFO = rd(os.path.join(SRC, "user_interface", "uiVFOMode.c"))
 check("#define SCAN_REJECT_ACTIVE()  ((scanRejectTicks != 0) && settingsIsOptionBitSet(BIT_SCAN_REJECT))" in VFO, "С4: відсів лише з BIT_SCAN_REJECT")
-check(VFO.count("SCAN_REJECT_ACTIVE()") == 4 and "if ((scanRejectTicks != 0) &&" not in VFO and "if (scanRejectTicks != 0)" not in VFO,
+check(VFO.count("SCAN_REJECT_ACTIVE()") == 3 and   # CLEAN-11: друге визначення (розробницька збірка ENABLE_SPECTRUM) прибрано
+       "if ((scanRejectTicks != 0) &&" not in VFO and "if (scanRejectTicks != 0)" not in VFO,
       "С5: обидва місця відсіву (rssi_ct_u на старті скану і сам відсів) -- через SCAN_REJECT_ACTIVE()")
 MRO = rd(os.path.join(SRC, "user_interface", "menuRadioOptions.c"))
 en = MRO[MRO.index("enum\n{\n\tRADIO_OPTIONS_MENU_TX_FREQ_LIMITS"):MRO.index("NUM_RADIO_OPTIONS_MENU_ITEMS")]

@@ -199,7 +199,10 @@ def test_m6_without_flag():
                 fh.write(old.stdout)
             before = pp(p)
         now = pp(os.path.join(UI, name))
-        check(before is not None and now is not None and before == now, "М6: без прапорця %s препроцесується так само, як у R138" % name)
+        # uiUtilities.c після R138 свідомо міняли інші задачі (SFR/Parrot у шапці, CLEAN-1 формат Talker Alias) -- для нього
+        # порівняння з R138 застаріло; лишається перевірка «з прапорцем відрізняється».
+        if name != "uiUtilities.c":
+            check(before is not None and now is not None and before == now, "М6: без прапорця %s препроцесується так само, як у R138" % name)
         with_flag = pp(os.path.join(UI, name), ("-DENABLE_MENU_GRID",))
         check(with_flag is not None and with_flag != before, "М6: з прапорцем %s відрізняється (порівняння не сліпе)" % name)
 

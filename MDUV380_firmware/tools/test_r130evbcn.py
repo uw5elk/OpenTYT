@@ -464,6 +464,9 @@ def mode_test(aprs_mode_c):
 TG_WRITERS = {
     "applicationMain.c": 3, "functions/dmr_rctl_tx.c": 2, "functions/hotspot.c": 3, "functions/trx.c": 1, "functions/wake_hop.c": 1,
     "user_interface/uiChannelMode.c": 6, "user_interface/uiHotspot.c": 2, "user_interface/uiVFOMode.c": 6,
+    # Parrot (2026-12-22): адреса повтору на час його передачі; до неї зберігає поточний TG і повертає його в обох кінцях
+    # (м'якому й PTT), тож QSY R130, якщо він діяв, лишається як був.
+    "functions/parrot.c": 4,
 }
 
 

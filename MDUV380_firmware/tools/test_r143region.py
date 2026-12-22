@@ -12,7 +12,8 @@ FW = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(FW, "application", "source")
 # Файл -> скільки записів мають виклик прямо перед собою.
 GUARDED = {"functions/pos_cells.c": 1, "functions/tone_reply.c": 1, "functions/dual_channel.c": 2, "functions/callReplayPlayback.c": 1,
-           "functions/roam_cfg.c": 2, "functions/dmr_ta_pos.c": 1, "user_interface/uiVFOMode.c": 1}
+           "functions/roam_cfg.c": 2, "functions/dmr_ta_pos.c": 1, "user_interface/uiVFOMode.c": 1,
+           "functions/parrot.c": 1}
 # Решта файлів із записом (регіон готують інакше): не більше стількох викликів -- новий запис має потрапити сюди свідомо.
 OTHER = {"crypto/dmr_aes_hook.c": 1,           # menuAESKeys.c готує регіон перед dmrAesStoreKey()
          "hardware/HX8353E_display.c": 1,      # стокові теми
