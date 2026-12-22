@@ -206,6 +206,10 @@ void uiUtilityRenderQSOData(void);
 int uiChannelHasAesEnabled(void);   /* 1, якщо ВИБРАНИЙ канал резолвиться в TX-ключ (див. uiUtilities.c) */
 bool uiAesLockShown(void);          /* R121-AUDIT: замок у шапці буде намальовано (екран каналу/VFO/передачі, ключ є, не спектр) */
 void uiDrawAesEnabledIcon(void);    /* малює позначку замка, якщо uiChannelHasAesEnabled() (див. uiUtilities.c) */
+#if defined(EFIR_ENABLED)
+int16_t uiUtilityDrawMsgEnvelopes(int16_t rightX, int16_t y);   /* «Ефір»: конверти непрочитаних у рядку зони; повертає ліву межу */
+int uiUtilitySmeterPos(int dbm, int width);                     /* «Ефір»: позиція рівня на смузі S-метра заданої ширини */
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 int uiChannelDataHasAes(CodeplugChannel_t *ch);   /* R97-FIX6: те саме для запису каналу з кодплага (картка «Подвійного прийому») */
 void uiDrawAesIconAt(int16_t x, int16_t y);       /* R97-FIX6: замок 10x9 у заданому місці */

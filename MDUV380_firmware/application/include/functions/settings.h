@@ -183,6 +183,11 @@ typedef enum
 #if defined(PLATFORM_MD9600)
 	BIT_SPEAKER_CLICK_SUPPRESS      = (SETTINGS_BITS_BANK_0 | (1 << 11)),
 #endif
+#if !defined(PLATFORM_MD9600) && defined(EFIR_ENABLED)
+	// «Ефір» (форк, 2026-12-22): головний екран каналу/VFO у вигляді «Ефір» (меню «Дисплей» > «Екран»). Біт 11 на MD-UV380 ніхто
+	// не читав і не писав (на MD9600 він -- BIT_SPEAKER_CLICK_SUPPRESS), settingsRestoreDefaultSettings() обнуляє його: типово «Класичний».
+	BIT_EFIR_SCREEN                 = (SETTINGS_BITS_BANK_0 | (1 << 11)),
+#endif
 	BIT_DMR_CRC_IGNORED             = (SETTINGS_BITS_BANK_0 | (1 << 12)),
 	BIT_APO_WITH_RF                 = (SETTINGS_BITS_BANK_0 | (1 << 13)),
 	BIT_SAFE_POWER_ON               = (SETTINGS_BITS_BANK_0 | (1 << 14)),

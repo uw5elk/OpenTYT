@@ -32,6 +32,7 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiFmtTrunc.h"   /* R122-AUDITFIX: явне обрізання рядків */
 #include "user_interface/uiUtilities.h"
+#include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #include "user_interface/uiLocalisation.h"
 #include "functions/voicePrompts.h"
 #include "functions/rxPowerSaving.h"
@@ -1006,6 +1007,9 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 	if ((dualIsRunning() || dualHoldScreen()) && (uiDataGlobal.displayChannelSettings == false) && (isTransmitting == false))
 	{
 		dualRenderScreen();   // R97: власний екран режиму (два рядки каналів); стоковий нижче не малюється (R97-FIX5: і в паузі після клавіші)
+#if defined(EFIR_ENABLED)
+		efirBegin(EFIR_SCREEN_CHANNEL, false, false);   // «Ефір» не на екрані режиму
+#endif
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_IDLE;
 		return;
 	}
@@ -1031,6 +1035,9 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 	}
 
 	displayClearBuf();
+#if defined(EFIR_ENABLED)
+	efirBegin(EFIR_SCREEN_CHANNEL, ((isTransmitting == false) && (uiDataGlobal.displayChannelSettings == false)), false);
+#endif
 	uiUtilityRenderHeader(false, false,
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)
 			false
@@ -1325,6 +1332,9 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 			// (цей case виконується на кожному оновленні екрана очікування, незалежно від
 			// активного співрозмовника -- на відміну від uiUtilityRenderQSOData(), яка малює
 			// лише під час активного виклику або останнього почутого).
+#if defined(EFIR_ENABLED)
+			efirFinish(false);
+#endif
 			uiDrawAesEnabledIcon();
 #endif
 
@@ -1337,12 +1347,18 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 			uiDataGlobal.isDisplayingQSOData = true;
 			uiDataGlobal.displayChannelSettings = false;
 			uiUtilityRenderQSOData();
+#if defined(EFIR_ENABLED)
+			efirFinish(true);
+#endif
 			displayRender();
 			break;
 
 		case QSO_DISPLAY_IDLE:
 			break;
 	}
+#if defined(EFIR_ENABLED)
+	efirEndFrame();   // «Ефір»: кадр закінчено (і для QSO_DISPLAY_IDLE, де efirFinish не кличеться)
+#endif
 
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_IDLE;
 }

@@ -39,6 +39,7 @@
 #include "functions/scanreject.h" /* the fast reject; compiles to nothing in a stock build */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
+#include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #include "user_interface/uiLocalisation.h"
 #include "utils.h"
 #include "user_interface/uiFmtTrunc.h"   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
@@ -958,6 +959,12 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 	}
 
 	displayClearBuf();
+#if defined(EFIR_ENABLED)
+	efirBegin(EFIR_SCREEN_VFO, ((isTransmitting == false) && (uiDataGlobal.displayChannelSettings == false) &&
+			(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) && (uiDataGlobal.FreqEnter.index == 0) &&
+			(uiVFOModeSweepScanning(true) == false) && (uiVFOModeDualWatchIsScanning() == false)),
+			(selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX));
+#endif
 	uiUtilityRenderHeader(uiVFOModeDualWatchIsScanning(), uiVFOModeSweepScanning(true),
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)
 			false
@@ -1279,6 +1286,9 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 			// (цей case виконується на кожному оновленні екрана очікування, незалежно від
 			// активного співрозмовника -- на відміну від uiUtilityRenderQSOData(), яка малює
 			// лише під час активного виклику або останнього почутого).
+#if defined(EFIR_ENABLED)
+			efirFinish(false);
+#endif
 			uiDrawAesEnabledIcon();
 #endif
 
@@ -1291,12 +1301,18 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 			uiDataGlobal.isDisplayingQSOData = true;
 			uiDataGlobal.displayChannelSettings = false;
 			uiUtilityRenderQSOData();
+#if defined(EFIR_ENABLED)
+			efirFinish(true);
+#endif
 			displayRender();
 			break;
 
 		case QSO_DISPLAY_IDLE:
 			break;
 	}
+#if defined(EFIR_ENABLED)
+	efirEndFrame();   // «Ефір»: кадр закінчено (і для QSO_DISPLAY_IDLE, де efirFinish не кличеться)
+#endif
 
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_IDLE;
 }

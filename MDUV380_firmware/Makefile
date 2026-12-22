@@ -224,6 +224,13 @@ ifeq ($(ENABLE_PARROT),1)
 DEFS += -DENABLE_PARROT
 endif
 
+# «Ефір» (2026-12-22): другий вигляд головного екрана каналу/VFO, перемикач у меню «Дисплей» (типово -- класичний). Лише українська збірка.
+ifeq ($(ENABLE_EFIR),1)
+ifeq ($(LANGUAGE_UKRAINIAN),1)
+DEFS += -DEFIR_ENABLED
+endif
+endif
+
 # R150-VIVID: яскраві типові теми день/ніч (themeInitToDefaultValues, «Скинути тему»), лише українська збірка. Збережену тему користувача не чіпає.
 # Типова збірка без прапорця -- байт-у-байт без змін.
 ifeq ($(ENABLE_VIVID_THEME),1)

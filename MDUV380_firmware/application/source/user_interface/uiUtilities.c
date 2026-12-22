@@ -38,6 +38,7 @@
 #include "functions/roaming_gate.h"   /* R74: ROAMING_EFFECTIVE() */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
+#include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #include "user_interface/menu_grid.h"
 #include "functions/dmr_data.h"   /* R127-FIX2: dmrDataTxBusy() -- передача даних не рахується «передачею» для екрана */
 #include "user_interface/uiLocalisation.h"
@@ -1724,6 +1725,12 @@ static void displaySplitOrSpanText(uint8_t y, char *text)
 
 static void displayContactTextInfos(char *text, size_t maxLen, bool isFromTalkerAlias)
 {
+#if defined(EFIR_ENABLED)
+	if (efirCaptureText(text))
+	{
+		return;   // «Ефір»: позивний/ім'я малює efirFinish()
+	}
+#endif
 	// Max for TalkerAlias is 37: TA 27 (in 7bit format) + ' [' + 6 (Maidenhead)  + ']' + NULL
 	// Max for DMRID Database is MAX_DMR_ID_CONTACT_TEXT_LENGTH (50 + NULL)
 	char buffer[MAX_DMR_ID_CONTACT_TEXT_LENGTH];
@@ -1866,6 +1873,12 @@ static bool qsoShowNameWithDistance(const char *name)
 
 void uiUtilityDisplayInformation(const char *str, displayInformation_t line, int8_t yOverride)
 {
+#if defined(EFIR_ENABLED)
+	if (efirCapture(str, line))
+	{
+		return;   // «Ефір»: рядок забрано, тіло екрана малює efirFinish()
+	}
+#endif
 	bool inverted = false;
 #if defined(HAS_COLOURS)
 	bool dblHeight = UI_USES_DOUBLE_HEIGHT();
@@ -2041,9 +2054,18 @@ void uiUtilityRenderQSODataAndUpdateScreen(void)
 #endif
 	if (isQSODataAvailableForCurrentTalker())
 	{
+#if defined(EFIR_ENABLED)
+		bool efir = efirResume();
+#endif
 		displayClearBuf();
 		uiUtilityRenderHeader(false, false, false);
 		uiUtilityRenderQSOData();
+#if defined(EFIR_ENABLED)
+		if (efir)
+		{
+			efirFinish(true);
+		}
+#endif
 		displayRender();
 	}
 }
@@ -2310,6 +2332,41 @@ unsigned uiUnreadCount(char kind)
 	(void)kind;
 	return 0U;
 }
+
+#if defined(EFIR_ENABLED)
+// «Ефір»: конверти непрочитаних «A ✉ N» і «D ✉ N» у рядку зони, притиснуті вправо до rightX. Повертає ліву межу (для обрізання тексту зони).
+int16_t uiUtilityDrawMsgEnvelopes(int16_t rightX, int16_t y)
+{
+	int16_t x = rightX;
+#if defined(APRS_RX) || (defined(ENABLE_AES) && defined(ENABLE_DMR_DATA))
+	static const char kinds[2] = { 'D', 'A' };
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	for (int k = 0; k < 2; k++)
+	{
+		unsigned n = uiUnreadCount(kinds[k]);
+
+		if (n > 0U)
+		{
+			int16_t w = (int16_t)(MSG_ENV_LETTER_W + 1 + MSG_ENV_BODY_W + 2 + ((n > 9U) ? 12 : 6));
+
+			x = (int16_t)(x - w);
+			drawMsgEnvelope(x, y, kinds[k], n);
+			x = (int16_t)(x - 4);
+		}
+	}
+	displayThemeResetToDefault();
+#endif
+	(void)y;
+	return x;
+}
+
+// «Ефір»: позиція рівня dbm на смузі ширини width -- та сама шкала, що в блоці S-метра (S9 на 79%, далі до S9+20)
+int uiUtilitySmeterPos(int dbm, int width)
+{
+	return ((smeterPixelPos(dbm) * width) / SMETER_BAR_WIDTH);
+}
+#endif
 
 #if defined(APRS_RX) || (defined(ENABLE_AES) && defined(ENABLE_DMR_DATA))
 // R98-FIX13 В: конверти непрочитаних на екрані «Подвійного прийому» -- ГЛОБАЛЬНІ, у шапці (y=0..9), а не в картках: «A ✉ N» (APRS) ліворуч, «D ✉ N» (SMS DMR) праворуч.
@@ -2917,7 +2974,13 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 	// main area. The receive pop-up (uiNotificationShow) is the alert; this is the
 	// persistent reminder. Drawn only when there are unread Inbox messages.
 	{
-		int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());   // R121-AUDIT: у спектрі на y=14 -- графік (конверт затирався стовпчиками)
+		int unread = (isVFOSweepScanning ? 0 : dmrSmsUnreadCount());
+#if defined(EFIR_ENABLED)
+		if (efirIsActive())
+		{
+			unread = 0;   // «Ефір»: конверт -- у рядку зони (uiUtilityDrawMsgEnvelopes)
+		}
+#endif   // R121-AUDIT: у спектрі на y=14 -- графік (конверт затирався стовпчиками)
 #if defined(DUAL_CHANNEL_ENABLED)
 		if (dwOnly)
 		{
@@ -2946,6 +3009,12 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 	{
 		const aprsMsgBox_t *ab = aprsModeMsgBox();
 		unsigned aun = (((ab != NULL) && (isVFOSweepScanning == false)) ? aprsMsgUnreadCount(ab) : 0U);   // R121-AUDIT: у спектрі -- графік
+#if defined(EFIR_ENABLED)
+		if (efirIsActive())
+		{
+			aun = 0U;   // «Ефір»: конверт -- у рядку зони
+		}
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 		if (dwOnly)
 		{
@@ -3295,6 +3364,12 @@ int16_t uiUtilityChannelFirstLineY(void)
 // тож поведінка лишається байт-в-байт незмінною.
 int16_t uiUtilityRSSIRenderEndRow(int16_t defaultEndRow)
 {
+#if defined(EFIR_ENABLED)
+	if (efirIsActive())
+	{
+		return defaultEndRow;   // «Ефір»: низ екрана efirDrawLower() виштовхує на LCD сам
+	}
+#endif
 #if defined(HAS_COLOURS)
 	if (smeterBlockIsAllowed() && (defaultEndRow < SMETER_RENDER_END_ROW))
 	{
@@ -3310,6 +3385,13 @@ void uiUtilityDrawRSSIBarGraph(void)
 	if (uiChannelModeDualScreenShown() || uiChannelModeDualDetailsShown())
 	{
 		return;   // R97-FIX5: екран «Подвійного прийому» має власний S-метр (нижній рядок); стоковий блок/смуга не малюються (R98-FIX1 В2: і в панелі деталей SK1)
+	}
+#endif
+#if defined(EFIR_ENABLED)
+	if (efirIsActive())
+	{
+		efirDrawLower();   // «Ефір»: стан, графік і S-метр унизу екрана
+		return;
 	}
 #endif
 	int rssi = trxGetRSSIdBm(RADIO_DEVICE_PRIMARY);
