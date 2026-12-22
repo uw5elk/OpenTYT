@@ -54,7 +54,7 @@
  * «передаю», його тривалість ~27,5 мс, і HWEND може вимикати передавач точно в кінці пакета, лишаючи ~2,5 мс
  * на повернення в прийом до наступного пакета.
  *
- * ЛИШЕ ДЛЯ СТЕНДА: антена -- еквівалент навантаження, потужність 50 або 250 мВт. Прапорець збірки SFR_TEST=1,
+ * ЛИШЕ ДЛЯ СТЕНДА: антена -- еквівалент навантаження, потужність 50 або 250 мВт. Прапорець збірки SFR_ENABLED=1,
  * за замовчуванням ВИМКНЕНО: без нього цей файл і всі гачки зникають, збірка байт-у-байт як була.
  * Керування й лічильники -- USB CPS, опкод 0xB8 (tools/sfr_test.py). Режим сам вимикається через заданий час.
  */
@@ -64,7 +64,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 
 #define SFR_TEST_FORMAT_VERSION      7
 // Код тесту лежить у флеші за кодеком (STM32F405VGTX_FLASH_RODATA_AFTER_CODEC.ld, .sfr_test_text): до кодека місця немає
@@ -209,7 +209,7 @@ typedef struct
 	uint32_t expiresAtMs;    // ticksGetMillis(), після якого режим вимикається сам
 } sfrTestConfig_t;
 
-/* CLEAN-7: SFR_BENCH -- стендова збірка (make SFR_TEST=1): усі проби, опції, лічильники й USB 0xB8 (tools/sfr_test.py).
+/* CLEAN-7: SFR_BENCH -- стендова збірка (make SFR_ENABLED=1): усі проби, опції, лічильники й USB 0xB8 (tools/sfr_test.py).
  * Без SFR_BENCH (make ENABLE_SFR=1) -- робочий SFR: лише REPEAT + COPY з CC каналу, саме те, що ставить sfrUserSet();
  * інших налаштувань без USB 0xB8 задати нема чим, тож тут вони сталі, і компілятор сам викидає гілки інших проб.
  * Лічильники й заміри часу (sfrTestNote*) -- лише для стенда. */
@@ -300,6 +300,6 @@ void radioSfrTestFullTuneRx(void);
 // етап 3: між пакетами звичайного виклику (0x30 і PA тут не чіпаємо -- це робить radioFastTx)
 void radioSfrTestTxSwap(bool toTx, bool changeFreq);
 
-#endif // SFR_TEST
+#endif // SFR_ENABLED
 
 #endif // _OPENGD77_SFR_TEST_H_

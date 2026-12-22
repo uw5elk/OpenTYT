@@ -2687,7 +2687,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 						}
 
 						const char *modeText = (isVFODualWatchScanning ? "[DW]" : "DMR");
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 						// SFR-UI: повтор увімкнено з меню -- «SFR» замість «DMR»; поки рація повторює виклик -- інвертований
 						if ((isVFODualWatchScanning == false) && sfrUserShowLabel())
 						{
@@ -6008,10 +6008,10 @@ void uiUtilityRenderMenuStatus(void)
 }
 #endif
 
-#if defined(SFR_TEST) || defined(PARROT_ENABLED)
+#if defined(SFR_ENABLED) || defined(PARROT_ENABLED)
 // SFR-UI: шапка міняється, коли повтор починається й закінчується («SFR»/«PRT» інвертований / звичайний) або канал перестає
 // дозволяти повтор («SFR»/«PRT» -> «DMR») -- перемалювати лише її
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #define UIU_RPT_FAR SFR_TEST_FAR
 #else
 #define UIU_RPT_FAR PARROT_FAR
@@ -6022,7 +6022,7 @@ UIU_RPT_FAR void uiUtilitySfrHeaderTick(void)
 	uint8_t now = 0;
 	bool parrotTx = false;
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	now |= (sfrUserShowLabel() ? 1 : 0) | ((sfrUserShowLabel() && hrc6000SfrRptIsActive()) ? 2 : 0);   // напис і інверсія
 #endif
 #if defined(PARROT_ENABLED)

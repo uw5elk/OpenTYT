@@ -177,12 +177,12 @@ endif
 # вільному слоті коротко передає (тільки на 50/250 мВт, антена -- еквівалент навантаження) і рахує втрачені та
 # зіпсовані кадри AMBE. Вмикання й лічильники -- USB CPS 0xB8 (tools/sfr_test.py), сама вимикається через 10 хв.
 # Без прапорця збірка байт-у-байт як була. НЕ для ефіру й НЕ для користувачів.
-# CLEAN-7: SFR_TEST=1 -- стенд (усі проби, лічильники, USB 0xB8): -DSFR_TEST -DSFR_BENCH.
-# ENABLE_SFR=1 -- лише робочий SFR-ретранслятор (плитка «Ретрансляція», REPEAT + COPY), без стенда: -DSFR_TEST.
+# CLEAN-7: SFR_TEST=1 -- стенд (усі проби, лічильники, USB 0xB8): -DSFR_ENABLED -DSFR_BENCH.
+# ENABLE_SFR=1 -- лише робочий SFR-ретранслятор (плитка «Ретрансляція», REPEAT + COPY), без стенда: -DSFR_ENABLED.
 ifeq ($(SFR_TEST),1)
-DEFS += -DSFR_TEST -DSFR_BENCH
+DEFS += -DSFR_ENABLED -DSFR_BENCH
 else ifeq ($(ENABLE_SFR),1)
-DEFS += -DSFR_TEST
+DEFS += -DSFR_ENABLED
 endif
 
 # "Переслухати": кільцевий буфер CCM з останніми ~30 с прийнятого RX DMR-голосу на

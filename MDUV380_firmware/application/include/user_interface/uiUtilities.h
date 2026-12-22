@@ -217,7 +217,7 @@ unsigned uiUnreadCount(char kind);   /* R98 Д1; R98-FIX13 В: 'D' -- непро
 void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning, bool forceBatteryDisplay);
 void uiUtilityRedrawHeaderOnly(bool isVFODualWatchScanning, bool isVFOSweepScanning, bool forceBatteryDisplay);
 #include "functions/parrot.h"
-#if defined(SFR_TEST) || defined(PARROT_ENABLED)
+#if defined(SFR_ENABLED) || defined(PARROT_ENABLED)
 void uiUtilitySfrHeaderTick(void);   /* SFR-UI: перемалювати шапку, коли повтор почався / закінчився */
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)

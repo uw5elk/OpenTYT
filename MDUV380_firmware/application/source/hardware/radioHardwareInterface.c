@@ -35,7 +35,7 @@
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
 #endif
 #include "main.h"
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"
 #endif
 
@@ -368,7 +368,7 @@ void radioSetTx(uint8_t band)
 	trxIsTransmitting = true;
 }
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 // SFR-TEST, проба RFDRY: цифрова гілка radioSetTx() без PA_EN_1/PA_EN_2 і без перемикача діапазону PA.
 SFR_TEST_FAR void radioSfrTestSetTxNoPA(uint8_t band)
 {

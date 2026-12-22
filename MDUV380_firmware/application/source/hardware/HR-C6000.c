@@ -57,7 +57,7 @@
 #include "functions/wake_hop.h"   // R59: прототип HRC6000RestartWakeForRoam (автоперехід за списком роумінгу)
 #endif
 #include "functions/parrot.h"   // Parrot: подача записаного виклику замість мікрофона (hrc6000Tick)
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"   // SFR-TEST: проби у вільному слоті під час DMO-прийому, лише стенд
 #include "user_interface/menuSystem.h"   // MENU_ANY для аварійного таймера
 static volatile uint32_t sfrTestSlotTopCyc;      // DWT на вході в таймслот-переривання
@@ -1323,7 +1323,7 @@ static inline void hrc6000SysReceivedDataInt(void)
 	{
 		if ((currentRadioDevice->trxDMRModeRx == DMR_MODE_DMO) && hrc6000CallAcceptFilter())
 		{
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 			if (hrc6000SfrRptOnTerminator() == false)     // прототип П1: RX_END відкладено, доки не передамо термінатор
 #endif
 			{
@@ -1372,7 +1372,7 @@ static inline void hrc6000SysReceivedDataInt(void)
 	// Check for correct received packet
 	if (hrc6000CrcIsValid() && (rxPrivacyIndicator == 0) && (slotState < DMR_STATE_TX_START_1))
 	{
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 		if ((rxSyncClass == SYNC_CLASS_DATA) && (rxDataType == 1) && sfrTestRepeatOn() && hrc6000CheckColourCodeFilter())
 		{
 			hrc6000SfrRptOnHeader();                      // прототип П1: заголовок LC виклику -- повторити
@@ -1494,7 +1494,7 @@ static inline void hrc6000SysReceivedDataInt(void)
 				}
 
 				SPI1ReadPageRegByteArray(0x03, 0x00, DMR_frame_buffer + LC_DATA_LENGTH, AMBE_AUDIO_LENGTH);
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 				if (sfrTestConfig.enabled)
 				{
 					sfrTestOnVoiceBurst((const uint8_t *)(DMR_frame_buffer + LC_DATA_LENGTH), sequenceNumber, ticksGetMillis());
@@ -1836,7 +1836,7 @@ void hrc6000TxBurstCallback(void)
 	hrc6000SetInIRQHandler(false);
 }
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 enum { SFR_END_TS = 0, SFR_END_HW, SFR_END_WD };
 
 // Кінець проби. Якщо AT1846S перемикали на передачу (TX, RFDRY, CARRIER) -- вимикаємо PA й повертаємо прийом
@@ -2299,14 +2299,14 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 
 void hrc6000TimeslotInterruptHandler(void)
 {
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	sfrTestSlotTopCyc = DWT->CYCCNT;
 #endif
 	//this check needs to be immediately at the start of the ISR to try to keep the Tx Burst length as close as possible to 30ms.
 	if((trxIsTransmittingDMR) && ( ticksGetMillis() - trxDMRstartTime > 20 ))				// The MDUV380 doesn't have the hardware for the Rx Interrupt so we turn off the tx from here instead if it has been on for at least 20ms
 	{
 		hrc6000RxInterruptHandler();
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 		// Передача під час прийому буває лише від тесту: одразу повертаємо приймач (LNA, частота RX)
 		if (sfrTestBurstActive || sfrTestBurstPending || (slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2))
 		{
@@ -2318,7 +2318,7 @@ void hrc6000TimeslotInterruptHandler(void)
 		}
 #endif
 	}
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	if ((slotState == DMR_STATE_RX_1) && sfrTestConfig.enabled)
 	{
 		hrc6000SfrTestAtRxSlotTop(sfrTestSlotTopCyc);
@@ -2517,7 +2517,7 @@ void hrc6000TimeslotInterruptHandler(void)
 					uiDataGlobal.rxBeepState &= ~(RX_BEEP_TALKER_IDENTIFIED | RX_BEEP_TALKER_HAS_ENDED_EXEC);
 				}
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 				if (sfrTestBurstPending)
 				{
 					sfrTestBurstPending = false;   // заплановану передачу HR-C6000 так і не почато (RF_TX не прийшло)
@@ -2594,7 +2594,7 @@ void hrc6000TimeslotInterruptHandler(void)
 			break;
 
 		case DMR_STATE_RX_END: // Stop RX
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 			hrc6000SfrRptReset();
 #endif
 			HRC6000ClearActiveDMRID();
@@ -3090,7 +3090,7 @@ static inline void hrc6000RxInterruptHandler(void)
 
 void hrc6000TxInterruptHandler(void)
 {
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	uint32_t sfrA0 = 0;
 	bool sfrStart = false;
 
@@ -3188,7 +3188,7 @@ void hrc6000TxInterruptHandler(void)
 		trxActivateDMRTx();							//Not currently transmitting so do a full Tx activation.
 	}
 	trxDMRstartTime = ticksGetMillis();				// save the time the Tx was started so it can be stopped by the timeslot interrupt.
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	if (sfrStart)
 	{
 		sfrTestNoteTxIsr(sfrTestCycToUs(sfrTestTxFallCyc - sfrTestFreeSlotCyc), sfrTestCycToUs(DWT->CYCCNT - sfrA0));

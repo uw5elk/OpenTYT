@@ -347,7 +347,7 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 #if defined(DUAL_CHANNEL_ENABLED)
 		dualEditRestoreIfDue();   // R131-DWEDIT: після деталей стороннього каналу з «Меню -> Канали -> Змінити»
 #endif
-#if defined(SFR_TEST) || defined(PARROT_ENABLED)
+#if defined(SFR_ENABLED) || defined(PARROT_ENABLED)
 		uiUtilitySfrHeaderTick();   // SFR-UI
 #endif
 

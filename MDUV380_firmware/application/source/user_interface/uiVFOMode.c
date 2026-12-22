@@ -745,7 +745,7 @@ menuStatus_t uiVFOMode(uiEvent_t *ev, bool isFirstRun)
 	else
 	{
 		menuVFOExitStatus = MENU_STATUS_SUCCESS;
-#if defined(SFR_TEST) || defined(PARROT_ENABLED)
+#if defined(SFR_ENABLED) || defined(PARROT_ENABLED)
 		uiUtilitySfrHeaderTick();   // SFR-UI
 #endif
 

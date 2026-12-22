@@ -16,7 +16,7 @@
 
 #if defined(MAIN_MENU_EXTRA_ENABLED)
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #define MME_FAR SFR_TEST_FAR   // флеш до кодека майже повний -- код екранів за кодеком, як і решта SFR
 #elif defined(PARROT_ENABLED)
 #define MME_FAR PARROT_FAR     // те саме для збірки з Parrot без SFR
@@ -160,7 +160,7 @@ MME_FAR static bool rptModeAvailable(uint8_t m)
 		return true;
 	}
 #endif
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	if (m == RPT_SFR)
 	{
 		return true;
@@ -171,7 +171,7 @@ MME_FAR static bool rptModeAvailable(uint8_t m)
 
 MME_FAR static uint8_t rptCurrentMode(void)
 {
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	if (sfrUserIsOn())
 	{
 		return RPT_SFR;
@@ -278,7 +278,7 @@ MME_FAR static bool rptSave(void)
 		ok = false;
 	}
 #endif
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	{
 		bool sfrOn = (s_rptMode == RPT_SFR);
 

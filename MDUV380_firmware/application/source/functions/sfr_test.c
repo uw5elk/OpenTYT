@@ -4,7 +4,7 @@
  */
 #include "functions/sfr_test.h"
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 
 #include <string.h>
 #include "main.h"
@@ -592,4 +592,4 @@ int sfrTestDump(uint8_t *out, int maxLen)
 
 #endif // SFR_BENCH
 
-#endif // SFR_TEST
+#endif // SFR_ENABLED

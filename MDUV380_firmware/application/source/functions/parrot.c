@@ -32,7 +32,7 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiGlobals.h"
 #include "user_interface/uiUtilities.h"
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"
 #endif
 
@@ -95,7 +95,7 @@ PARROT_FAR void parrotLoad(void)
 		s_enabled = ((raw.flags & 0x01U) != 0U);
 		s_delayS = ((raw.delayS <= PARROT_DELAY_MAX_S) ? raw.delayS : PARROT_DELAY_DEF_S);
 	}
-#if defined(SFR_TEST) && defined(STM32F405xx)
+#if defined(SFR_ENABLED) && defined(STM32F405xx)
 	if (s_enabled && settingsIsOptionBitSet(BIT_SFR_ENABLED))
 	{
 		s_enabled = false;   /* разом не працюють; меню так не зберігає, але якщо обидва -- лишається SFR (зберігся раніше за Parrot) */

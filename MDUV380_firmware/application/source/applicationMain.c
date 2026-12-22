@@ -693,7 +693,7 @@ void applicationMainTask(void)
 		tick_com_request();
 		handleTimerCallbacks();
 		batteryUpdate();
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 		sfrUserTick();   // SFR-UI: чи дозволяє канал повтор (RX only, TX inhibit, межі, DMO) -- кеш для переривання HR-C6000
 #endif
 

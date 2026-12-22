@@ -47,7 +47,7 @@
 #include "functions/aprs_rx.h"   // R8-fix: aprsRxStopForTx() (лише ENABLE_APRS_RX + українська)
 #include <FreeRTOS.h>
 #include <string.h>
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"
 #endif
 
@@ -844,7 +844,7 @@ void trxSetTX(void)
 #if defined(APRS_RX)
 	aprsRxStopForTx();   // R8-fix: СИНХРОННО -- до зміни стану HR-C6000/AT1846S і до будь-яких прапорців передачі
 #endif
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 	sfrStopForTx();      // SFR-UI: своя передача -- без гачків повтору (розбір 22.12: з SFR PTT не передавав)
 #endif
 	trxConfigurePA_DAC_ForFrequencyBand();
@@ -872,7 +872,7 @@ void trxActivateRx(bool critical)
 	ticksTimerStart((ticksTimer_t *)&trxNextSquelchCheckingTimer, RSSI_NOISE_SAMPLE_PERIOD_PIT);
 }
 
-#if defined(SFR_TEST)
+#if defined(SFR_ENABLED)
 // SFR-TEST: повернення в прийом після тестового пакета у вільному слоті. Передавач (PA) уже вимкнуто
 // trxFastDMRTx(false). FULL -- рівно те, що робить звичайний кінець DMR-передачі (trxActivateRx);
 // LEAN -- без radioSetRx()/HRC6000SetDMR(): лише живлення LNA, частота прийому й калібрування C6000.
