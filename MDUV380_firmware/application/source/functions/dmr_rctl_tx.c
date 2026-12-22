@@ -47,55 +47,6 @@ _Static_assert(DMR_RCTL_BURST_STRIDE == (1 + DMR_DATA_BURST_LEN), "RCTL burst st
 
 /* ============================ TX ========================================= */
 
-/* Той самий вибір ключа, що й голос/SMS (dзеркалить smsResolveTxKeyId() у dmr_sms.c):
- * глобальний TX-селектор, перевизначений каналовим байтом шифрування (0xFF -> відкрито,
- * 1..15 -> той слот, 0 -> успадкувати глобальний). RCTL без ключа НЕ передається (return -3
- * у dmrRctlSendCmd) -- керування без шифру неможливе за дизайном (dmr_rctl_pdu.h). */
-static uint8_t rctlResolveTxKeyId(void)
-{
-	uint8_t keyId = dmrAesTxKeyId();
-	if (currentChannelData != NULL)
-	{
-		uint8_t chEnc = codeplugChannelGetAesKeySlot(currentChannelData);
-		if (chEnc == 0xFF) { keyId = 0; }
-		else if ((chEnc >= 1) && (chEnc < DMR_AES_MAX_KEYS)) { keyId = chEnc; }
-	}
-	return keyId;
-}
-
-int dmrRctlSendCmd(uint32_t targetId, uint8_t cmd, uint32_t arg)
-{
-	if (dmrDataTxActive()) { return -2; }
-
-	/* Ключ НЕ обов'язковий (2026-09-05). На каналі без шифрування команда йде відкритим
-	 * кадром -- як у Motorola/Hytera, де віддалене керування працює й у відкритій мережі,
-	 * а вирішує доступ цільова рація своїми дозволами. Раніше тут стояло `return -3`, тож
-	 * на відкритих каналах віддалене керування не працювало взагалі. */
-	uint8_t keyId = rctlResolveTxKeyId();
-	const uint8_t *key = (keyId != 0) ? dmr_aes_key_ptr(keyId) : NULL;
-
-	/* Номер послідовності беремо з ПОСТІЙНОГО лічильника. Раніше він сіявся з
-	 * ticksGetMillis(), тобто від моменту ввімкнення -- після перезавантаження номери
-	 * починались наново, і разом зі збереженням лічильників на цілі це заблокувало б
-	 * зв'язок назавжди. 0 = діапазон зарезервувати не вдалося -> не відправляємо. */
-	uint32_t seq = dmrRctlNextTxSeq();
-
-	if (seq == 0) { return -5; }
-
-	dmr_rctl_msg_t m;
-	m.cmd = cmd;
-	m.issuerId = trxDMRID;
-	m.seq = seq;
-	m.arg = arg;
-
-	uint8_t q[DMR_RCTL_TX_BURST_COUNT * DMR_RCTL_BURST_STRIDE];
-	int n = dmr_rctl_build_tx_bursts(targetId, trxDMRID, keyId, key, &m, q);
-	if (n <= 0) { return -4; }
-
-	dmrDataTxLoad(q, (uint8_t)n);
-	return 0;
-}
-
 /* Надіслати команду керування У СТОКОВОМУ ФОРМАТІ TYT (Motorola CSBK, відкритим текстом).
  * Це шлях сумісності: заводська рація розуміє наш кадр напряму (формат реверснуто з ефіру,
  * див. RCTL_COMPAT.md). На відміну від власного PDU -- без AES і без вибору ключа: команди

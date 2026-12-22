@@ -19,15 +19,6 @@
 
 #if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
 
-/* ---- TX ------------------------------------------------------------------ *
- * Надіслати команду RCTL адресату targetId (індивідуальний DMR ID). issuerId
- * підставляється автоматично (trxDMRID), seq -- монотонний лічильник цього сеансу роботи.
- * Шифрується поточним каналовим AES-ключем (та сама логіка вибору ключа, що й голос/SMS);
- * якщо ключа немає -- команда НЕ йде в ефір (керування без шифру неможливе за дизайном).
- * Повертає 0 успіх, -2 канал даних вже зайнятий, -3 немає завантаженого ключа. */
-int dmrRctlSendCmd(uint32_t targetId, uint8_t cmd, uint32_t arg);
-
-
 /* Надіслати команду керування у СТОКОВОМУ форматі TYT (сумісність із заводською рацією).
  * cmd -- dmr_rctl_stock_cmd_t (0=Check,1=Monitor,2=Enable,3=Disable). Без AES/ключа.
  * 0 = поставлено в чергу, -2 = дата-виклик активний, -4 = не зібралось. */
@@ -82,7 +73,6 @@ void dmrRctlTick(void);
 
 #else
 
-static inline int  dmrRctlSendCmd(uint32_t targetId, uint8_t cmd, uint32_t arg) { (void)targetId; (void)cmd; (void)arg; return -1; }
 static inline int  dmrRctlStockSend(int cmd, uint32_t targetId) { (void)cmd; (void)targetId; return -1; }
 static inline void dmrRctlStockRxBurst(const uint8_t *payload12) { (void)payload12; }
 static inline void dmrRctlStockRxDiag(uint32_t out[23]) { for (int i = 0; i < 23; i++) { out[i] = 0; } }
