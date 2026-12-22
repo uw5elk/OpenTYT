@@ -24,7 +24,9 @@
  * бітами) — побайтова копія crc32_dmr() з dmr_sms.c. Винесено сюди й названо публічно, щоб
  * RX-збирач (functions/dmr_rctl_tx.c) перевіряв прийнятий кадр ТІЄЮ Ж функцією, якою
  * побудований вихідний. */
-uint32_t dmr_rctl_crc32(const uint8_t *pdu, int len);
+/* CLEAN-3: та сама функція, що в SMS (functions/dmr_sms_pdu.c) -- без власної копії. */
+#include "functions/dmr_sms_pdu.h"
+#define dmr_rctl_crc32(pdu, len) dmrSmsPduCrc32((pdu), (len))
 
 /* Зібрати чергу бургстів для однієї команди RCTL, адресованої ІНДИВІДУАЛЬНИМ викликом на
  * dst (RCTL навмисно не має групового режиму). msg (cmd/issuerId/seq/arg) пакується

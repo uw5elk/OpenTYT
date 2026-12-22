@@ -4,27 +4,13 @@
 #include "crypto/dmr_rctl_pdu.h"   /* DMR_RCTL_ALLOW_* біти дозволів */
 #include <string.h>
 
-/* CRC-CCITT "d" (poly 0x1021, init 0, ^0xFFFF) над len байтами -- той самий, що
- * dmr_rctl_frame.c/dmr_enc_sms.py для заголовків. */
-static uint16_t crc16d(const uint8_t *data, int len)
-{
-	uint16_t crc = 0;
-	for (int i = 0; i < len; i++)
-	{
-		for (int k = 7; k >= 0; k--)
-		{
-			int bit = (data[i] >> k) & 1;
-			if (((crc >> 15) & 1) ^ bit) { crc = (uint16_t)((crc << 1) ^ 0x1021); }
-			else                         { crc = (uint16_t)(crc << 1); }
-		}
-	}
-	return (uint16_t)(crc ^ 0xFFFF);
-}
+/* CLEAN-3: CRC-CCITT "d" (poly 0x1021, init 0, ^0xFFFF) -- спільна dmrSmsPduCrc16 (functions/dmr_sms_pdu.c), раніше тут була копія. */
+#include "functions/dmr_sms_pdu.h"
 
 /* Дописати 2-байтний CSBK-CRC (^0xA5A5) у out[10..11] за перші 10 байт out. */
 static void csbk_crc(uint8_t out12[12])
 {
-	uint16_t v = (uint16_t)(crc16d(out12, 10) ^ 0xA5A5);
+	uint16_t v = (uint16_t)(dmrSmsPduCrc16(out12, 10) ^ 0xA5A5);
 	out12[10] = (uint8_t)(v >> 8);
 	out12[11] = (uint8_t)(v & 0xFF);
 }
@@ -157,7 +143,7 @@ int dmr_rctl_stock_parse_ack_for(const uint8_t in12[12], dmr_rctl_stock_cmd_t *c
 	if (in12[1] != STOCK_FID) { return 0; }
 
 	uint16_t want = (uint16_t)((in12[10] << 8) | in12[11]);
-	if ((uint16_t)(crc16d(in12, 10) ^ 0xA5A5) != want) { return 0; }
+	if ((uint16_t)(dmrSmsPduCrc16(in12, 10) ^ 0xA5A5) != want) { return 0; }
 
 	/* Особливий формат квитанції a0 10 <CMD_B0> 00 -- Monitor (9d, BBD_0003) і Call Alert
 	 * (9f, BBD_0009). Поля адрес -- ОДНАКОВІ для обох: field1=requester, field2=responder,
@@ -207,7 +193,7 @@ int dmr_rctl_stock_parse(const uint8_t in12[12], dmr_rctl_stock_cmd_t *cmd, uint
 
 	/* CRC має збігтись -- інакше це шум/чужий кадр. */
 	uint16_t want = (uint16_t)((in12[10] << 8) | in12[11]);
-	if ((uint16_t)(crc16d(in12, 10) ^ 0xA5A5) != want) { return 0; }
+	if ((uint16_t)(dmrSmsPduCrc16(in12, 10) ^ 0xA5A5) != want) { return 0; }
 
 	/* Знайти команду за (b0, керуючий байт). */
 	for (int c = 0; c < DMR_RCTL_STOCK_NUM_CMDS; c++)

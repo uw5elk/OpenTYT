@@ -6,24 +6,8 @@
  */
 #include "functions/dmr_sms_pdu.h"
 
-#if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
-
-#include "functions/dmr_sms.h"   /* DMR_SMS_TEXT_MAX */
-#include "functions/dmr_sms_text.h" /* ui4: cp1251 -> UTF-16LE */
-#include <string.h>
-
-/* ============================ контрольні суми / CRC ====================== */
-uint16_t dmrSmsPduIpCksum(const uint8_t *b, int len)
-{
-	uint32_t s = 0;
-	for (int i = 0; i < len; i += 2)
-	{
-		s += ((uint32_t)b[i] << 8) | ((i + 1 < len) ? b[i + 1] : 0);
-	}
-	while (s >> 16) { s = (s & 0xFFFF) + (s >> 16); }
-	return (uint16_t)(~s & 0xFFFF);
-}
-
+/* CLEAN-3: CRC-16 CCITT, CRC заголовка і CRC-32 data-PDU -- поза прапорцями: ті самі функції потрібні й RCTL
+ * (crypto/dmr_rctl_frame.c, crypto/dmr_rctl_stock.c), де раніше лежали їхні побайтові копії. Без викликів лінкер їх викидає. */
 uint16_t dmrSmsPduCrc16(const uint8_t *data, int len)   /* CCITT, poly 0x1021, ^0xFFFF */
 {
 	uint16_t crc = 0;
@@ -69,6 +53,24 @@ uint32_t dmrSmsPduCrc32(const uint8_t *pdu, int len)
 done:
 	/* byte-reverse to wire order */
 	return ((crc & 0xFF) << 24) | ((crc & 0xFF00) << 8) | ((crc >> 8) & 0xFF00) | ((crc >> 24) & 0xFF);
+}
+
+#if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
+
+#include "functions/dmr_sms.h"   /* DMR_SMS_TEXT_MAX */
+#include "functions/dmr_sms_text.h" /* ui4: cp1251 -> UTF-16LE */
+#include <string.h>
+
+/* ============================ контрольні суми / CRC ====================== */
+uint16_t dmrSmsPduIpCksum(const uint8_t *b, int len)
+{
+	uint32_t s = 0;
+	for (int i = 0; i < len; i += 2)
+	{
+		s += ((uint32_t)b[i] << 8) | ((i + 1 < len) ? b[i + 1] : 0);
+	}
+	while (s >> 16) { s = (s & 0xFFFF) + (s >> 16); }
+	return (uint16_t)(~s & 0xFFFF);
 }
 
 /* R129-CRC: CRC-9 блока CONFIRMED-даних (див. dmr_sms_pdu.h). До R129 -- дві копії в dmr_sms.c (crc9_confirmed / crc9_r34), той самий

@@ -14,6 +14,12 @@
 
 #include <stdint.h>
 
+/* CLEAN-3: контрольні суми -- без прапорців (спільні з RCTL, crypto/dmr_rctl_frame.c і dmr_rctl_stock.c). */
+uint16_t dmrSmsPduCrc16(const uint8_t *data, int len);      /* CCITT, poly 0x1021, ^0xFFFF */
+void     dmrSmsPduHdrCrc(const uint8_t *h, int len, uint16_t mask, uint8_t out2[2]);
+/* CRC32 data-PDU: len ВКЛЮЧАЄ 4 байти поля CRC (обробляється len*8-32 бітів). */
+uint32_t dmrSmsPduCrc32(const uint8_t *pdu, int len);
+
 #if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
 
 #include "functions/dmr_data.h"   /* DMR_DATA_BURST_LEN */
@@ -30,10 +36,6 @@
 #define BURST_STRIDE     (1 + DMR_DATA_BURST_LEN)
 
 uint16_t dmrSmsPduIpCksum(const uint8_t *b, int len);
-uint16_t dmrSmsPduCrc16(const uint8_t *data, int len);      /* CCITT, poly 0x1021, ^0xFFFF */
-void     dmrSmsPduHdrCrc(const uint8_t *h, int len, uint16_t mask, uint8_t out2[2]);
-/* CRC32 data-PDU: len ВКЛЮЧАЄ 4 байти поля CRC (обробляється len*8-32 бітів). */
-uint32_t dmrSmsPduCrc32(const uint8_t *pdu, int len);
 /* IPv4/UDP/TMS відкритий текст у out (>= 360 Б). Повертає довжину. */
 /* text -- cp1251 (кирилиця -> UTF-16LE U+04xx); group: dst-IP 225.x (групове) або 12.x (приватне). */
 int      dmrSmsPduBuildPlaintext(const char *text, int tlen, uint32_t src, uint32_t dst, int group,
