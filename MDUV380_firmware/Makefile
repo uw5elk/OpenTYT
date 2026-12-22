@@ -105,13 +105,6 @@ ifeq ($(DMR_AES_DIAG_RX),1)
 DEFS += -DDMR_AES_DIAG_RX
 endif
 
-# Dev-only: USB display mirror + remote key injection (fbmirror.py / rkey.py).
-# Lets a PC drive the UI and read the framebuffer over USB. Never enable in a
-# release build. Independent of ENABLE_AES.
-ifeq ($(ENABLE_KEY_INJECTION),1)
-DEFS += -DENABLE_KEY_INJECTION
-endif
-
 # Faster ANALOG scanning: adds sub-30 ms steps (20/15/10/6 ms) to the existing
 # "Scan dwell time" setting, selectable on the radio and via CHIRP. Digital scanning is
 # unchanged (it takes the larger of this and its own DMR timeslot minimum). It is a user-facing

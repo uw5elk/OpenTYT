@@ -718,23 +718,6 @@ void applicationMainTask(void)
 			}
 		}
 
-#if defined(ENABLE_KEY_INJECTION)
-		// DEV: replay a USB-injected key (CPS 0x96) as if physically pressed, but only
-		// when no real key is active, so the remote keypad never fights the real one.
-		if ((key_event == EVENT_KEY_NONE) && (keys.key == 0))
-		{
-			uint8_t injEvent;
-			char injKey;
-			if (usbKeyInjectTick(&injEvent, &injKey))
-			{
-				keys.event = injEvent;
-				keys.key = injKey;
-				key_event = EVENT_KEY_CHANGE;
-			}
-		}
-#endif
-
-
 		// Clear PTT button event when TX Inhibit is turned on.
 		if (settingsIsOptionBitSet(BIT_TX_INHIBIT) && (buttons & BUTTON_PTT))
 		{
@@ -1561,21 +1544,6 @@ void applicationMainTask(void)
 			}
 #endif
 		}
-#if defined(ENABLE_KEY_INJECTION)
-		// DEV: a USB-injected FUNCTION event (CPS 0x97), delivered the same way a
-		// quick-key delivers one. Only when nothing else is happening this iteration, so
-		// it can never mask a real key or button.
-		if ((function_event == NO_EVENT) && (key_event == EVENT_KEY_NONE) &&
-				(button_event == EVENT_BUTTON_NONE))
-		{
-			uint16_t injFunction;
-			if (usbFuncInjectTick(&injFunction))
-			{
-				ev.function = injFunction;
-				function_event = FUNCTION_EVENT;
-			}
-		}
-#endif
 		ev.buttons = buttons;
 		ev.keys = keys;
 		ev.rotary = rotary;
