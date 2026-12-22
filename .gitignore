@@ -11,3 +11,4 @@ __pycache__/
 MDUV380_firmware/tests/.build/
 MDUV380_firmware/tools/ui1_preview.png
 FETCH_HEAD
+MDUV380_firmware/tools/sms_*_preview.png
