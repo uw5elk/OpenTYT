@@ -32,6 +32,7 @@ FILTER="${1:-}"
 
 # назва -> додаткові файли для лінкування (крім самого тесту)
 declare -A SRCS=(
+	[test_numparse]="$APP/source/functions/numparse.c"
 	[test_dmr_aes]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"
 	[test_dmr_rctl_pdu]="$APP/source/crypto/dmr_rctl_pdu.c"
 	[test_dmr_rctl_frame]="$APP/source/crypto/dmr_rctl_frame.c $APP/source/crypto/dmr_rctl_pdu.c $APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c $APP/source/functions/dmr_sms_pdu.c"   # CLEAN-3: CRC спільні з SMS
@@ -121,6 +122,7 @@ declare -A XFLAGS=(
 	[test_wake_hop]="-DENABLE_ROAM_RETRY -DWAKE_HOP_HOST_TEST -DROAM_CFG_HOST_TEST"
 	[test_roam_cfg]="-DENABLE_ROAM_RETRY -DROAM_CFG_HOST_TEST"
 	[test_aes_key_name]="-DAES_KEY_NAME_HOST_TEST"
+	[test_numparse]="-DNUMPARSE_HOST_TEST"   # CLEAN-5: numParseDouble() побітово == strtod()
 	[test_aprs_afsk]="-DENABLE_APRS_RX_PROBE"
 	[test_aprs_rx_parse]="-DENABLE_APRS_RX"
 	[test_aprs_icons]="-DENABLE_APRS_RX"

@@ -26,6 +26,7 @@
  *
  */
 #include "main.h"
+#include "functions/numparse.h"   /* CLEAN-5: NUM_PARSE_DOUBLE -- strtod() або малий розбір (ENABLE_LITE_NUMPARSE) */
 #include "user_interface/uiGlobals.h"
 #include "user_interface/uiUtilities.h"
 #include "interfaces/gps.h"
@@ -231,7 +232,7 @@ void UART0_RX_TX_IRQHandler (void)
 // Converts the GPS data from the format DDDmm.mmmm into our custom format Int<<23 + frac*1000
 static uint32_t gpsLatLongConvert(const char *input, double *dValue)
 {
-	double value = strtod(input, NULL);
+	double value = NUM_PARSE_DOUBLE(input);
 	double degrees = (int32_t)(value * 1E-2); // get degrees
 
 	value -= (degrees * 1E2);
@@ -864,7 +865,7 @@ void gpsTick(void)
 			{
 				getParam(gpsLine, line, 9, 20);// get accuracy (HDOP)
 
-				uint16_t hdop = (uint16_t)((strtod(line, NULL)) * 1E2);
+				uint16_t hdop = (uint16_t)((NUM_PARSE_DOUBLE(line)) * 1E2);
 				if (hdop != gpsData.AccuracyInCm)
 				{
 					gpsData.AccuracyInCm = hdop;
@@ -1005,7 +1006,7 @@ void gpsTick(void)
 				getParam(gpsLine, line, 8, 20);
 				if (strchr(line, '.') != NULL) // There is a value
 				{
-					uint16_t v = (uint16_t)((strtod(line, NULL)) * 1E2);
+					uint16_t v = (uint16_t)((NUM_PARSE_DOUBLE(line)) * 1E2);
 					if (v != gpsData.SpeedInHundredthKn)
 					{
 						gpsData.SpeedInHundredthKn = v;
@@ -1022,7 +1023,7 @@ void gpsTick(void)
 				getParam(gpsLine, line, 9, 20);
 				if (strchr(line, '.') != NULL) // There is a value
 				{
-					uint16_t v = (uint16_t)((strtod(line, NULL)) * 1E2);
+					uint16_t v = (uint16_t)((NUM_PARSE_DOUBLE(line)) * 1E2);
 					if (v != gpsData.CourseInHundredthDeg)
 					{
 						gpsData.CourseInHundredthDeg = v;

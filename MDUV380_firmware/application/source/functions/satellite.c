@@ -25,6 +25,7 @@
  *
  */
 #include <stdbool.h>
+#include "functions/numparse.h"   /* CLEAN-5 */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,7 +116,11 @@ static float satelliteGetElement(const uint8_t *gstr,int gstart,int glength)
 	memcpy(gestr, &gstr[gstart], glength);
 	gestr[glength] = 0;
 
+#if defined(ENABLE_LITE_NUMPARSE)
+	return numParseDouble(gestr);   // CLEAN-5: без strtod/atof з libc (numparse.h)
+#else
 	return atof(gestr);
+#endif
 }
 
 static char *DECOMPRESSION_LOOKUP = "0123456789. +-*";// * not actually ever in the data, its just there so there are all possible indexes

@@ -297,6 +297,12 @@ DEFS += -DENABLE_TONE_DEV_FIX
 endif
 
 # R145: читання регістрів безпеки SPI-флеш (заводське калібрування) без зайвого блока 256 Б.
+# CLEAN-5: малий розбір десяткових чисел (functions/numparse.c) замість strtod()/atof() з libc у gps.c і satellite.c -- прибирає
+# з прошивки strtod/mprec/gdtoa (~10 КБ коду до кодека). Без прапорця збірка байт-у-байт та сама.
+ifeq ($(ENABLE_LITE_NUMPARSE),1)
+DEFS += -DENABLE_LITE_NUMPARSE
+endif
+
 ifeq ($(ENABLE_SECREG_FIX),1)
 DEFS += -DENABLE_SECREG_FIX
 endif
