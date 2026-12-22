@@ -59,17 +59,6 @@ static void ageStr(char *b, size_t n, uint32_t sec)
 	}
 }
 
-static const char *typeStr(uint8_t type)
-{
-	switch (type)
-	{
-		case APRS_T_POSITION: return APRSRX_T_POS;
-		case APRS_T_MESSAGE:  return APRSRX_T_MSG;
-		case APRS_T_STATUS:   return APRSRX_T_STATUS;
-		default:              return APRSRX_T_OTHER;
-	}
-}
-
 static const char *whyStr(uint8_t why)
 {
 	switch (why)
@@ -392,7 +381,7 @@ static void drawCard(void)
 
 	snprintf(buf, sizeof(buf), "%s%s%s", s->call, (s->flags & APRS_ST_MICE) ? " " APRSRX_CARD_MICE : "", (s->flags & APRS_ST_TP) ? " " APRSRX_CARD_TP : "");
 	printRow(0, buf);
-	snprintf(buf, sizeof(buf), APRSRX_CARD_TYPE, typeStr(s->type));
+	snprintf(buf, sizeof(buf), APRSRX_CARD_TYPE, aprsRxTypeName(s->type));
 	printRow(1, buf);
 	if (s->flags & APRS_ST_HASPOS)
 	{

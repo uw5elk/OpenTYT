@@ -344,5 +344,8 @@ int8_t aprsJrnRssiAtSlot(const aprsHist_t *h, int slot);
 /* Для рядка списку: позивний джерела (до '>', не довше APRS_CALL_LEN-1) і DTI (перший байт info після першого ':'; '-' -- info порожнє). */
 void aprsJrnSummary(const aprsJrnEntry_t *e, char *call, char *dti);
 
+/* CLEAN-4: назва типу пакета (APRSRX_T_*) для банера й картки станції. */
+const char *aprsRxTypeName(uint8_t type);
+
 #endif /* ENABLE_APRS_RX */
 #endif /* _OPENGD77_APRS_RX_PARSE_H_ */

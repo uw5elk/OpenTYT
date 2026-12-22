@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include "user_interface/languages/aprsrx_ua.h"   /* CLEAN-4: APRSRX_T_* для aprsRxTypeName() */
 
 #if defined(ENABLE_AES)
 #include "functions/dmr_sms_text.h"     /* dmrSmsCp1251ToUcs2() / dmrSmsUcs2ToCp1251(): таблиця cp1251 <-> Unicode для SMS */
@@ -2730,6 +2731,19 @@ void aprsJrnSummary(const aprsJrnEntry_t *e, char *call, char *dti)
 	if ((c != NULL) && (c[1] != 0))
 	{
 		*dti = c[1];
+	}
+}
+
+/* CLEAN-4: назва типу пакета (банер приймача й картка станції) -- одна функція замість копій typeName (aprs_rx.c)
+ * і typeStr (menuAprsStations.c). */
+const char *aprsRxTypeName(uint8_t type)
+{
+	switch (type)
+	{
+		case APRS_T_POSITION: return APRSRX_T_POS;
+		case APRS_T_MESSAGE:  return APRSRX_T_MSG;
+		case APRS_T_STATUS:   return APRSRX_T_STATUS;
+		default:              return APRSRX_T_OTHER;
 	}
 }
 

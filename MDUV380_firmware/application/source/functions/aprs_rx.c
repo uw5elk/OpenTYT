@@ -720,18 +720,6 @@ static bool bannerAllowed(void)
 	return true;
 }
 
-static const char *typeName(uint8_t type)
-{
-	switch (type)
-	{
-		case APRS_T_POSITION: return APRSRX_T_POS;
-		case APRS_T_MESSAGE:  return APRSRX_T_MSG;
-		case APRS_T_STATUS:   return APRSRX_T_STATUS;
-		default:              return APRSRX_T_OTHER;
-	}
-}
-
-
 /* ============================================================================================== */
 /* R13: вікно маяка -- повноекранна картка за позиційним пакетом                                    */
 /* ============================================================================================== */
@@ -1056,7 +1044,7 @@ static void flushPending(void)
 		}
 		else
 		{
-			snprintf(l2, sizeof(l2), "%s", typeName(s_rx.pend.type));
+			snprintf(l2, sizeof(l2), "%s", aprsRxTypeName(s_rx.pend.type));
 		}
 		snprintf(buf, sizeof(buf), APRSRX_BANNER_FMT, s_rx.pend.call, l2);
 		uiNotificationShow(NOTIFICATION_TYPE_MESSAGE, NOTIFICATION_ID_MESSAGE, APRS_RX_BANNER_MS, buf, true);
