@@ -844,6 +844,9 @@ void trxSetTX(void)
 #if defined(APRS_RX)
 	aprsRxStopForTx();   // R8-fix: СИНХРОННО -- до зміни стану HR-C6000/AT1846S і до будь-яких прапорців передачі
 #endif
+#if defined(SFR_TEST)
+	sfrStopForTx();      // SFR-UI: своя передача -- без гачків повтору (розбір 22.12: з SFR PTT не передавав)
+#endif
 	trxConfigurePA_DAC_ForFrequencyBand();
 
 	trxTransmissionEnabled = true;

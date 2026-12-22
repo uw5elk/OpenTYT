@@ -14,7 +14,13 @@
 
 #if defined(MAIN_MENU_EXTRA_ENABLED)
 
-static void drawOneRow(const char *title, const char *value)
+#if defined(SFR_TEST)
+#define MME_FAR SFR_TEST_FAR   // флеш до кодека майже повний -- код екранів за кодеком, як і решта SFR
+#else
+#define MME_FAR
+#endif
+
+MME_FAR static void drawOneRow(const char *title, const char *value)
 {
 	char buf[SCREEN_LINE_BUFFER_SIZE];
 
@@ -33,7 +39,7 @@ static void drawOneRow(const char *title, const char *value)
 }
 
 // Спільна обробка клавіш. Повертає: -1 -- змінити вниз, +1 -- вгору, 2 -- зелена, 3 -- червона, 0 -- нічого
-static int extraKeys(uiEvent_t *ev)
+MME_FAR static int extraKeys(uiEvent_t *ev)
 {
 	if ((ev->hasEvent == false) || ((ev->events & KEY_EVENT) == 0))
 	{
@@ -61,7 +67,7 @@ static int extraKeys(uiEvent_t *ev)
 // ---- «Hotspot»: Режим Off / MMDVM / BlueDV (nonVolatileSettings.hotspotType, як було в «Загальних опціях») --------
 static uint8_t s_hsType;
 
-static void hotspotDraw(void)
+MME_FAR static void hotspotDraw(void)
 {
 	const char *v;
 
@@ -76,7 +82,7 @@ static void hotspotDraw(void)
 	drawOneRow(MAIN_MENU_HOTSPOT_TITLE, v);
 }
 
-menuStatus_t menuHotspotSetup(uiEvent_t *ev, bool isFirstRun)
+MME_FAR menuStatus_t menuHotspotSetup(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{
@@ -130,12 +136,12 @@ menuStatus_t menuHotspotSetup(uiEvent_t *ev, bool isFirstRun)
 #if defined(SFR_UI_ENABLED)
 static bool s_sfrOn;
 
-static void sfrDraw(void)
+MME_FAR static void sfrDraw(void)
 {
 	drawOneRow(MAIN_MENU_SFR_NAME, (s_sfrOn ? currentLanguage->on : currentLanguage->off));
 }
 
-menuStatus_t menuSfr(uiEvent_t *ev, bool isFirstRun)
+MME_FAR menuStatus_t menuSfr(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{

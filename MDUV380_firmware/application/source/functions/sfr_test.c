@@ -37,6 +37,7 @@ static uint32_t s_tentSlots[2];       // прийомні слоти, ще не 
 static uint32_t s_txCallIdx;          // SFRTX: викликів рації Б від моменту налаштування
 static uint8_t  s_callGroup;          // RXPARITY: група поточного виклику (0 -- 1-й, 3-й ..., 1 -- 2-й, 4-й ...)
 static volatile bool s_userMode;      // SFR-UI: повтор увімкнено з меню (не тестом по USB) -- без строку дії й без межі 250 мВт
+static volatile bool s_userSuspended; // SFR-UI: власна передача (PTT, маяк, ...) -- повтор і всі гачки тесту відступили, як без SFR
 static volatile bool s_userGateOk;    // SFR-UI: sfrUserRepeatAllowed(), пораховано в головному циклі (sfrUserTick) -- переривання лише читає
 
 void sfrTestReset(void)
@@ -84,7 +85,7 @@ bool sfrTestRepeatOn(void)
 // ---- SFR-UI: робочий режим, вмикається плиткою «SFR ретранслятор» ------------------------------------------------
 // Налаштування -- те, що довели прогони 21-22.12: повтор на тій самій частоті (швидке перемикання AT1846S), звук
 // копіюється й пишеться перед передачею (COPY, П1д), справжнє LC, CC каналу, кожен вільний слот.
-void sfrUserSet(bool on)
+SFR_TEST_FAR void sfrUserSet(bool on)
 {
 	if (on)
 	{
@@ -96,14 +97,21 @@ void sfrUserSet(bool on)
 	{
 		sfrTestConfigure(false, SFR_PROBE_NONE, 0, 1, 0, 0);
 	}
+	s_userSuspended = false;
 }
 
-bool sfrUserIsOn(void)
+SFR_TEST_FAR bool sfrUserIsOn(void)
 {
-	return s_userMode && sfrTestConfig.enabled;
+	return s_userMode;
 }
 
-bool sfrUserMode(void)
+// Напис «SFR» у шапці: увімкнено й саме тут повтор дозволено (на дуплексному каналі, FM, з «Заборона TX» тощо -- «DMR»)
+SFR_TEST_FAR bool sfrUserShowLabel(void)
+{
+	return s_userMode && (s_userSuspended || s_userGateOk);
+}
+
+SFR_TEST_FAR bool sfrUserMode(void)
 {
 	return s_userMode;
 }
@@ -111,7 +119,7 @@ bool sfrUserMode(void)
 // Чи можна зараз повторювати (головний цикл, див. sfrUserTick). Повтор -- це передача, тож ті самі
 // заборони, що й для PTT: канал «лише прийом», «Заборона TX», межі діапазону, блокування RCTL. Плюс: лише цифровий
 // симплексний канал (DMO, RX = TX), не в Hotspot і не під час сканування.
-bool sfrUserRepeatAllowed(void)
+SFR_TEST_FAR bool sfrUserRepeatAllowed(void)
 {
 	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (settingsUsbMode == USB_MODE_HOTSPOT) || uiDataGlobal.Scan.active)
 	{
@@ -139,13 +147,42 @@ bool sfrUserRepeatAllowed(void)
 }
 
 // Головний цикл (applicationMain.c): перерахувати дозвіл повтору. Не з переривання: dmrRctlIsInhibited() першого разу читає флеш.
-void sfrUserTick(void)
+SFR_TEST_FAR void sfrUserTick(void)
 {
-	s_userGateOk = s_userMode && sfrUserRepeatAllowed();
+	if (s_userSuspended && (trxTransmissionEnabled == false) && (trxIsTransmitting == false) && (trxIsTransmittingDMR == false))
+	{
+		// Власна передача скінчилась -- повтор знову чергує
+		s_userSuspended = false;
+		if (s_userMode)
+		{
+			EXTI->RTSR |= RF_TX_INTER_Pin;
+			sfrTestConfig.enabled = true;
+		}
+	}
+	s_userGateOk = s_userMode && (s_userSuspended == false) && sfrUserRepeatAllowed();
+}
+
+// trxSetTX() (до trxTransmissionEnabled = true): своя передача має йти точно так, як без SFR. Тест по USB не чіпаємо.
+// Вимикаємо режим, задній фронт RF_TX (EXTI на обидва фронти лише для пакетів повтору) і прапорці замовленого пакета;
+// пакет повтору, що вже йде, закінчить таймслот-переривання (sfrTestBurstActive лишається).
+SFR_TEST_FAR void sfrStopForTx(void)
+{
+	if ((s_userMode == false) || s_userSuspended)
+	{
+		return;
+	}
+	__disable_irq();
+	s_userSuspended = true;
+	s_userGateOk = false;
+	sfrTestConfig.enabled = false;
+	EXTI->RTSR &= ~((uint32_t)RF_TX_INTER_Pin);
+	sfrTestRiseExpected = false;
+	sfrTestBurstPending = false;
+	__enable_irq();
 }
 
 // Межа 250 мВт -- лише для стендових тестів по USB; у робочому режимі потужність каналу
-bool sfrRptPowerTooHigh(void)
+SFR_TEST_FAR bool sfrRptPowerTooHigh(void)
 {
 	return (s_userMode == false) && (trxGetPowerLevel() > SFR_TEST_MAX_POWER_LEVEL);
 }

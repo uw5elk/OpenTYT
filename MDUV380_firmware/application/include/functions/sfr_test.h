@@ -245,6 +245,8 @@ bool sfrTestRepeatOn(void);                              // REPEAT увімкн�
 void sfrUserSet(bool on);
 bool sfrUserIsOn(void);                                  // увімкнено з меню
 bool sfrUserMode(void);
+bool sfrUserShowLabel(void);                              // напис «SFR» у шапці: увімкнено й повтор на цьому каналі дозволено
+void sfrStopForTx(void);                                 // trx.c: своя передача -- SFR відступає до її кінця
 bool sfrUserRepeatAllowed(void);                         // канал/режим дозволяють повтор (як PTT: RX only, TX inhibit, межі, DMO)
 void sfrUserTick(void);                                  // головний цикл: перерахувати дозвіл (кеш для переривання)
 bool sfrRptPowerTooHigh(void);                           // межа 250 мВт -- лише для тестів по USB
