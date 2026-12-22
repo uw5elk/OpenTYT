@@ -178,7 +178,15 @@ PARROT_FAR static bool parrotChannelOk(void)
 	}
 #endif
 #if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
-	if (dmrRctlIsInhibited() || (dmrAesTxActive() != 0))
+	if (dmrRctlIsInhibited())
+	{
+		return false;
+	}
+#endif
+#if defined(ENABLE_AES)
+	/* AES-канал (є TX-ключ, замок у шапці): повтор подає записані блоки повз шифрування, а заголовок оголосив би шифрований виклик --
+	 * не повторюємо (dmrAesTxActive() тут не годиться: він стає 1 лише під час передачі). */
+	if (uiChannelHasAesEnabled() != 0)
 	{
 		return false;
 	}

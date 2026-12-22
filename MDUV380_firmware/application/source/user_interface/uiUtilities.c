@@ -5904,6 +5904,14 @@ bool isTransmittingIgnoringAPRSBeaconing(void)
 		return false;
 	}
 #endif
+#if defined(PARROT_ENABLED)
+	/* Parrot (22.12, фото Богдана): повтор теж ставить trxTransmissionEnabled, але це не голос оператора -- шапка малювала шкалу мікрофона
+	 * (зелена смужка під «PRT») і лишала її. Як для даних і бікона -- не рахуємо; екран каналу малює S-метр як завжди. */
+	if (parrotIsTransmitting())
+	{
+		return false;
+	}
+#endif
 	return (trxTransmissionEnabled && (aprsBeaconingIsTransmitting() == false));
 }
 
