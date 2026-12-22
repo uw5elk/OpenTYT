@@ -16,11 +16,15 @@
  * Замок AES (y=14..22, x=147..156) -- на стоковому місці; рядок A тоді коротший (до x=144).
  *
  * Мітка SQL: шумодав рації відкривається за ШУМОМ (trx.c, trxRxNoise < поріг), а не за рівнем у дБм, тож точного місця на шкалі дБм
- * немає. Мітка ставиться туди, де був сигнал у мить відкриття шумодава на цій частоті (усереднено), і з'являється після першого відкриття.
+ * немає. Мітка ставиться на найслабший сигнал, на якому шумодав на цій частоті відкривався, і з'являється після першого відкриття.
+ *
+ * Передача (той самий екран): кільце TOT із секундами праворуч від героя, «TX частота» (DMR) / «TX m:ss» (FM, скільки вже) червоним,
+ * смуга MIC на місці S-метра. Рядок тонів FM: «T..» і «R..» окремо; без тонів -- порожній.
  */
 #include "user_interface/uiEfir.h"
 
 #if defined(EFIR_ENABLED)
+bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 
 #include <string.h>
 #include <stdio.h>
@@ -62,6 +66,8 @@ static bool         s_inFull;
 static bool         s_qso;
 static efirScreen_t s_screen;
 static bool         s_vfoTxSel;
+static int          s_txSecs = -1;          // передача: секунди з екрана TX (до TOT або від початку); -1 -- прийом
+static int16_t      s_micW;                 // рівень мікрофона, 0..EFIR_SMETER_BAR_W
 
 // Рядки, які стоковий код екрана віддав через uiUtilityDisplayInformation()/displayContactTextInfos()
 static char s_channel[EFIR_NAME_LEN];
@@ -105,6 +111,16 @@ static bool efirMenuMatches(void)
 {
 	int menu = menuSystemGetCurrentMenuNumber();
 
+	if ((s_txSecs >= 0) && (menu == UI_TX_SCREEN))
+	{
+		if (uiTxScreenShowingLastHeard())
+		{
+			return false;
+		}
+		// Передача: екран TX перемальовує себе через екран каналу/VFO (uiTxScreen.c::updateScreen, за кореневим меню)
+		menu = menuSystemGetRootMenuNumber();
+	}
+
 	return (((s_screen == EFIR_SCREEN_CHANNEL) && (menu == UI_CHANNEL_MODE)) || ((s_screen == EFIR_SCREEN_VFO) && (menu == UI_VFO_MODE)));
 }
 
@@ -113,10 +129,15 @@ bool efirIsActive(void)
 	return (s_active && efirMenuMatches());
 }
 
-void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected)
+void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected, int txSecs)
 {
+	if ((txSecs >= 0) && (s_txSecs < 0))
+	{
+		s_micW = 0;
+	}
 	s_screen = screen;
 	s_vfoTxSel = vfoTxSelected;
+	s_txSecs = txSecs;
 	s_active = (allowed && efirEnabled() && !UI_USES_DOUBLE_HEIGHT());
 	s_active = (s_active && efirMenuMatches());
 	s_inFull = s_active;
@@ -137,7 +158,7 @@ bool efirResume(void)
 {
 	if (s_active && efirMenuMatches())
 	{
-		efirBegin(s_screen, true, s_vfoTxSel);
+		efirBegin(s_screen, true, s_vfoTxSel, -1);
 		return true;
 	}
 	return false;
@@ -325,19 +346,20 @@ static void printLeft(int16_t x0, int16_t x1, int16_t y, const char *str, ucFont
 static void printHero(const char *str, bool frame)
 {
 	int len = (int)strlen(str);
+	int16_t w = ((s_txSecs >= 0) ? 128 : DISPLAY_SIZE_X);   // на передачі праворуч -- кільце TOT
 
-	if ((len > 0) && (len <= 10) && isAsciiOnly(str))
+	if ((len > 0) && (len <= (w / 16)) && isAsciiOnly(str))
 	{
-		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_HERO, str, FONT_SIZE_4, 16, FONT_SIZE_4_HEIGHT, false);
+		printLeft(0, w, EFIR_Y_HERO, str, FONT_SIZE_4, 16, FONT_SIZE_4_HEIGHT, false);
 	}
 	else
 	{
-		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_HERO_SMALL, str, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		printLeft(0, w, EFIR_Y_HERO_SMALL, str, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 	}
 
 	if (frame)
 	{
-		displayDrawRect(0, EFIR_Y_HERO, DISPLAY_SIZE_X, FONT_SIZE_4_HEIGHT, true);
+		displayDrawRect(0, EFIR_Y_HERO, w, FONT_SIZE_4_HEIGHT, true);
 	}
 }
 
@@ -437,10 +459,114 @@ static void trackReception(void)
 	{
 		int dbm = trxGetRSSIdBm(RADIO_DEVICE_PRIMARY);
 
-		s_sqlDbm = (int16_t)(s_sqlDbmValid ? (((3 * (int)s_sqlDbm) + dbm) / 4) : dbm);
+		// Найслабший сигнал, на якому шумодав відкривався: сильна станція мітку не зсуває
+		s_sqlDbm = (int16_t)((s_sqlDbmValid && (s_sqlDbm < dbm)) ? s_sqlDbm : dbm);
 		s_sqlDbmValid = true;
 	}
 	s_carrierPrev = carrier;
+}
+
+// ---------------------------------------------------------------- передача: кільце TOT і смуга MIC
+
+#define EFIR_RING_CX      144
+#define EFIR_RING_CY      47
+#define EFIR_RING_R       15
+#define EFIR_RING_T       3
+#define EFIR_HERO_TX_W    128                    // герой на передачі -- до кільця
+
+// sin(0..90°) з кроком 3°, x256: кільце без плаваючої коми (displayFillArc тягнув би sinf/cosf у флеш)
+static const uint8_t sinQ[31] = { 0, 13, 27, 40, 53, 66, 79, 92, 104, 116, 128, 139, 150, 161, 171, 181, 190, 199, 207, 215, 222, 228, 234, 239, 243, 247, 250, 253, 255, 255, 255 };
+
+static int sinStep(int step)   // step: 0..119 (3° кожен), повертає sin x256
+{
+	int q = step / 30;
+	int i = step % 30;
+
+	switch (q)
+	{
+		case 0:  return sinQ[i];
+		case 1:  return (i == 0) ? 256 : sinQ[30 - i];
+		case 2:  return -(int)sinQ[i];
+		default: return -(int)sinQ[30 - i];
+	}
+}
+
+// Кільце: тло -- колір декору, відрізок за годинниковою від 12-ї години -- частка frac/256 кольором TX
+static void drawRing(int frac256)
+{
+	int on = (frac256 * 120) / 256;
+
+	for (int step = 0; step < 120; step++)
+	{
+		int sn = sinStep(step);
+		int cs = sinStep((step + 30) % 120);
+
+		displayThemeApply(((step < on) ? THEME_ITEM_FG_TX_FREQ : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG);
+		for (int r = (EFIR_RING_R - EFIR_RING_T + 1); r <= EFIR_RING_R; r++)
+		{
+			displaySetPixel((int16_t)(EFIR_RING_CX + ((sn * r) / 256)), (int16_t)(EFIR_RING_CY - ((cs * r) / 256)), true);
+		}
+	}
+}
+
+static void drawTxRing(void)
+{
+	char buf[8];
+	int frac = 256;
+	int len;
+
+	if (currentChannelData->tot != 0)
+	{
+		int total = currentChannelData->tot * 15;   // uiTxScreen.c: timeInSeconds = tot * 15, далі вниз до 0
+
+		frac = CLAMP(((s_txSecs * 256) / total), 0, 256);
+	}
+	drawRing(frac);
+
+	snprintf(buf, sizeof(buf), "%d", s_txSecs);
+	len = (int)strlen(buf);
+	displayThemeApply(THEME_ITEM_FG_TX_COUNTER, THEME_ITEM_BG);
+	if (len <= 3)
+	{
+		displayPrintCore((int16_t)(EFIR_RING_CX - ((len * 8) / 2) + 1), (EFIR_RING_CY - 7), buf, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+	}
+	else
+	{
+		displayPrintCore((int16_t)(EFIR_RING_CX - ((len * 6) / 2) + 1), (EFIR_RING_CY - 3), buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	}
+	displayThemeResetToDefault();
+}
+
+static void drawMic(void)
+{
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, (EFIR_Y_SMETER - 2), DISPLAY_SIZE_X, ((EFIR_Y_SCALE + FONT_SIZE_1_HEIGHT) - (EFIR_Y_SMETER - 2)), true);
+
+	if (s_micW > 0)
+	{
+		displayThemeApply(THEME_ITEM_FG_TX_FREQ, THEME_ITEM_BG);
+		displayFillRect(1, (EFIR_Y_SMETER + 2), s_micW, 5, false);
+	}
+	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+	displayDrawRect(0, EFIR_Y_SMETER, DISPLAY_SIZE_X, EFIR_SMETER_H, true);
+	displayPrintAt(1, EFIR_Y_SCALE, "MIC", FONT_SIZE_1);
+	displayThemeResetToDefault();
+}
+
+bool efirDrawMicLevel(int barWidth)
+{
+	if ((efirIsActive() == false) || (s_txSecs < 0))
+	{
+		return false;
+	}
+
+	s_micW = (int16_t)CLAMP(((barWidth * EFIR_SMETER_BAR_W) / DISPLAY_SIZE_X), 0, EFIR_SMETER_BAR_W);
+	drawMic();
+	if (uiNotificationIsVisible() == false)
+	{
+		displayRenderRows(((EFIR_Y_SMETER - 2) / 8), ((EFIR_Y_SCALE + FONT_SIZE_1_HEIGHT - 1) / 8) + 1);
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------- рядок стану і S-метр
@@ -458,7 +584,29 @@ static void drawState(void)
 	rxTxFreqs(&rx, &tx);
 	line[0] = 0;
 
-	if (s_qso && s_tail[0])
+	if (s_txSecs >= 0)
+	{
+		colour = THEME_ITEM_FG_TX_FREQ;
+		if (trxGetMode() == RADIO_MODE_DIGITAL)
+		{
+			char t[16];
+
+			fmtFreq(t, sizeof(t), tx, 5);                              // DMR: куди йде передача
+			snprintf(line, sizeof(line), "TX %s", t);
+		}
+		else if (currentChannelData->tot != 0)
+		{
+			int el = ((currentChannelData->tot * 15) - s_txSecs);       // FM: частота TX -- великим, у кільці -- до TOT, тут -- скільки вже
+
+			el = ((el < 0) ? 0 : el);
+			snprintf(line, sizeof(line), "TX %d:%02d", (el / 60), (el % 60));
+		}
+		else
+		{
+			copyText(line, "TX");                                       // без TOT кільце саме показує, скільки вже
+		}
+	}
+	else if (s_qso && s_tail[0])
 	{
 		copyText(line, s_tail);                                        // виклик: хвіст TA / імені, «=> TG»
 		colour = THEME_ITEM_FG_CHANNEL_NAME;
@@ -590,7 +738,14 @@ void efirDrawLower(void)
 
 	trackReception();
 	drawState();
-	drawSmeter();
+	if (s_txSecs >= 0)
+	{
+		drawMic();
+	}
+	else
+	{
+		drawSmeter();
+	}
 
 	// Періодичне оновлення (кожні 200 мс): на LCD лише рядки 10..14 (стан і S-метр). Під час повного
 	// малювання екрана (s_inFull) рендер робить сам екран.
@@ -731,6 +886,10 @@ void efirFinish(bool qso)
 
 			snprintf(info, sizeof(info), "%s%u", (((id >> 24) == PC_CALL_FLAG) ? "PC" : "TG"), (unsigned)(id & 0xFFFFFF));
 			l = strlen(info);
+			if (s_txSecs >= 0)
+			{
+				l = 99U;   // передача: частота TX -- у рядку стану
+			}
 			fmtFreq(f, sizeof(f), rx, 5);
 			if ((l + 1U + strlen(f)) > 20U)
 			{
@@ -747,8 +906,22 @@ void efirFinish(bool qso)
 			char t1[12];
 			char t2[12];
 
-			// Герой: частота RX
-			fmtFreq(hero, sizeof(hero), rx, 5);
+			// Герой: частота RX; на передачі -- частота TX (4 знаки після крапки: праворуч кільце TOT)
+			if (s_txSecs >= 0)
+			{
+				size_t hl;
+
+				fmtFreq(hero, sizeof(hero), tx, 5);
+				hl = strlen(hero);
+				if ((hl > 0U) && (hero[hl - 1U] == '0'))
+				{
+					hero[hl - 1U] = 0;   // 433.4500 -- великим поруч із кільцем; 446.00625 -- повністю, середнім шрифтом
+				}
+			}
+			else
+			{
+				fmtFreq(hero, sizeof(hero), rx, 5);
+			}
 			displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
 			printHero(hero, false);
 
@@ -769,25 +942,15 @@ void efirFinish(bool qso)
 				{
 					copyText(info, s_contact);
 				}
-				else if (t1[0] || t2[0])
-				{
-					if (strcmp(t1, t2) == 0)
-					{
-						snprintf(info, sizeof(info), "T%s", t1);
-					}
-					else
-					{
-						snprintf(info, sizeof(info), "%s%s%s%s", (t1[0] ? "T" : ""), t1, (t2[0] ? (t1[0] ? " R" : "R") : ""), t2);
-					}
-				}
 				else
 				{
-					copyText(info, EFIR_NO_TONES);
+					// Тон TX -- «T», тон RX -- «R», обидва завжди окремо; без тонів рядок порожній (його вибір, 2026-12-22)
+					snprintf(info, sizeof(info), "%s%s%s%s", (t1[0] ? "T" : ""), t1, (t2[0] ? (t1[0] ? " R" : "R") : ""), t2);
 				}
 			}
 
 			// Канал з розносом -- TX у рядку інфо, якщо влазить (у VFO TX -- у рядку стану)
-			if ((s_screen == EFIR_SCREEN_CHANNEL) && (tx != rx))
+			if ((s_screen == EFIR_SCREEN_CHANNEL) && (tx != rx) && (s_txSecs < 0))
 			{
 				char t[16];
 				size_t l = strlen(info);
@@ -812,8 +975,13 @@ void efirFinish(bool qso)
 		printLeft(0, (int16_t)(right - 2), EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
 	}
 
+	if (s_txSecs >= 0)
+	{
+		drawTxRing();
+	}
+
 	s_inFull = true;
-	efirDrawLower();   // рядок стану і S-метр (без окремого рендеру)
+	efirDrawLower();   // рядок стану і S-метр / MIC (без окремого рендеру)
 	s_inFull = false;
 
 #if defined(ENABLE_AES)

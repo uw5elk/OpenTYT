@@ -1008,7 +1008,7 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 	{
 		dualRenderScreen();   // R97: власний екран режиму (два рядки каналів); стоковий нижче не малюється (R97-FIX5: і в паузі після клавіші)
 #if defined(EFIR_ENABLED)
-		efirBegin(EFIR_SCREEN_CHANNEL, false, false);   // «Ефір» не на екрані режиму
+		efirBegin(EFIR_SCREEN_CHANNEL, false, false, -1);   // «Ефір» не на екрані режиму
 #endif
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_IDLE;
 		return;
@@ -1036,7 +1036,7 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 
 	displayClearBuf();
 #if defined(EFIR_ENABLED)
-	efirBegin(EFIR_SCREEN_CHANNEL, ((isTransmitting == false) && (uiDataGlobal.displayChannelSettings == false)), false);
+	efirBegin(EFIR_SCREEN_CHANNEL, (uiDataGlobal.displayChannelSettings == false), false, (isTransmitting ? txTimeSecs : -1));
 #endif
 	uiUtilityRenderHeader(false, false,
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)

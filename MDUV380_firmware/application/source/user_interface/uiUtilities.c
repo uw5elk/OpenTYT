@@ -3485,12 +3485,24 @@ void uiUtilityDrawFMMicLevelBarGraph(void)
 #endif
 			, DISPLAY_SIZE_X);
 
+#if defined(EFIR_ENABLED)
+	if (efirDrawMicLevel(barWidth))
+	{
+		return;   // «Ефір»: смуга MIC на місці S-метра
+	}
+#endif
 	drawHeaderBar(&barWidth, 4);
 }
 
 void uiUtilityDrawDMRMicLevelBarGraph(void)
 {
 	int barWidth = ((uint16_t)(sqrt(micAudioSamplesTotal) * 1.5));
+#if defined(EFIR_ENABLED)
+	if (efirDrawMicLevel(barWidth))
+	{
+		return;   // «Ефір»: смуга MIC на місці S-метра
+	}
+#endif
 	drawHeaderBar(&barWidth, 4);
 }
 

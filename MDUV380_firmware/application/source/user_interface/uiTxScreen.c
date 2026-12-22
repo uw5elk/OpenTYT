@@ -89,6 +89,14 @@ static bool transmitError = false;
 uint32_t xmitErrorTimer = 0;
 static bool isSatelliteScreen;
 
+#if defined(EFIR_ENABLED)
+// «Ефір»: на передачі SK1 показує «Останні почуті» поверх екрана TX -- тоді низ екрана не наш
+bool uiTxScreenShowingLastHeard(void)
+{
+	return isShowingLastHeard;
+}
+#endif
+
 menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 {
 #if defined(ENABLE_AES) && !defined(PLATFORM_GD77S)

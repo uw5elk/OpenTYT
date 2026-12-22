@@ -6,7 +6,7 @@
  * Тіло: назва каналу / TG, великий контакт або частота, рядок TG/тонів, рядок стану (8x16),
  * S-метр смугою, рядок зони. Стоковий код каналу/VFO будує всі рядки як завжди, а uiUtilityDisplayInformation()
  * лише віддає їх сюди (efirCapture) замість малювання; у кінці efirFinish() малює тіло наново.
- * На передачі, в параметрах SK1, у вводі частоти, скануванні меж, спектрі й Dual Watch -- стоковий екран.
+ * Передача -- теж «Ефір» (кільце TOT, MIC). У параметрах SK1, у вводі частоти, скануванні меж, спектрі й Dual Watch -- стоковий екран.
  */
 #ifndef _OPENGD77_UIEFIR_H_
 #define _OPENGD77_UIEFIR_H_
@@ -24,7 +24,8 @@ typedef enum
 } efirScreen_t;
 
 bool efirEnabled(void);                                   // біт «Головний екран: Ефір»
-void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected); // на початку UpdateScreen, ДО шапки
+void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected, int txSecs); // на початку UpdateScreen, ДО шапки; txSecs -- секунди екрана TX або -1
+bool efirDrawMicLevel(int barWidth);                      // передача: смуга MIC (0..DISPLAY_SIZE_X); true -- намальовано тут, не в шапці
 bool efirResume(void);                                    // повторне малювання виклику поза UpdateScreen (той самий екран)
 bool efirIsActive(void);                                  // тіло «Ефіру» зараз на екрані (і це поточне меню)
 bool efirCapture(const char *str, displayInformation_t line); // з uiUtilityDisplayInformation(): true -- рядок забрано, не малювати

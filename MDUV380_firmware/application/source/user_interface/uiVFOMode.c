@@ -960,10 +960,10 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 
 	displayClearBuf();
 #if defined(EFIR_ENABLED)
-	efirBegin(EFIR_SCREEN_VFO, ((isTransmitting == false) && (uiDataGlobal.displayChannelSettings == false) &&
+	efirBegin(EFIR_SCREEN_VFO, ((uiDataGlobal.displayChannelSettings == false) &&
 			(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) && (uiDataGlobal.FreqEnter.index == 0) &&
 			(uiVFOModeSweepScanning(true) == false) && (uiVFOModeDualWatchIsScanning() == false)),
-			(selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX));
+			(selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX), (isTransmitting ? txTimeSecs : -1));
 #endif
 	uiUtilityRenderHeader(uiVFOModeDualWatchIsScanning(), uiVFOModeSweepScanning(true),
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)
