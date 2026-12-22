@@ -337,15 +337,6 @@ ifdef APRS_TX_BW_25K
 DEFS += -DAPRS_TX_BW_25K=$(APRS_TX_BW_25K)
 endif
 
-# R10-fix4 (2026-10-11): ОПЦІЙНО апаратний сторож IWDG (~2 с) поверх програмного (TIM7) сторожа «Режиму APRS».
-# ЗА ТИПОВИМ ЗНАЧЕННЯМ ВИМКНЕНО й у CI не вмикається. Причина: запущений IWDG не зупиняється нічим, крім скидання, а
-# вимкнення/сон рації (HAL_PWR_EnterSTANDBYMode) може його не зупинити -- рація б «воскресала» після вимкнення.
-# Корисно лише для лабораторної перевірки зависань із вимкненими перериваннями (PRIMASK), яких TIM7-сторож не бачить.
-# Діє тільки разом з ENABLE_APRS_RX=1 і українською збіркою (APRS_RX).
-ifeq ($(ENABLE_APRS_IWDG),1)
-DEFS += -DAPRS_FAULT_IWDG
-endif
-
 CFLAGS  = $(CPU) $(DEFS) $(INCS) -Os -g3 -ffunction-sections -fdata-sections -Wall -MMD -MP
 LDSCRIPT = STM32F405VGTX_FLASH.ld
 # R63C: ТЕСТОВА збірка -- .rodata ПІСЛЯ блока кодека (див. шапку STM32F405VGTX_FLASH_RODATA_AFTER_CODEC.ld). Без прапорця лінкер-скрипт і .bin ті самі.

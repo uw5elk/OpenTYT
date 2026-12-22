@@ -429,12 +429,6 @@ void aprsFaultKick(void)
 	uint32_t k = BKP(S_KICK);
 
 	BKP(S_KICK) = (k & (KICK_ARMED | KICK_IWDG)) | ((k + 1U) & KICK_CNT);
-#if defined(APRS_FAULT_IWDG)
-	if ((k & KICK_IWDG) != 0U)
-	{
-		IWDG->KR = 0xAAAAU;
-	}
-#endif
 }
 
 void aprsFaultArm(bool on)
@@ -443,13 +437,6 @@ void aprsFaultArm(bool on)
 
 	if (on)
 	{
-#if defined(APRS_FAULT_IWDG)
-		if ((k & KICK_IWDG) == 0U)
-		{
-			iwdgStart(3U, 2000U);   /* LSI/32 ~ 1 кГц, 2000 -> ~2 с (LSI 17..47 кГц -- розкид 1,4..3,8 с) */
-			k |= KICK_IWDG;
-		}
-#endif
 		k |= KICK_ARMED;
 	}
 	else
@@ -579,26 +566,6 @@ void aprsFaultInit(void)
 	BKP(S_TASK) = (uint32_t)xTaskGetCurrentTaskHandle();
 	BKP(S_KICK) = 0U;                        /* після скидання сторож вимкнено (арм -- у головному циклі); IWDG теж скинуто */
 	BKP(S_WSEEN) = 0U;
-
-#if defined(APRS_FAULT_IWDG)
-	if ((RCC->CSR & RCC_CSR_IWDGRSTF) != 0U)
-	{
-		if (aprsFaultKindFromMagic(BKP(S_MAGIC)) == AFLT_KIND_NONE)
-		{
-			/* IWDG скинув без нашого запису: лишився лише останній крок трасування */
-			for (int i = S_PC; i <= S_STK3; i++)
-			{
-				BKP(i) = 0U;
-			}
-			for (int i = 4; i < AFLT_NSTK; i++)   /* R21: кадри 5..7 живуть у регістрах, вільних від трасування (лише user) */
-			{
-				BKP(STKREG(i)) = 0U;
-			}
-			BKP(S_MAGIC) = aprsFaultMagicFromKind(AFLT_KIND_IWDG);
-		}
-	}
-	RCC->CSR |= RCC_CSR_RMVF;                 /* інакше прапорець IWDG лишався б після кожного наступного скидання */
-#endif
 
 	/* TIM7: 10 Гц. Тактування таймера = PCLK1, помноженого на 2, якщо дільник APB1 != 1. */
 	__HAL_RCC_TIM7_CLK_ENABLE();
