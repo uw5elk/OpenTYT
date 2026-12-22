@@ -123,7 +123,7 @@ def test_part_a(incs, cf):
     check(re.search(r"QUICK_MENU_SET_B\b", src) is None and re.search(r"QUICK_MENU_SET_B\b", hdr) is None, "А1: статично -- у коді екрана каналу й заголовку меню нема SET_B")
     check("dual_set_b" not in src and "dual_b_saved" not in src, "А1: поля мови dual_set_b/dual_b_saved у коді не використовуються")
     ul = T.rd(os.path.join(T.LANG, "uiLanguage.h"))
-    check("dual_set_b[LANGUAGE_TEXTS_LENGTH]" in ul and "dual_b_saved[LANGUAGE_TEXTS_LENGTH]" in ul, "А1: поля мови лишено (порядок полів не змінено)")
+    check("dual_set_b[LANGUAGE_TEXTS_LENGTH]" not in ul and "dual_b_saved[LANGUAGE_TEXTS_LENGTH]" not in ul, "А1: невикористані поля мови dual_set_b/dual_b_saved прибрано (CLEAN-6)")
     check("dualQuickMenuApply(void)" in src and "bool setB" not in src, "А1: dualQuickMenuApply без параметра setB")
     if "DUALCH" not in cf:
         check(False, "конфігурація DUALCH є"); return

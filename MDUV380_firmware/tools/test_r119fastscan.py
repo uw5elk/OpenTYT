@@ -391,7 +391,7 @@ check(en.index("RADIO_OPTIONS_MENU_FORCE_10W") < en.index("RADIO_OPTIONS_MENU_SC
       "С6: пункт «Відсів шуму» -- після всіх стокових пунктів (перед лише діагностичними)")
 check(MRO.count("#if defined(ENABLE_FAST_SCAN) && defined(LANGUAGE_BUILD_UKRAINIAN)") == 4, "С7: пункт меню (enum, показ, ►, ◄) -- під FAST_SCAN && українська")
 UL = rd(os.path.join(INC, "user_interface", "languages", "uiLanguage.h"))
-tail = UL[UL.rindex("const char dual_wait"):UL.index("} stringsTable_t;")]
+tail = UL[UL.rindex("const char dual_zone_all"):UL.index("} stringsTable_t;")]   # CLEAN-6: dual_wait прибрано
 check("const char scan_reject[LANGUAGE_TEXTS_LENGTH];" in tail and tail.rstrip().endswith("#endif\n#endif") or tail.rstrip().endswith("#endif"),
       "С8: мовне поле scan_reject -- останнім в українському блоці")
 UA = open(os.path.join(INC, "user_interface", "languages", "ukrainian.h"), "rb").read().decode("cp1251")

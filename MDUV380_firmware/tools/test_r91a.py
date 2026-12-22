@@ -190,7 +190,7 @@ def main():
     check("sql_open_delay_hint" not in re.sub(r"/\*.*?\*/", "", src, flags=re.S) and "uiNotificationShow" not in src.split("OPTIONS_SQL_OPEN_DELAY:")[1].split("break;")[0],
           "menuSoundOptions.c: у пункті «Затр.шуму» нема виклику вікна")
     lang = rd(os.path.join(FW, "application", "include", "user_interface", "languages", "uiLanguage.h"))
-    check(all(("sql_open_delay_hint%d" % i) in lang for i in (1, 2, 3)), "поля sql_open_delay_hint1..3 у stringsTable_t не видалено")
+    check(all(("sql_open_delay_hint%d" % i) not in lang for i in (1, 2, 3)), "невикористані поля sql_open_delay_hint1..3 прибрано зі stringsTable_t (CLEAN-6)")
 
     print("test_r91a: ПРОВАЛІВ: %d (з %d перевірок)" % (len(FAILS), N[0]))
     return 1 if FAILS else 0

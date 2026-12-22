@@ -339,7 +339,6 @@ const stringsTable_t englishLanguage =
 #if defined(ENABLE_CALL_REPLAY)
 .call_replay				= "Call replay", // MaxLen: 16
 .call_replay_empty			= "No recording", // MaxLen: 16
-.call_replay_playing			= "Playing", // MaxLen: 16
 .call_replay_disabled			= "Recording off", // MaxLen: 16
 .call_replay_record			= "RX record", // MaxLen: 16
 .call_replay_mode_last			= "Last call", // MaxLen: 16
@@ -362,9 +361,6 @@ const stringsTable_t englishLanguage =
 #if defined(ENABLE_SQL_OPEN_DELAY)
 .sql_open_delay                            = "Sql delay", // MaxLen: 10 R42
 .sql_open_delay_ms                         = "ms", // MaxLen: 4
-.sql_open_delay_hint1                      = "Cuts the start of", // MaxLen: 16
-.sql_open_delay_hint2                      = "every transmission", // MaxLen: 16
-.sql_open_delay_hint3                      = "by this time", // MaxLen: 16
 #endif
 #if defined(ENABLE_ZONE_RENAME)
 .zone_name                                 = "Zone name", // MaxLen: 16 R42
@@ -420,17 +416,11 @@ const stringsTable_t englishLanguage =
 #if defined(ENABLE_DUAL_CHANNEL)
 // R97: UA-only dual watch strings (mirrors ukrainian.h; never shown in non-UA builds)
 .dual_rx                                 = "Dual watch", // MaxLen: 16
-.dual_set_b                              = "Set as B", // MaxLen: 16
-.dual_title                              = "Dual watch", // MaxLen: 16
-.dual_b_saved                            = "B set", // MaxLen: 16
 .dual_err_no_b                           = "B not set", // MaxLen: 16
 .dual_err_b_gone                         = "B deleted", // MaxLen: 16
-.dual_err_b_is_a                         = "B equals A", // MaxLen: 16
 .dual_on                                 = "Dual watch on", // MaxLen: 16
 .dual_off                                = "Dual watch off", // MaxLen: 16
 .dual_zone_all                           = "Zone: All chan.", // MaxLen: 16
-.dual_rx_on                              = "Receive", // MaxLen: 16
-.dual_wait                               = "Waiting", // MaxLen: 16
 #endif
 #if defined(ENABLE_FAST_SCAN)
 .scan_reject                             = "Scan reject", // MaxLen: 12 (з ":" + .on/.off вкладається в 16) R119

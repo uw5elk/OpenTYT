@@ -340,7 +340,6 @@ const stringsTable_t ukrainianLanguage =
 #if defined(ENABLE_CALL_REPLAY)
 .call_replay                               = "Переслухати", // MaxLen: 16
 .call_replay_empty                         = "Немає запису", // MaxLen: 16
-.call_replay_playing                       = "Відтворення", // MaxLen: 16
 .call_replay_disabled                      = "Запис вимкнено", // MaxLen: 16
 .call_replay_record                        = "Запис RX", // MaxLen: 16
 .call_replay_mode_last                      = "Останній виклик", // MaxLen: 16
@@ -363,9 +362,6 @@ const stringsTable_t ukrainianLanguage =
 #if defined(ENABLE_SQL_OPEN_DELAY)
 .sql_open_delay                            = "Затр.шуму", // MaxLen: 10 (підпис пункту меню; з ":300мс" вкладається в 16) R42
 .sql_open_delay_ms                         = "мс", // MaxLen: 4
-.sql_open_delay_hint1                      = "Зрізає початок", // MaxLen: 14 (підказка при вмиканні, рядок 1)
-.sql_open_delay_hint2                      = "кожної передачі", // MaxLen: 16
-.sql_open_delay_hint3                      = "на цей час", // MaxLen: 16
 #endif
 #if defined(ENABLE_ZONE_RENAME)
 .zone_name                                 = "Назва зони", // MaxLen: 16 (заголовок редактора) R42
@@ -422,17 +418,11 @@ const stringsTable_t ukrainianLanguage =
 #if defined(ENABLE_DUAL_CHANNEL)
 // R97: «Подвійний прийом» (лише ENABLE_DUAL_CHANNEL)
 .dual_rx                                 = "Подв. прийом", // MaxLen: 16 (пункт швидкого меню каналу (значення On/Off: «Подв. прийом:Off» = 16))
-.dual_set_b                              = "Встановити як B", // MaxLen: 16 (пункт швидкого меню каналу (дія))
-.dual_title                              = "Подвійний прийом", // MaxLen: 16 (заголовок на екрані режиму)
-.dual_b_saved                            = "B встановлено", // MaxLen: 16 (сповіщення)
 .dual_err_no_b                           = "B не задано", // MaxLen: 16 (сповіщення: режим не стартує)
 .dual_err_b_gone                         = "Канал B видалено", // MaxLen: 16 (сповіщення: режим не стартує)
-.dual_err_b_is_a                         = "B збігається з A", // MaxLen: 16 (сповіщення: режим не стартує)
 .dual_on                                 = "Подв.прийом вкл", // MaxLen: 16 (сповіщення гарячої клавіші: режим увімкнено)
 .dual_off                                = "Подв.прийом вимк", // MaxLen: 16 (сповіщення гарячої клавіші: режим вимкнено)
 .dual_zone_all                           = "Зона: Всі канали", // MaxLen: 16 (сповіщення: режим вимкнено на B з іншої зони -- відкрито «Всі канали»)
-.dual_rx_on                              = "Прийом на", // MaxLen: 16 (R97-FIX5: нижній рядок екрана режиму)
-.dual_wait                               = "Очікування", // MaxLen: 16 (R97-FIX5: нижній рядок без активності)
 #endif
 #if defined(ENABLE_FAST_SCAN)
 .scan_reject                             = "Відсів шуму", // MaxLen: 12 (з ":" + .on/.off вкладається в 16) R119

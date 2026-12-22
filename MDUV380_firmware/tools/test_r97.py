@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); FW = os.path.dirname(HERE); s
 import check_menu_tables as cmt  # noqa
 APP = os.path.join(FW, "application"); LANG = os.path.join(APP, "include", "user_interface", "languages")
 FAILS = []; N = [0]
-DUAL_FIELDS = ["dual_rx", "dual_set_b", "dual_title", "dual_b_saved", "dual_err_no_b", "dual_err_b_gone", "dual_err_b_is_a", "dual_on", "dual_off", "dual_zone_all", "dual_rx_on", "dual_wait"]
+DUAL_FIELDS = ["dual_rx", "dual_err_no_b", "dual_err_b_gone", "dual_on", "dual_off", "dual_zone_all"]   # CLEAN-6: невикористані dual_set_b/title/b_saved/err_b_is_a/rx_on/wait прибрано
 
 
 def check(c, m):

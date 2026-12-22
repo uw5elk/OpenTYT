@@ -352,7 +352,6 @@ typedef struct
    // канали), тож власний блок, за тим самим патерном, що messages/remote_control вище.
    const char call_replay[LANGUAGE_TEXTS_LENGTH];// назва пункту головного меню й заголовок екрана
    const char call_replay_empty[LANGUAGE_TEXTS_LENGTH];// немає запису (порожній буфер)
-   const char call_replay_playing[LANGUAGE_TEXTS_LENGTH];// стан "відтворюється"
    const char call_replay_disabled[LANGUAGE_TEXTS_LENGTH];// картка "Запис вимкнено" (2026-09-19, задача п.5)
    const char call_replay_record[LANGUAGE_TEXTS_LENGTH];// підпис пункту Options>Sound "Запис RX: Увімк/Вимк"
    const char call_replay_mode_last[LANGUAGE_TEXTS_LENGTH];// режим "Останній виклик" (перейменовано 2026-09-20 із "Останній перехід" -- та сама поведінка, грає остання передача) -- пункт меню й картка старту
@@ -394,9 +393,6 @@ typedef struct
    // Код, що до них звертається, -- під SQL_OPEN_DELAY_ENABLED (settings.h): прапорець + українська збірка.
    const char sql_open_delay[LANGUAGE_TEXTS_LENGTH];
    const char sql_open_delay_ms[LANGUAGE_TEXTS_LENGTH];
-   const char sql_open_delay_hint1[LANGUAGE_TEXTS_LENGTH];
-   const char sql_open_delay_hint2[LANGUAGE_TEXTS_LENGTH];
-   const char sql_open_delay_hint3[LANGUAGE_TEXTS_LENGTH];
 #endif
 #if defined(ENABLE_ZONE_RENAME)
    // R42: перейменування зони зі списку «Зони». Те саме правило розташування: останніми, в українському блоці, лише під ENABLE_ZONE_RENAME.
@@ -457,19 +453,11 @@ typedef struct
 #if defined(ENABLE_DUAL_CHANNEL)
    // R97: «Подвійний прийом» -- ОСТАННІМИ, лише з ENABLE_DUAL_CHANNEL (розкладка решти збірок та сама); код -- під DUAL_CHANNEL_ENABLED
    const char dual_rx[LANGUAGE_TEXTS_LENGTH];
-   const char dual_set_b[LANGUAGE_TEXTS_LENGTH];
-   // R98-FIX1: dual_set_b у коді не використовується (пункт «Встановити як B» прибрано); поле лишено для сталої розкладки
-   const char dual_title[LANGUAGE_TEXTS_LENGTH];   // R98-FIX6 Д1: у коді не використовується; поле лишено -- розкладка мовних файлів не змінюється
-   const char dual_b_saved[LANGUAGE_TEXTS_LENGTH];
-   // R98-FIX1: dual_b_saved теж не використовується (було сповіщення після «Встановити як B»)
    const char dual_err_no_b[LANGUAGE_TEXTS_LENGTH];
    const char dual_err_b_gone[LANGUAGE_TEXTS_LENGTH];
-   const char dual_err_b_is_a[LANGUAGE_TEXTS_LENGTH];   // R97-FIX6: у коді не використовується (A==B дозволено); поле лишено -- розкладка мовних файлів не змінюється
    const char dual_on[LANGUAGE_TEXTS_LENGTH];    // R97-FIX2: сповіщення гарячої клавіші (довге ▼)
    const char dual_off[LANGUAGE_TEXTS_LENGTH];
    const char dual_zone_all[LANGUAGE_TEXTS_LENGTH];   // R97-FIX3: сповіщення -- режим вимкнено на B з іншої зони, відкрито «Всі канали»
-   const char dual_rx_on[LANGUAGE_TEXTS_LENGTH];     // R97-FIX5: у коді не використовується з R97-FIX6 (нижній рядок прибрано); поле лишено
-   const char dual_wait[LANGUAGE_TEXTS_LENGTH];      // R97-FIX5: у коді не використовується з R97-FIX6 (нижній рядок прибрано); поле лишено
 #endif
 #if defined(ENABLE_FAST_SCAN)
    // R119-FASTSCAN: пункт «Відсів шуму» в «Опціях рації» (scanreject). ОСТАННІМ полем українського блоку; код -- під
