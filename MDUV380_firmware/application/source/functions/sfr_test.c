@@ -10,6 +10,7 @@
 #include "main.h"
 #include "functions/ticks.h"
 #include "functions/trx.h"
+#include "hardware/radioHardwareInterface.h"
 #include "functions/settings.h"
 #include "functions/codeplug.h"
 #include "user_interface/uiGlobals.h"
@@ -38,7 +39,8 @@ static uint32_t s_txCallIdx;          // SFRTX: викликів рації Б �
 static uint8_t  s_callGroup;          // RXPARITY: група поточного виклику (0 -- 1-й, 3-й ..., 1 -- 2-й, 4-й ...)
 static volatile bool s_userMode;      // SFR-UI: повтор увімкнено з меню (не тестом по USB) -- без строку дії й без межі 250 мВт
 static volatile bool s_userSuspended; // SFR-UI: власна передача (PTT, маяк, ...) -- повтор і всі гачки тесту відступили, як без SFR
-static volatile bool s_userGateOk;    // SFR-UI: sfrUserRepeatAllowed(), пораховано в головному циклі (sfrUserTick) -- переривання лише читає
+static volatile bool s_userGateOk;
+static bool          s_userDacReady;  // SFR-UI: ЦАП потужності пораховано для поточної частоти/потужності (sfrUserTick)    // SFR-UI: sfrUserRepeatAllowed(), пораховано в головному циклі (sfrUserTick) -- переривання лише читає
 
 void sfrTestReset(void)
 {
@@ -98,6 +100,7 @@ SFR_TEST_FAR void sfrUserSet(bool on)
 		sfrTestConfigure(false, SFR_PROBE_NONE, 0, 1, 0, 0);
 	}
 	s_userSuspended = false;
+	s_userDacReady = false;
 }
 
 SFR_TEST_FAR bool sfrUserIsOn(void)
@@ -149,6 +152,31 @@ SFR_TEST_FAR bool sfrUserRepeatAllowed(void)
 // Головний цикл (applicationMain.c): перерахувати дозвіл повтору. Не з переривання: dmrRctlIsInhibited() першого разу читає флеш.
 SFR_TEST_FAR void sfrUserTick(void)
 {
+	static bool booted = false;
+
+	if (booted == false)
+	{
+		// Перший прохід головного циклу (налаштування вже прочитано, переривання налаштовано): відновити збережений стан SFR
+		booted = true;
+#if defined(STM32F405xx)
+		if (settingsIsOptionBitSet(BIT_SFR_ENABLED))
+		{
+			sfrUserSet(true);
+		}
+#endif
+	}
+
+	if (s_userMode && (s_userSuspended == false) && (trxTransmissionEnabled == false) && (trxIsTransmitting == false) &&
+			((s_userDacReady == false) || (currentRadioDevice->lastSetTxFrequency != currentRadioDevice->currentTxFrequency) ||
+			 (currentRadioDevice->lastSetTxPowerLevel != currentRadioDevice->txPowerLevel)))
+	{
+		// Розбір 22.12: повтор працював лише після першого PTT -- ЦАП потужності (txDACDrivePower) і діапазон PA рахує лише trxSetTX().
+		// До першої передачі після вмикання (і після зміни каналу чи потужності) пакети повтору йшли з нульовим або старим ЦАП.
+		// Тепер рахуємо самі -- так само, як trxSetTX(), без передачі.
+		trxConfigurePA_DAC_ForFrequencyBand();
+		s_userDacReady = true;
+	}
+
 	if (s_userSuspended && (trxTransmissionEnabled == false) && (trxIsTransmitting == false) && (trxIsTransmittingDMR == false))
 	{
 		// Власна передача скінчилась -- повтор знову чергує

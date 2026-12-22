@@ -170,6 +170,13 @@ MME_FAR menuStatus_t menuSfr(uiEvent_t *ev, bool isFirstRun)
 			{
 				sfrUserSet(s_sfrOn);
 			}
+#if defined(STM32F405xx)
+			if (settingsIsOptionBitSet(BIT_SFR_ENABLED) != s_sfrOn)
+			{
+				settingsSetOptionBit(BIT_SFR_ENABLED, s_sfrOn);   // 22.12: стан зберігається між вмиканнями рації
+				settingsSaveIfNeeded(true);
+			}
+#endif
 			menuSystemPopPreviousMenu();
 			break;
 		case 3:

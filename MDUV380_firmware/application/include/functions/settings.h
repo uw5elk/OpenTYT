@@ -148,6 +148,11 @@ typedef enum
 	BIT_SCAN_ON_BOOT_ENABLED        = (SETTINGS_BITS_BANK_0 | (1 << 7)),
 #if !defined(STM32F405xx)
 	BIT_POWEROFF_SUSPEND            = (SETTINGS_BITS_BANK_0 | (1 << 8)),
+#else
+	// SFR-UI (2026-12-22): «SFR ретранслятор» увімкнено (зберігається між вмиканнями). На STM32F405 (MD-UV380/390) біт 8 вільний:
+	// BIT_POWEROFF_SUSPEND тут не визначено, жоден код біт не читає й не пише, settingsRestoreDefaultSettings() його обнуляє (типово Off).
+	// Читається лише в збірці з SFR_TEST (functions/sfr_test.c, menuMainExtra.c).
+	BIT_SFR_ENABLED                 = (SETTINGS_BITS_BANK_0 | (1 << 8)),
 #endif
 	BIT_SATELLITE_MANUAL_AUTO       = (SETTINGS_BITS_BANK_0 | (1 << 9)),
 	// (2026-09-19) Розглядалось під "Переслухати" (перейменування BIT_UNUSED_1, той самий
