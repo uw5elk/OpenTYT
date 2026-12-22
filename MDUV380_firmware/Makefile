@@ -112,26 +112,10 @@ ifeq ($(ENABLE_KEY_INJECTION),1)
 DEFS += -DENABLE_KEY_INJECTION
 endif
 
-# Dev-only: swept-RSSI receiver driven over USB (tools/sweep.py). NOT an SDR --
-# the AT1846S has no IQ output, only an RSSI register. Never enable in a release
-# build. Independent of ENABLE_AES / ENABLE_DMR_DATA / ENABLE_KEY_INJECTION.
-ifeq ($(ENABLE_SPECTRUM),1)
-DEFS += -DENABLE_SPECTRUM
-endif
-
-# Dev-only: DWT scan-step profiler (CPS 0xA9, tools/scanprof.py). Costs 544 bytes of RAM
-# for the slot table, which is a lot on a target with under 2 KB spare, so it is separate
-# from ENABLE_SPECTRUM -- the sweep tooling is worth keeping when the profiler is not.
-# Requires ENABLE_SPECTRUM: the implementation lives in spectrum.c.
-ifeq ($(ENABLE_SCAN_PROFILER),1)
-DEFS += -DENABLE_SCAN_PROFILER
-endif
-
 # Faster ANALOG scanning: adds sub-30 ms steps (20/15/10/6 ms) to the existing
 # "Scan dwell time" setting, selectable on the radio and via CHIRP. Digital scanning is
-# unchanged (it takes the larger of this and its own DMR timeslot minimum). Unlike
-# ENABLE_SPECTRUM this is a user-facing feature flag, not a dev one -- but it is still a
-# flag so that a build without it is not changed by it (the default build is the fork's base image, not stock OpenGD77).
+# unchanged (it takes the larger of this and its own DMR timeslot minimum). It is a user-facing
+# feature flag, so that a build without it is not changed by it (the default build is the fork's base image, not stock OpenGD77).
 ifeq ($(ENABLE_FAST_SCAN),1)
 DEFS += -DENABLE_FAST_SCAN
 endif

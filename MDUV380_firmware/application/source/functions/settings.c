@@ -35,9 +35,6 @@
 #include "user_interface/uiLocalisation.h"
 #include "functions/ticks.h"
 #include "functions/rxPowerSaving.h"
-#if defined(ENABLE_SPECTRUM)
-#include "functions/spectrum.h"   /* spectrumScanAnalogDwellMs (split-dwell experiment) */
-#endif
 #if defined(HAS_GPS)
 #include "interfaces/gps.h"
 #endif
@@ -641,22 +638,6 @@ void settingsSaveIfNeeded(bool immediately)
 
 int settingsGetScanStepTimeMilliseconds(void)
 {
-#if defined(ENABLE_SPECTRUM)
-	// DEV experiment: the scan step time is floored at TIMESLOT_DURATION (30 ms) because
-	// a DIGITAL step has to sit through a DMR timeslot to catch a burst. An ANALOG step
-	// has no such constraint -- measured on this radio, a latching retune needs ~2.6 ms
-	// before a carrier is detectable and ~4.7 ms before the level is accurate.
-	//
-	// Overriding here rather than at the call sites is deliberate: every scan path (VFO
-	// and channel mode, and the scan tick that recomputes the dwell on every step) derives
-	// its dwell from this one function, so patching the individual sites left the tick
-	// free to put the 30 ms back. The digital paths compare this value against their own
-	// DMR minimums and take the larger, so they are unaffected by a smaller value here.
-	if ((spectrumScanAnalogDwellMs != 0) && (trxGetMode() != RADIO_MODE_DIGITAL))
-	{
-		return spectrumScanAnalogDwellMs;
-	}
-#endif
 #if defined(ENABLE_FAST_SCAN)
 	if (nonVolatileSettings.scanStepTime > SCAN_STEP_TIME_MAX_INDEX)
 	{

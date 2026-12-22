@@ -36,7 +36,6 @@
 #if defined(APRS_RX)
 #include "functions/aprs_mode.h"   // R18 Д5: aprsModeBeaconHotkey()/aprsModeBeaconOnceBusy()
 #endif
-#include "functions/spectrum.h"   /* SCANPROF_*: dev-only scan-step profiler, no-ops otherwise */
 #include "functions/scanreject.h" /* the fast reject; compiles to nothing in a stock build */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
@@ -154,10 +153,7 @@ static const int VFO_SWEEP_STEP_TIME  = 25;// 25ms
 #define VFO_SWEEP_WIDE_STEP_TIME  6
 #endif
 
-#if defined(ENABLE_SPECTRUM)
-// Розробницька збірка: відсів керується лише scanRejectTicks (CPS), як до R119.
-#define SCAN_REJECT_ACTIVE()  (scanRejectTicks != 0)
-#elif defined(ENABLE_FAST_SCAN)
+#if   defined(ENABLE_FAST_SCAN)
 // R119-FASTSCAN: «Відсів шуму» (scanreject) -- лише якщо увімкнено в «Опціях рації» (BIT_SCAN_REJECT, типово 0 = вимкнено):
 // без нього звичайний аналоговий скан VFO поводиться так само, як без прапорця (і rssi_ct_u не чіпається).
 #define SCAN_REJECT_ACTIVE()  ((scanRejectTicks != 0) && settingsIsOptionBitSet(BIT_SCAN_REJECT))
@@ -170,25 +166,9 @@ static int vfoSweepStepTime(void);
 #define VFO_SWEEP_STEP_TIME_BASE  VFO_SWEEP_STEP_TIME
 #endif
 
-#if defined(ENABLE_SPECTRUM)
-// DEV: let the sweep step time be overridden at runtime so 25 ms and a faster value can
-// be compared on one image. 160 samples x 25 ms = a 4.0 s sweep; the measured settle
-// requirement is ~4.4 ms. See spectrum.h (included unconditionally at the top of this
-// file, for the SCANPROF_* profiler macros).
-#define VFO_SWEEP_STEP_TIME_ACTIVE \
-	((spectrumSweepStepTimeMs != 0) ? (int)spectrumSweepStepTimeMs : VFO_SWEEP_STEP_TIME_BASE)
-#else
 #define VFO_SWEEP_STEP_TIME_ACTIVE  VFO_SWEEP_STEP_TIME_BASE
-#endif
 
-#if defined(ENABLE_SPECTRUM)
-// DEV: sweep the settling interval at runtime instead of reflashing per candidate.
-// See spectrum.h. 0 = the stock SCAN_FREQ_CHANGE_SETTLING_INTERVAL.
-#define SCAN_SETTLING_INTERVAL_ACTIVE \
-	((spectrumScanSettleTicks != 0) ? (int)spectrumScanSettleTicks : SCAN_FREQ_CHANGE_SETTLING_INTERVAL)
-#else
 #define SCAN_SETTLING_INTERVAL_ACTIVE  SCAN_FREQ_CHANGE_SETTLING_INTERVAL
-#endif
 
 #if defined(ENABLE_FAST_SCAN)
 // MEASURED on an MD-UV390 (DWT cycle counter, CPS 0xA9): one full VFO screen redraw costs
@@ -915,9 +895,7 @@ menuStatus_t uiVFOMode(uiEvent_t *ev, bool isFirstRun)
 		{
 			if (screenOperationMode[nonVolatileSettings.currentVFONumber] != VFO_SCREEN_OPERATION_SWEEP)
 			{
-				SCANPROF_START(tScan);
 				scanning();
-				SCANPROF_END(SCANPROF_SCANNING, tScan);
 			}
 			else
 			{
@@ -1347,7 +1325,7 @@ void uiVFOModeStopScanning(void)
 	vfoSweepSkip = 0;
 #endif
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 	/* Put the RSSI filter back, whichever of the scan or the sweep set it.
 	 *
 	 * Unconditional on purpose: this is the single exit for both, and the conditions that
@@ -2430,16 +2408,6 @@ static void handleEvent(uiEvent_t *ev)
 						setCurrentFreqToScanLimits();
 						if (uiDataGlobal.Scan.active == false)
 						{
-#if defined(ENABLE_SPECTRUM)
-							// Re-derive the step time here, not only in scanInit(). This is
-							// the path taken on every long press after the first (once the
-							// VFO scan screen is already up), and it computed dwellTime from
-							// a Scan.stepTimeMilliseconds latched by the last scanInit() --
-							// so any change to the scan step time since then was silently
-							// ignored. Guarded so the default build stays unchanged, but this looks
-							// like a real upstream bug worth fixing there too.
-							uiDataGlobal.Scan.stepTimeMilliseconds = settingsGetScanStepTimeMilliseconds();
-#endif
 							// User maybe has change the mode, update.
 							// In DIGITAL mode, we need at least 120ms to see the HR-C6000 to start the TS ISR.
 							if (trxGetMode() == RADIO_MODE_DIGITAL)
@@ -3090,9 +3058,7 @@ static void handleUpKey(uiEvent_t *ev)
 			}
 			else
 			{
-				SCANPROF_START(tStep);
 				stepFrequency(VFO_FREQ_STEP_TABLE[(currentChannelData->VFOflag5 >> 4)] * uiDataGlobal.Scan.direction);
-				SCANPROF_END(SCANPROF_STEPFREQ, tStep);
 
 				uiDataGlobal.Scan.timer.timeout = 500;
 				uiDataGlobal.Scan.state = SCAN_STATE_SCANNING;
@@ -3102,9 +3068,7 @@ static void handleUpKey(uiEvent_t *ev)
 				{
 					ticksTimerStart(&vfoScanDisplayTimer, VFO_SCAN_DISPLAY_INTERVAL_MS);
 #endif
-					SCANPROF_START(tDraw);
 					uiVFOModeUpdateScreen(0);
-					SCANPROF_END(SCANPROF_UPDSCREEN, tDraw);
 #if defined(ENABLE_FAST_SCAN)
 				}
 				else
@@ -5039,9 +5003,7 @@ static void stepFrequency(int increment)
 		currentChannelData->rxFreq = newRxFreq;
 
 		{
-			SCANPROF_START(tTrx);
 			trxSetFrequency(currentChannelData->rxFreq, currentChannelData->txFreq, (((currentChannelData->chMode == RADIO_MODE_DIGITAL) && codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO)) ? DMR_MODE_DMO : DMR_MODE_AUTO));
-			SCANPROF_END(SCANPROF_TRXSETFREQ, tTrx);
 		}
 
 		if (screenOperationMode[nonVolatileSettings.currentVFONumber] != VFO_SCREEN_OPERATION_SWEEP)
@@ -6157,75 +6119,6 @@ uint8_t uiVFOModeSweepDwellPasses(void)
 }
 #endif
 
-/* Needs BOTH flags: the modes it drives are ENABLE_FAST_SCAN state, so an
- * ENABLE_SPECTRUM-only build (which build_spec.sh makes) would not compile without this.
- * Caught by building that configuration, not by reading -- the two dev flags are usually
- * set together and the broken combination is the one nobody exercises. */
-#if defined(ENABLE_SPECTRUM) && defined(ENABLE_FAST_SCAN)
-/* DEV: drive the two new sweep modes from the host (CPS 0xB1).
- *
- * Not a convenience. The wide span is selected with SK2 + UP, and SK2 is a BUTTON --
- * the keypad injector queues KEYS, and BUTTONCHECK_DOWN() reads the button state, so on
- * the dead-panel guinea-pig there is otherwise no way to reach this control at all and
- * the feature could only ever be verified by eye on the other radio. Compiles to nothing
- * in a release build. */
-void uiVFOModeSweepSetModes(bool wide, bool autoScroll, uint8_t stepIndex, bool persist,
-		uint8_t dwellPasses)
-{
-	if ((dwellPasses >= 1) && (dwellPasses <= 32))
-	{
-		vfoSweepDwellPasses = dwellPasses;
-		vfoSweepPassesDone = 0;
-	}
-
-	/* ★ Does NOT write the settings unless asked to, and that is not a detail.
-	 *
-	 * The stored word packs sweepStepSizeIndex, and that variable is only loaded from
-	 * settings when the sweep is ENTERED. Rebuilding the word from it at any other moment
-	 * persists a zero over whatever the user had chosen. This function is callable from
-	 * the host at any time, and the first version did exactly that: one call made outside
-	 * the sweep silently reset a stored span index of 6 to 0. The real UI paths cannot hit
-	 * this -- both are reachable only while sweeping -- so the hazard belongs to the host
-	 * hook alone, and it is fixed here rather than by remembering not to call it wrong. */
-	if (stepIndex <= 6)
-	{
-		uiDataGlobal.Scan.sweepStepSizeIndex = stepIndex;
-	}
-
-	if (wide != vfoSweepWide)
-	{
-		vfoSweepWide = wide;
-		vfoSweepRangeActive = false;   // R125: широкий і «Від–До» -- взаємовиключні
-		vfoSweepRangeN = 1;
-
-		// Same invalidation the SK2 path does: every bin covers a different frequency now.
-		memset(vfoSweepSamples, 0x00, sizeof(vfoSweepSamples));
-		memset(vfoSweepHold, 0x00, sizeof(vfoSweepHold));
-		vfoSweepShownPeakLevel = 0;
-		vfoSweepShownPeakIndex = -1;
-		vfoSweepPeakLevel = 0;
-		vfoSweepPeakIndex = -1;
-		vfoSweepSubIndex = 0;
-		vfoSweepColumnPeak = 0;
-		vfoSweepAutoPrimed = false;
-		uiDataGlobal.Scan.sweepSampleIndex = 0;
-	}
-
-	vfoSweepAutoScroll = autoScroll;
-
-	if (persist)
-	{
-		settingsSet(nonVolatileSettings.vfoSweepSettings,
-				VFO_SWEEP_SETTINGS_WORD(uiDataGlobal.Scan.sweepStepSizeIndex,
-						vfoSweepRssiNoiseFloor, vfoSweepGain));
-	}
-}
-
-bool uiVFOModeSweepIsWide(void)
-{
-	return vfoSweepWide;
-}
-#endif
 
 bool uiVFOModeFrequencyScanningIsActiveAndEnabled(uint32_t *lowFreq, uint32_t *highFreq)
 {
@@ -6809,7 +6702,7 @@ static void scanInit(void)
 	{
 		uiDataGlobal.Scan.dwellTime = uiDataGlobal.Scan.stepTimeMilliseconds;
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 		/* Sharpen the RSSI filter for the fast reject's early sample -- see
 		 * SCAN_REJECT_RSSI_COUNT. Restored by uiVFOModeStopScanning().
 		 *
@@ -6872,7 +6765,7 @@ static void scanning(void)
 	static bool scanPaused = false;
 #endif
 	static bool voicePromptsAnnounced = true;
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 	static bool rejectDone = false;
 #endif
 
@@ -6883,7 +6776,7 @@ static void scanning(void)
 		return;
 	}
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 	/* The fast reject (see scanreject.h). RSSI is readable ~2.5 ms after a retune while
 	 * `trxRxNoise < squelch` needs ~10-15 ms, and the expensive thing a scanner does is
 	 * prove a step EMPTY. So spend one 140 us RSSI read early: if the level has not
@@ -7073,10 +6966,8 @@ static void scanning(void)
 		 * i.e. the thing that measures dwell + 18 ms -- and STEP_TOTAL is the work done
 		 * inside the boundary itself. Whatever STEP_PERIOD has that STEP_TOTAL does not
 		 * is being spent in the dwell loop, not here. */
-		SCANPROF_PERIOD(SCANPROF_STEP_PERIOD);
-		SCANPROF_START(tStepTotal);
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 		/* A new step begins here, so the fast reject gets one test again. Counted here
 		 * rather than at the reject point, so the total includes the steps that were
 		 * never eligible -- otherwise the reject fraction is measured against its own
@@ -7158,9 +7049,7 @@ static void scanning(void)
 			{
 				if(currentChannelData->rxFreq + fStep <= nonVolatileSettings.vfoScanHigh[nonVolatileSettings.currentVFONumber])
 				{
-					SCANPROF_START(tUp);
 					handleUpKey(&tmpEvent);
-					SCANPROF_END(SCANPROF_HANDLEUP, tUp);
 				}
 				else
 				{
@@ -7176,9 +7065,7 @@ static void scanning(void)
 			{
 				if(currentChannelData->rxFreq + fStep >= nonVolatileSettings.vfoScanLow[nonVolatileSettings.currentVFONumber])
 				{
-					SCANPROF_START(tUp);
 					handleUpKey(&tmpEvent);
-					SCANPROF_END(SCANPROF_HANDLEUP, tUp);
 				}
 				else
 				{
@@ -7219,7 +7106,6 @@ static void scanning(void)
 			}
 		}
 
-		SCANPROF_END(SCANPROF_STEP_TOTAL, tStepTotal);
 	}
 }
 

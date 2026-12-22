@@ -308,7 +308,7 @@ void AT1846sSetMode(int mode)
 	}
 }
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 /* The value the init table actually programs, and the value radioSetRssiCountDefault()
  * restores, are the same number written in two places. Tie them together here: nothing
  * else writes 0x5A, so if the table changes and this does not, every scan would "restore"

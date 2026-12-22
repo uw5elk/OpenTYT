@@ -61,7 +61,7 @@ void AT1846sToneDevRestore(uint16_t dev);
 void AT1846sBandwidthCacheInvalidate(void);
 #endif
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 /* Register 0x5A is a power-of-two averager, one field per detection quantity. Bits
  * [11:9] are rssi_ct_u, which sets the tracking bandwidth of the RSSI byte in 0x1B to
  * MEASURED 1145 / 2^ct Hz -- the init table's 3 gives 144 Hz.

@@ -2,15 +2,13 @@
  * scanreject.c — see scanreject.h.
  *
  * Deliberately pure arithmetic: no I2C, no timing, no hardware. The caller supplies the
- * RSSI reading it has already taken, which is what lets this compile under either
- * ENABLE_FAST_SCAN (the shipped feature) or ENABLE_SPECTRUM (the dev tooling that
- * measured it) without dragging the spectrum module in behind it.
+ * RSSI reading it has already taken. Used by ENABLE_FAST_SCAN.
  *
- * Compiles to nothing with neither flag, so the default build stays unchanged.
+ * Compiles to nothing without the flag, so the default build stays unchanged.
  */
 #include "functions/scanreject.h"
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 
 uint16_t scanRejectTicks = SCAN_REJECT_DEFAULT_TICKS;
 uint8_t  scanRejectMargin = SCAN_REJECT_DEFAULT_MARGIN;
@@ -99,4 +97,4 @@ bool scanRejectStep(uint8_t rssi)
 	return (lifted == false);
 }
 
-#endif /* ENABLE_FAST_SCAN || ENABLE_SPECTRUM */
+#endif /* ENABLE_FAST_SCAN */

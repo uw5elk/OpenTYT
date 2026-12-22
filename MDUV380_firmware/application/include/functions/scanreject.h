@@ -43,7 +43,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#if defined(ENABLE_FAST_SCAN) || defined(ENABLE_SPECTRUM)
+#if defined(ENABLE_FAST_SCAN)
 
 /* Main-loop ticks (~1 ms) after a step begins at which to take the reject sample.
  * 0 disables the whole thing and scanning is exactly stock. 3 is the measured default:
@@ -101,6 +101,6 @@ void scanRejectCountStep(void);
 uint8_t scanRejectFloor(void);
 void scanRejectReset(void);
 
-#endif /* ENABLE_FAST_SCAN || ENABLE_SPECTRUM */
+#endif /* ENABLE_FAST_SCAN */
 
 #endif /* _OPENGD77_SCANREJECT_H_ */

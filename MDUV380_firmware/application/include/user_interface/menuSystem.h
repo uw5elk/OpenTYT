@@ -243,14 +243,6 @@ uint8_t uiVFOModeSweepDwellPasses(void);
 /* R120-SPECTRUM: PTT під час прослуховування в спектрі -- VFO на цю частоту (перед uiVFOModeStopScanning). */
 void uiVFOModeSweepAdoptListenFreq(void);
 #endif
-#if defined(ENABLE_SPECTRUM) && defined(ENABLE_FAST_SCAN)
-/* DEV only, CPS 0xB1 -- the wide span is behind SK2, which is a button and therefore
- * unreachable from the keypad injector. See the definition. Both flags: the modes it
- * drives only exist under ENABLE_FAST_SCAN. */
-void uiVFOModeSweepSetModes(bool wide, bool autoScroll, uint8_t stepIndex, bool persist,
-		uint8_t dwellPasses);
-bool uiVFOModeSweepIsWide(void);
-#endif
 void uiVFOSweepScanModePause(bool pause, bool forceDigitalOnPause);
 bool uiVFOModeFrequencyScanningIsActiveAndEnabled(uint32_t *lowFreq, uint32_t *highFreq);
 void uiChannelModeStopScanning(void);

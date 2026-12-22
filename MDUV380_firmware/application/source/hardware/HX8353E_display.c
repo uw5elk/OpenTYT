@@ -38,7 +38,6 @@
 #include <hardware/HX8353E_charset.h>
 #endif
 #include "functions/settings.h"
-#include "functions/spectrum.h"   /* SCANPROF_*: dev-only scan-step profiler, no-ops otherwise */
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/menuSystem.h"
 #include "utils.h"
@@ -1284,7 +1283,6 @@ static void dmaCompleteCallback(DMA_HandleTypeDef *hdma)
 void displayRenderRows(int16_t startRow, int16_t endRow)
 {
 	GPIO_InitTypeDef GPIO_InitStruct = {0};
-	SCANPROF_START(tRender);
 
 	// GD77 display controller has 8 lines per row.
 	startRow *= 8;
@@ -1342,7 +1340,6 @@ void displayRenderRows(int16_t startRow, int16_t endRow)
 
 	*((volatile uint8_t*) LCD_FSMC_ADDR_DATA) = 0;// write 0 to the display pins , to pull them all low, so keyboard reads don't need to
 
-	SCANPROF_END(SCANPROF_DISPRENDER, tRender);
 }
 
 #if defined(ENABLE_FAST_SCAN)
@@ -1375,7 +1372,6 @@ void displayRenderColumns(int16_t startCol, int16_t endCol, int16_t startRow, in
 {
 	GPIO_InitTypeDef GPIO_InitStruct = {0};
 	int16_t nCols, y0, y1, nRows;
-	SCANPROF_START(tRender);
 
 	if (startCol < 0)
 	{
@@ -1449,7 +1445,6 @@ void displayRenderColumns(int16_t startCol, int16_t endCol, int16_t startRow, in
 
 	*((volatile uint8_t*) LCD_FSMC_ADDR_DATA) = 0;// write 0 to the display pins , to pull them all low, so keyboard reads don't need to
 
-	SCANPROF_END(SCANPROF_DISPRENDER, tRender);
 }
 #endif // ENABLE_FAST_SCAN
 

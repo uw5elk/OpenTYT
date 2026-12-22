@@ -34,7 +34,6 @@
 #include "functions/settings.h"
 #include "functions/trx.h"
 #include "functions/rxPowerSaving.h"
-#include "functions/spectrum.h"   /* SCANPROF_*: dev-only scan-step profiler, no-ops otherwise */
 #include "functions/aprs.h"
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
@@ -74,21 +73,7 @@ const frequencyHardwareBand_t RADIO_HARDWARE_FREQUENCY_BANDS[RADIO_BANDS_TOTAL_N
 													{
 														.calIQTableMinFreq = 13600000,
 														.calPowerTableMinFreq = 13500000,
-#if defined(ENABLE_SPECTRUM)
-														/* DEV ONLY -- gate-2 experiment: how low does this radio
-														 * ACTUALLY tune? Airband voice is 118-137 MHz; the chip is
-														 * specified to 134 and the front end built for 136-174, and
-														 * nobody ever derived the stock 127.0 from a datasheet.
-														 * Lowering this only makes trxGetBandFromFrequency() accept
-														 * the frequency -- it says nothing about whether the PLL
-														 * locks there, which is the thing being measured.
-														 * Calibration below 136 MHz extrapolates (index is CLAMPed
-														 * to 0, result to 0..4095) so it cannot crash, but every
-														 * level it produces down there is meaningless. */
-														.minFreq=10500000,
-#else
 														.minFreq=12700000,
-#endif
 														.maxFreq=17800000
 													},// VHF
 #if !(defined(PLATFORM_MD9600) || defined(PLATFORM_MD380))
@@ -447,41 +432,10 @@ bool trxCarrierDetected(RadioDevice_t deviceId)
 			squelch = TRX_SQUELCH_MAX - ((nonVolatileSettings.squelchDefaults[radioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]] - 1) * TRX_SQUELCH_INC);
 			break;
 	}
-#if defined(ENABLE_SPECTRUM)
-	/* DEV: let the bench swap the decision rule at runtime -- see spectrum.h. Stock
-	 * behaviour when the mode is 0, and the whole block vanishes in a release build. */
-	if (spectrumScanDetectMode != SPECTRUM_DETECT_STOCK)
-	{
-		return spectrumScanCarrierDetected(radioDevice->trxRxSignal,
-				radioDevice->trxRxNoise, squelch);
-	}
-#endif
 
 	return (radioDevice->trxRxNoise < squelch);
 }
 
-#if defined(ENABLE_SPECTRUM)
-/* DEV: the number the scanner actually compares against (CPS 0xAC).
- *
- * Every detection experiment on this radio turns on `trxRxNoise < squelch`, and the
- * threshold depends on the channel's squelch override, the per-band default and the
- * user's settings -- so a host tool that assumes a value is measuring against a
- * threshold the radio is not using. Reads the same two places trxCarrierDetected() does,
- * deliberately by calling into the same file rather than by having the host chase
- * struct offsets in RAM.
- *
- * Compiles to nothing in a stock build. */
-uint8_t trxGetAnalogSquelchThreshold(void)
-{
-	if (currentChannelData->sql != 0)
-	{
-		return TRX_SQUELCH_MAX - ((currentChannelData->sql - 1) * TRX_SQUELCH_INC);
-	}
-
-	return TRX_SQUELCH_MAX - ((nonVolatileSettings.squelchDefaults[
-			currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]] - 1) * TRX_SQUELCH_INC);
-}
-#endif
 
 bool trxCheckDigitalSquelch(RadioDevice_t deviceId)
 {
@@ -1123,23 +1077,19 @@ void trxCalcBandAndFrequencyOffset(CalibrationBand_t *calibrationBand, uint32_t 
 
 static void trxUpdateC6000Calibration(void)
 {
-	SCANPROF_START(tC6000Cal);
 	int8_t cal = calibrationGetMod2Offset(currentRadioDevice->trxCurrentBand[trxTransmissionEnabled ? TRX_TX_FREQ_BAND : TRX_RX_FREQ_BAND]);
 	SPI0WritePageRegByte(0x04, 0x47, cal);			// Set the reference tuning offset
 	SPI0WritePageRegByte(0x04, 0x48, ((cal < 0) ? 0x03 : 0x00));
 	SPI0WritePageRegByte(0x04, 0x04, cal);									//Set MOD 2 Offset (Cal Value)
-	SCANPROF_END(SCANPROF_C6000CAL, tC6000Cal);
 }
 
 static void trxUpdateRadioCalibration(void)
 {
-	SCANPROF_START(tRadioCal);
 	analogIGain = calibrationGetAnalogIGainForFrequency(currentRadioDevice->currentTxFrequency);
 	analogQGain = calibrationGetAnalogQGainForFrequency(currentRadioDevice->currentTxFrequency);
 	digitalIGain = calibrationGetDigitalIGainForFrequency(currentRadioDevice->currentTxFrequency);
 	digitalQGain = calibrationGetDigitalQGainForFrequency(currentRadioDevice->currentTxFrequency);
 	Mod2Offset = calibrationGetMod2Offset(currentRadioDevice->trxCurrentBand[trxTransmissionEnabled ? TRX_TX_FREQ_BAND : TRX_RX_FREQ_BAND]);
-	SCANPROF_END(SCANPROF_RADIOCAL, tRadioCal);
 }
 
 void trxSetDMRColourCode(uint8_t colourCode)

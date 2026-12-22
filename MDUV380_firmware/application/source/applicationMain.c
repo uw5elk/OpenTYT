@@ -88,9 +88,6 @@
 #define AES_STR_WRONG_KEY   "Other key: %u"
 #endif
 #endif
-/* Unconditional: the header compiles to nothing without ENABLE_SPECTRUM apart from the
- * no-op SCANPROF_* macros, which the main loop uses whether or not the flag is set. */
-#include "functions/spectrum.h"   /* spectrumTick(), SCANPROF_* profiler macros */
 
 #if defined(USING_EXTERNAL_DEBUGGER)
 #include "SeggerRTT/RTT/SEGGER_RTT.h"
@@ -681,8 +678,6 @@ void applicationMainTask(void)
 		/* LOOP_PERIOD is the real iteration rate; LOOP_BODY is the same thing minus the
 		 * pad below. The scan dwell counts iterations, not milliseconds, so if the body
 		 * ever exceeds 1 ms the dwell silently stretches -- these two say whether it does. */
-		SCANPROF_PERIOD(SCANPROF_LOOP_PERIOD);
-		SCANPROF_START(tLoopBody);
 
 		mainIsRunning = true;
 		keyOrButtonChanged = false;
@@ -739,11 +734,6 @@ void applicationMainTask(void)
 		}
 #endif
 
-#if defined(ENABLE_SPECTRUM)
-		// DEV: a sweep session parks the radio off its channel, so close it if the host
-		// that opened it has stopped asking for sweeps.
-		spectrumTick();
-#endif
 
 		// Clear PTT button event when TX Inhibit is turned on.
 		if (settingsIsOptionBitSet(BIT_TX_INHIBIT) && (buttons & BUTTON_PTT))
@@ -1696,7 +1686,6 @@ void applicationMainTask(void)
 		}
 
 		{
-			SCANPROF_START(tMenuTick);
 #if defined(ENABLE_DMR_DATA) && defined(ENABLE_AES)
 			// У сні (RCTL Disable) звичайний UI не малюємо -- екран лишається погашеним.
 			// dmrRctlTick() нижче все одно виконується й прийме Enable, щоб розбудити.
@@ -1705,7 +1694,6 @@ void applicationMainTask(void)
 			{
 				menuSystemCallCurrentMenuTick(&ev);
 			}
-			SCANPROF_END(SCANPROF_MENUTICK, tMenuTick);
 		}
 
 		// Restore the beep built when a menu was pushed by the quickkey above.
@@ -1932,7 +1920,6 @@ void applicationMainTask(void)
 		volumeLowTick();            // R78: зміна режиму/передачі/APRS/проби -> перерахунок; 0x44 лишається на місці після перезапису налаштувань FM
 #endif
 
-		SCANPROF_END(SCANPROF_LOOP_BODY, tLoopBody);
 
 		while(ticksGetMillis() < startTime + 1)				// ensure this Task runs at 1ms intervals. Regardless of clock speed.
 		{

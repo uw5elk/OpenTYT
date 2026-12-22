@@ -120,8 +120,7 @@ check("#define VFO_SWEEP_STEP_TIME_BASE  vfoSweepStepTime()" in SRC_UV, "П2: з
 a = SRC_UV.index("#define VFO_SWEEP_STEP_TIME_BASE  vfoSweepStepTime()")
 tail = SRC_UV[a:a + 400]
 check("#else\n#define VFO_SWEEP_STEP_TIME_BASE  VFO_SWEEP_STEP_TIME\n#endif" in tail, "П2: без ENABLE_FAST_SCAN база кроку -- стокові 25 мс")
-check("((spectrumSweepStepTimeMs != 0) ? (int)spectrumSweepStepTimeMs : VFO_SWEEP_STEP_TIME_BASE)" in SRC_UV,
-      "П2: ENABLE_SPECTRUM (dev) -- перевизначення spectrumSweepStepTimeMs як було")
+check("spectrumSweepStepTimeMs" not in SRC_UV, "П2: розробницький ENABLE_SPECTRUM прибрано (CLEAN-11) -- перевизначення кроку нема")
 check("#define VFO_SWEEP_STEP_TIME_ACTIVE  VFO_SWEEP_STEP_TIME_BASE" in SRC_UV, "П2: без ENABLE_SPECTRUM активний крок = база")
 
 scan = func(SRC_UV, "static void sweepScanStep(void)")
@@ -158,8 +157,7 @@ usb = rd(os.path.join(SRC, "usb", "usb_com.c"))
 check("VFO_SWEEP_STEP_TIME" not in usb, "П2: CPS 0xB1 (usb_com.c) не залежить від кроку")
 ut = rd(os.path.join(SRC, "user_interface", "uiUtilities.c"))
 check("VFO_SWEEP_STEP_TIME" not in ut and "vfoSweepStepTime" not in ut, "П2: шапка спектра (uiUtilities.c) не залежить від кроку")
-spec = rd(os.path.join(SRC, "functions", "spectrum.c"))
-check("VFO_SWEEP_STEP_TIME" not in spec, "П2: spectrum.c (dev) не залежить від VFO_SWEEP_STEP_TIME")
+check(not os.path.exists(os.path.join(SRC, "functions", "spectrum.c")), "П2: розробницький spectrum.c прибрано (CLEAN-11)")
 
 # ---------------------------------------------------------------------------------------------------- П3: фільтр RSSI
 init = func(SRC_UV, "static void sweepScanInit(void)")
