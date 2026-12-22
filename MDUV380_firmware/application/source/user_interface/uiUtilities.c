@@ -2699,6 +2699,18 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 							}
 						}
 #endif
+#if defined(PARROT_ENABLED)
+						// Parrot: увімкнено -- «PRT» замість «DMR»; поки передає повтор -- інвертований
+						if ((isVFODualWatchScanning == false) && parrotShowLabel())
+						{
+							modeText = "PRT";
+							if (parrotIsTransmitting() && (isInverted == false))
+							{
+								isInverted = true;
+								displayFillRect(1, 1, (3 * 6), 8 + 1, false);
+							}
+						}
+#endif
 						displayPrintCore(MODE_TEXT_X_OFFSET, DISPLAY_Y_POS_HEADER, modeText, ((nonVolatileSettings.hotspotType != HOTSPOT_TYPE_OFF) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, isInverted);
 
 						if (audioIsMuted)
@@ -5988,15 +6000,29 @@ void uiUtilityRenderMenuStatus(void)
 }
 #endif
 
+#if defined(SFR_TEST) || defined(PARROT_ENABLED)
+// SFR-UI: шапка міняється, коли повтор починається й закінчується («SFR»/«PRT» інвертований / звичайний) або канал перестає
+// дозволяти повтор («SFR»/«PRT» -> «DMR») -- перемалювати лише її
 #if defined(SFR_TEST)
-// SFR-UI: шапка міняється, коли повтор починається й закінчується («SFR» інвертований / звичайний) або канал перестає
-// дозволяти повтор («SFR» -> «DMR») -- перемалювати лише її
-SFR_TEST_FAR void uiUtilitySfrHeaderTick(void)
+#define UIU_RPT_FAR SFR_TEST_FAR
+#else
+#define UIU_RPT_FAR PARROT_FAR
+#endif
+UIU_RPT_FAR void uiUtilitySfrHeaderTick(void)
 {
 	static uint8_t shown = 0;
-	uint8_t now = (sfrUserShowLabel() ? 1 : 0) | ((sfrUserShowLabel() && hrc6000SfrRptIsActive()) ? 2 : 0);   // напис і інверсія
+	uint8_t now = 0;
+	bool parrotTx = false;
 
-	if ((now != shown) && (trxTransmissionEnabled == false))
+#if defined(SFR_TEST)
+	now |= (sfrUserShowLabel() ? 1 : 0) | ((sfrUserShowLabel() && hrc6000SfrRptIsActive()) ? 2 : 0);   // напис і інверсія
+#endif
+#if defined(PARROT_ENABLED)
+	parrotTx = parrotIsTransmitting();
+	now |= (parrotShowLabel() ? 4 : 0) | ((parrotShowLabel() && parrotTx) ? 8 : 0);
+#endif
+
+	if ((now != shown) && ((trxTransmissionEnabled == false) || parrotTx))
 	{
 		shown = now;
 		uiUtilityRedrawHeaderOnly(false, false, false);

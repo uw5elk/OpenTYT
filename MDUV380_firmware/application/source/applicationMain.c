@@ -28,6 +28,7 @@
  */
 
 #include "functions/sfr_test.h"   // SFR-UI: sfrUserTick()
+#include "functions/parrot.h"     // Parrot
 #include <hardware/HX8353E.h>
 #include <stdbool.h>
 #include <memory.h>
@@ -523,6 +524,9 @@ void applicationMainTask(void)
 #endif
 #if defined(TONE_REPLY_ENABLED)
 	toneReplyLoad();          // R99-TONE: «Тон-відгук» -- частота/тривалість/затримка з блоку 19; після старту ВИМКНЕНО
+#endif
+#if defined(PARROT_ENABLED)
+	parrotLoad();             // Parrot: увімкнено/затримка з блоку 23 (після callReplayInit/ConfigLoad -- кільце вже готове)
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)
 #if defined(POS_CELLS)
@@ -1299,6 +1303,9 @@ void applicationMainTask(void)
 #if defined(TONE_REPLY_ENABLED)
 				toneReplyAbort();   // R99-TONE: PTT оператора -- негайно зупинити тон/затримку «Тон-відгуку» (до відкриття екрана передачі)
 #endif
+#if defined(PARROT_ENABLED)
+				parrotAbort();      // Parrot: PTT оператора -- обірвати затримку або повтор
+#endif
 
 				int currentMenu = menuSystemGetCurrentMenuNumber();
 
@@ -1812,6 +1819,9 @@ void applicationMainTask(void)
 		aprsBeaconingTick(&ev);
 #if defined(TONE_REPLY_ENABLED)
 		toneReplyTick(&ev); // R99-TONE: «Тон-відгук» -- стан-машина (шумодав FM -> затримка -> тон), скасування клавішею, заборони TX
+#endif
+#if defined(PARROT_ENABLED)
+		parrotTick(&ev);    // Parrot: запис DMR-виклику -> затримка -> повтор, скасування клавішею
 #endif
 #if defined(APRS_RX)
 		aprsRxTick();     // R8: фоновий приймач APRS -- працює незалежно від відкритого екрана

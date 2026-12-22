@@ -272,6 +272,12 @@ ifeq ($(ENABLE_TONE_REPLY),1)
 DEFS += -DENABLE_TONE_REPLY
 endif
 
+# Parrot (2026-12-22): DMR-папуга -- записує прийнятий DMR-виклик (кільце «Переслухати») і передає його назад. Потрібні ENABLE_CALL_REPLAY,
+# українська збірка з плитками головного меню й ENABLE_RODATA_AFTER_CODEC (код лежить за кодеком). Без прапорця збірка без змін.
+ifeq ($(ENABLE_PARROT),1)
+DEFS += -DENABLE_PARROT
+endif
+
 # R150-VIVID: яскраві типові теми день/ніч (themeInitToDefaultValues, «Скинути тему»), лише українська збірка. Збережену тему користувача не чіпає.
 # Типова збірка без прапорця -- байт-у-байт без змін.
 ifeq ($(ENABLE_VIVID_THEME),1)

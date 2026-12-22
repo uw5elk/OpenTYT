@@ -56,6 +56,7 @@
 #if defined(ENABLE_ROAM_RETRY)
 #include "functions/wake_hop.h"   // R59: прототип HRC6000RestartWakeForRoam (автоперехід за списком роумінгу)
 #endif
+#include "functions/parrot.h"   // Parrot: подача записаного виклику замість мікрофона (hrc6000Tick)
 #if defined(SFR_TEST)
 #include "functions/sfr_test.h"   // SFR-TEST: проби у вільному слоті під час DMO-прийому, лише стенд
 #include "user_interface/menuSystem.h"   // MENU_ANY для аварійного таймера
@@ -3821,6 +3822,14 @@ static void hrc6000Tick(void)
 				// the data is ready to be used in the TS ISR
 				if (wavbuffer_count >= 2)
 				{
+#if defined(PARROT_ENABLED)
+					// Parrot: замість мікрофона -- записаний виклик з кільця «Переслухати» (той самий темп: 2 буфери мікрофона на блок)
+					if (parrotTxFeedActive())
+					{
+						parrotTxNextBlock((uint8_t *)hrc.deferredUpdateBufferInPtr);
+					}
+					else
+#endif
 					codecEncodeBlock((uint8_t *)hrc.deferredUpdateBufferInPtr);
 
 					hrc.deferredUpdateBufferInPtr += LENGTH_AMBE_BLOCK;

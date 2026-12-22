@@ -416,6 +416,10 @@ typedef enum
 	                                        * (0xFF -- нема); [2..129] 8 x (назва 8 Б cp1251; lat uint32 LE; lon uint32 LE) у fixed32 «Локації» (1e-5 градуса). Формат -- pos_cells.h.
 	                                        * Номер = 22 ЯВНО. Довжину не змінювати. */
 #endif
+#if defined(ENABLE_PARROT) && defined(ENABLE_CALL_REPLAY) && defined(LANGUAGE_BUILD_UKRAINIAN) && defined(PLATFORM_MDUV380)   /* ~ PARROT_ENABLED (parrot.h) */
+	CODEPLUG_CUSTOM_DATA_TYPE_PARROT_CFG = 23, /* Parrot (2026-12-22): 4 Б: [0] версія 1; [1] біт 0 «увімкнено»; [2] затримка, с (0..5); [3] 0. Формат -- parrot.h.
+	                                        * Номер = 23 ЯВНО. Довжину не змінювати. */
+#endif
 } CodeplugCustomDataType_t;
 
 
