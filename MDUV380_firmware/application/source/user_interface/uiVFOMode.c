@@ -6913,7 +6913,11 @@ static void scanning(void)
 					// Just update the header (to prevent hidden mode)
 					displayClearRows(0, 2, false);
 					uiUtilityRenderHeader(false, false, false);
+#if defined(EFIR_ENABLED)
+					displayRenderRows(0, (efirIsActive() ? ((EFIR_HEADER_H + 7) / 8) : 2));   // «Ефір»: шапка вища
+#else
 					displayRenderRows(0, 2);
+#endif
 					return;
 				}
 				else
@@ -6955,7 +6959,11 @@ static void scanning(void)
 					// Just update the header (to prevent hidden mode)
 					displayClearRows(0, 2, false);
 					uiUtilityRenderHeader(false, false, false);
+#if defined(EFIR_ENABLED)
+					displayRenderRows(0, (efirIsActive() ? ((EFIR_HEADER_H + 7) / 8) : 2));   // «Ефір»: шапка вища
+#else
 					displayRenderRows(0, 2);
+#endif
 					return;
 				}
 				else

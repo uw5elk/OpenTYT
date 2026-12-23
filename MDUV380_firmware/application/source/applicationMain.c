@@ -982,7 +982,11 @@ void applicationMainTask(void)
 				}
 				else
 				{
+#if defined(EFIR_ENABLED)
+					displayRenderRows(0, (efirIsActive() ? ((EFIR_HEADER_H + 7) / 8) : 2));   // «Ефір»: шапка вища (до рядка 2)
+#else
 					displayRenderRows(0, 2);
+#endif
 				}
 			}
 

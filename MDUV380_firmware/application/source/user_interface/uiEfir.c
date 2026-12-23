@@ -42,16 +42,19 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "hardware/HR-C6000.h"
 #include "hardware/radioHardwareInterface.h"
 #include "applicationMain.h"   // headerRowIsDirty
+#include "interfaces/batteryAndPowerManagement.h"   // заряд у рядку зони
+#include "interfaces/gps.h"
 
-#define EFIR_Y_A          16
-#define EFIR_Y_HERO       32
-#define EFIR_Y_HERO_SMALL 40
-#define EFIR_Y_INFO       64
-#define EFIR_Y_STATE      81
-#define EFIR_Y_SMETER     99
+#define EFIR_Y_A          20
+#define EFIR_Y_HERO       36
+#define EFIR_Y_HERO_SMALL 44
+#define EFIR_Y_INFO       68
+#define EFIR_Y_STATE      85
+#define EFIR_Y_SMETER     104
 #define EFIR_SMETER_H     9
-#define EFIR_SMETER_BAR_W (DISPLAY_SIZE_X - 2)            // 158, як у блоці S-метра класичного екрана
-#define EFIR_Y_SCALE      (EFIR_Y_SMETER + 11)
+#define EFIR_SMETER_FW    130   // рамка S-метра; праворуч -- dBm / MIC / % гучності
+#define EFIR_SMETER_BAR_W (EFIR_SMETER_FW - 2)            // 128: смуга всередині рамки
+#define EFIR_Y_SCALE      (EFIR_Y_SMETER + 3)   // лише межа очистки: під рамкою -- рисочки (до y+11)
 #define EFIR_Y_ZONE       120
 #define EFIR_A_RIGHT_LOCK 144                            // ліва межа замка AES -- 3 px
 #define EFIR_ICON_W       9
@@ -61,6 +64,12 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #define EFIR_NAME_LEN     20   // назва каналу: 16 знаків + запас
 #define EFIR_ZONE_LEN     32   // рядок зони 6x8: 26 знаків
 #define EFIR_TAIL_LEN     40
+// Кільце TOT на передачі: велике, щоб число не тулилось до кола (його вибір, 2026-12-23)
+#define EFIR_RING_CX      137
+#define EFIR_RING_CY      54
+#define EFIR_RING_R       22
+#define EFIR_RING_T       3
+#define EFIR_HERO_TX_W    (EFIR_RING_CX - EFIR_RING_R - 2)                    // герой на передачі -- до кільця
 
 static bool         s_active;
 static bool         s_inFull;
@@ -106,6 +115,8 @@ static const uint8_t iconSpeaker[] = { // «чути»
 static bool volumeVisible(void);
 static bool flashActive(bool *shown, uint32_t until);
 static void drawZoneLine(void);
+static uint32_t zoneSignature(void);
+static uint32_t s_zoneSig;
 static bool s_sqlShown = false;   // «Ефір»: SQL і потужність 1,5 с після зміни -- замість спливаючих вікон
 static uint32_t s_sqlUntil = 0;
 static bool s_pwrShown = false;
@@ -355,7 +366,7 @@ static void printLeft(int16_t x0, int16_t x1, int16_t y, const char *str, ucFont
 static void printHero(const char *str, bool frame)
 {
 	int len = (int)strlen(str);
-	int16_t w = ((s_txSecs >= 0) ? 128 : DISPLAY_SIZE_X);   // на передачі праворуч -- кільце TOT
+	int16_t w = ((s_txSecs >= 0) ? EFIR_HERO_TX_W : DISPLAY_SIZE_X);   // на передачі праворуч -- кільце TOT
 
 	if ((len > 0) && (len <= (w / 16)) && isAsciiOnly(str))
 	{
@@ -477,11 +488,6 @@ static void trackReception(void)
 
 // ---------------------------------------------------------------- передача: кільце TOT і смуга MIC
 
-#define EFIR_RING_CX      144
-#define EFIR_RING_CY      47
-#define EFIR_RING_R       15
-#define EFIR_RING_T       3
-#define EFIR_HERO_TX_W    128                    // герой на передачі -- до кільця
 
 // sin(0..90°) з кроком 3°, x256: кільце без плаваючої коми (displayFillArc тягнув би sinf/cosf у флеш)
 static const uint8_t sinQ[31] = { 0, 13, 27, 40, 53, 66, 79, 92, 104, 116, 128, 139, 150, 161, 171, 181, 190, 199, 207, 215, 222, 228, 234, 239, 243, 247, 250, 253, 255, 255, 255 };
@@ -511,9 +517,15 @@ static void drawRing(int frac256)
 		int cs = sinStep((step + 30) % 120);
 
 		displayThemeApply(((step < on) ? THEME_ITEM_FG_TX_FREQ : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG);
+		int sn2 = sinStep((step + 1) % 120);
+		int cs2 = sinStep((step + 31) % 120);
+		int snm = ((sn + sn2) / 2);   // проміжна точка (1,5°): на великому кільці без дірок
+		int csm = ((cs + cs2) / 2);
+
 		for (int r = (EFIR_RING_R - EFIR_RING_T + 1); r <= EFIR_RING_R; r++)
 		{
 			displaySetPixel((int16_t)(EFIR_RING_CX + ((sn * r) / 256)), (int16_t)(EFIR_RING_CY - ((cs * r) / 256)), true);
+			displaySetPixel((int16_t)(EFIR_RING_CX + ((snm * r) / 256)), (int16_t)(EFIR_RING_CY - ((csm * r) / 256)), true);
 		}
 	}
 }
@@ -534,7 +546,7 @@ static void drawTxRing(void)
 
 	snprintf(buf, sizeof(buf), "%d", s_txSecs);
 	len = (int)strlen(buf);
-	displayThemeApply(THEME_ITEM_FG_TX_COUNTER, THEME_ITEM_BG);
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);   // цифри світлі (кольором тексту): червоні на темному погано читались
 	if (len <= 3)
 	{
 		displayPrintCore((int16_t)(EFIR_RING_CX - ((len * 8) / 2) + 1), (EFIR_RING_CY - 7), buf, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
@@ -557,8 +569,8 @@ static void drawMic(void)
 		displayFillRect(1, (EFIR_Y_SMETER + 2), s_micW, 5, false);
 	}
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
-	displayDrawRect(0, EFIR_Y_SMETER, DISPLAY_SIZE_X, EFIR_SMETER_H, true);
-	displayPrintAt(1, EFIR_Y_SCALE, "MIC", FONT_SIZE_1);
+	displayDrawRect(0, EFIR_Y_SMETER, EFIR_SMETER_FW, EFIR_SMETER_H, true);
+	displayPrintAt((DISPLAY_SIZE_X - 18), (EFIR_Y_SMETER + 1), "MIC", FONT_SIZE_1);
 	displayThemeResetToDefault();
 }
 
@@ -712,18 +724,13 @@ static void drawSmeter(void)
 	}
 
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
-	displayDrawRect(0, EFIR_Y_SMETER, DISPLAY_SIZE_X, EFIR_SMETER_H, true);
+	displayDrawRect(0, EFIR_Y_SMETER, EFIR_SMETER_FW, EFIR_SMETER_H, true);
 	for (int s = 1; s <= 9; s++)
 	{
 		int16_t tx = (int16_t)(1 + uiUtilitySmeterPos((SMETER_S0 + (s * 4)), EFIR_SMETER_BAR_W));
 
 		displayDrawFastVLine(tx, (EFIR_Y_SMETER + EFIR_SMETER_H), ((s & 1) ? 2 : 1), true);
-		if (s & 1)
-		{
-			char d[2] = { (char)('0' + s), 0 };
 
-			displayPrintAt((uint16_t)(tx - 2), EFIR_Y_SCALE, d, FONT_SIZE_1);
-		}
 	}
 
 	// FM: мітка порогу SQL на самій смузі (рівень, на якому шумодав відкривався на цій частоті)
@@ -738,7 +745,7 @@ static void drawSmeter(void)
 	snprintf(buf, sizeof(buf), "%d", dbm);
 	len = (int16_t)strlen(buf);
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-	displayPrintAt((uint16_t)(DISPLAY_SIZE_X - (len * 6)), EFIR_Y_SCALE, buf, FONT_SIZE_1);
+	displayPrintAt((uint16_t)(DISPLAY_SIZE_X - (len * 6)), (EFIR_Y_SMETER + 1), buf, FONT_SIZE_1);
 	displayThemeResetToDefault();
 }
 
@@ -760,7 +767,7 @@ static void drawVolume(void)
 {
 	char buf[8];
 	int pct = ((CLAMP((lastVolume + 32), 0, 62) * 100) / 62);
-	int fillW = (((DISPLAY_SIZE_X - 16) * pct) / 100);
+	int fillW = (((EFIR_SMETER_FW - 16) * pct) / 100);
 	int16_t len;
 
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
@@ -773,14 +780,12 @@ static void drawVolume(void)
 		displayFillRect(14, (EFIR_Y_SMETER + 2), (int16_t)fillW, 5, false);
 	}
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
-	displayDrawRect(12, EFIR_Y_SMETER, (DISPLAY_SIZE_X - 12), EFIR_SMETER_H, true);
+	displayDrawRect(12, EFIR_Y_SMETER, (EFIR_SMETER_FW - 12), EFIR_SMETER_H, true);
 
-	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-	displayPrintAt(12, EFIR_Y_SCALE, UI_SAFE_STR(currentLanguage->volume), FONT_SIZE_1);
 	snprintf(buf, sizeof(buf), "%d%%", pct);
 	len = (int16_t)strlen(buf);
 	displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-	displayPrintCore((int16_t)(DISPLAY_SIZE_X - (len * 6)), EFIR_Y_SCALE, buf, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, false);
+	displayPrintCore((int16_t)(DISPLAY_SIZE_X - (len * 6)), (EFIR_Y_SMETER + 1), buf, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, false);
 	displayThemeResetToDefault();
 }
 
@@ -807,10 +812,6 @@ void efirDrawLower(void)
 		return;
 	}
 
-	// Тонка смуга RSSI у шапці не малюється (як і з блоком S-метра) -- гасимо її місце під фішками шапки (y=12..13; фішки -- y=1..11)
-	displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG_HEADER_TEXT);
-	displayFillRect(0, (DISPLAY_Y_POS_BAR + 2), DISPLAY_SIZE_X, 2, true);
-	displayThemeResetToDefault();
 
 	trackReception();
 	{
@@ -827,9 +828,9 @@ void efirDrawLower(void)
 			}
 		}
 	}
-	if (s_pwrShown && (flashActive(&s_pwrShown, s_pwrUntil) == false) && (s_inFull == false))
+	if (((s_pwrShown && (flashActive(&s_pwrShown, s_pwrUntil) == false)) || (zoneSignature() != s_zoneSig)) && (s_inFull == false))
 	{
-		drawZoneLine();   // потужність знову звичайним текстом
+		drawZoneLine();   // потужність знову звичайним текстом / змінився заряд чи GPS
 		if (uiNotificationIsVisible() == false)
 		{
 			displayRenderRows(((EFIR_Y_ZONE - 1) / 8), (DISPLAY_SIZE_Y / 8));
@@ -870,31 +871,112 @@ static bool flashActive(bool *shown, uint32_t until)
 	return *shown;
 }
 
+// Заряд для рядка зони: «44%» (або «7.4V»), колір за рівнем; низький -- червоний і блимає
+static bool batteryText(char *buf, size_t n, themeItem_t *key, bool *lowBlinkOff)
+{
+	bool low = batteryIsLowWarning();
+	int pct = -1;
+
+	if (settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
+	{
+		int volts, mvolts;
+
+		getBatteryVoltage(&volts, &mvolts);
+		snprintf(buf, n, "%d.%dV", volts, mvolts);
+	}
+	else
+	{
+		pct = getBatteryPercentage();
+		snprintf(buf, n, "%d%%", pct);
+	}
+	*key = ((low || ((pct >= 0) && (pct <= 15))) ? THEME_ITEM_FG_TX_FREQ : (((pct >= 0) && (pct <= 30)) ? THEME_ITEM_FG_CHANNEL_NAME : THEME_ITEM_FG_RSSI_BAR));
+	*lowBlinkOff = (low && (((ticksGetMillis() / 500U) & 1U) != 0U));
+	return low;
+}
+
+// Знімок того, що показує рядок зони праворуч (заряд, GPS): змінився -- efirDrawLower() перемальовує рядок
+static uint32_t zoneSignature(void)
+{
+	char bat[8];
+	themeItem_t key;
+	bool blinkOff;
+	uint32_t sig = 0;
+
+	batteryText(bat, sizeof(bat), &key, &blinkOff);
+	for (const char *c = bat; *c; c++)
+	{
+		sig = ((sig * 31U) + (uint8_t)*c);
+	}
+	sig = ((sig * 7U) + (uint32_t)key);
+	sig = ((sig << 1) | (blinkOff ? 1U : 0U));
+	sig = ((sig << 1) | ((SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON) ? 1U : 0U));
+	sig = ((sig << 1) | (((gpsData.Status & GPS_STATUS_HAS_FIX) != 0) ? 1U : 0U));
+	return sig;
+}
+
+
+// Рядок зони: назва зони ... [GPS] потужність [заряд]. Заряд і GPS -- тут, щоб у шапці завжди вміщався годинник 8x16.
 static void drawZoneLine(void)
 {
 	char pwr[12];
+	char bat[8];
+	themeItem_t batKey;
+	bool batBlinkOff;
 	uint8_t powerLevel = trxGetPowerLevel();
 	bool perChannel = ((currentChannelData->libreDMR_Power != 0x00) && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH)));
 	bool flash = s_pwrShown;
-	int16_t pwrX;
-	int16_t right;
+	int16_t x = DISPLAY_SIZE_X;
+	int16_t w;
+
+	s_zoneSig = zoneSignature();
 
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
 	displayFillRect(0, (EFIR_Y_ZONE - 1), DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - (EFIR_Y_ZONE - 1)), true);
 
+	// Заряд -- маленька кольорова фішка (низький -- блимає)
+	batteryText(bat, sizeof(bat), &batKey, &batBlinkOff);
+	w = (int16_t)((strlen(bat) * 6) + 3);
+	x = (int16_t)(x - w);
+	displayThemeApply(batKey, THEME_ITEM_BG);
+	if (batBlinkOff)
+	{
+		displayDrawRoundRect(x, (EFIR_Y_ZONE - 1), w, (FONT_SIZE_1_HEIGHT + 1), 2, true);
+	}
+	else
+	{
+		displayFillRoundRect(x, (EFIR_Y_ZONE - 1), w, (FONT_SIZE_1_HEIGHT + 1), 2, true);
+	}
+	displayPrintCore((int16_t)(x + 2), EFIR_Y_ZONE, bat, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, (batBlinkOff == false));
+	x = (int16_t)(x - 1);
+
+	// Потужність (жирна -- своя для каналу; щойно змінена -- 1,5 с залита)
 	snprintf(pwr, sizeof(pwr), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
-	pwrX = (int16_t)(DISPLAY_SIZE_X - (strlen(pwr) * 6));
+	w = (int16_t)(strlen(pwr) * 6);
+	x = (int16_t)(x - w - (flash ? 1 : 0));
+	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
 	if (flash)
 	{
-		displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
-		displayFillRect((int16_t)(pwrX - 2), (EFIR_Y_ZONE - 1), (int16_t)((strlen(pwr) * 6) + 2), (FONT_SIZE_1_HEIGHT + 1), false);
+		displayFillRect((int16_t)(x - 1), (EFIR_Y_ZONE - 1), (int16_t)(w + 2), (FONT_SIZE_1_HEIGHT + 1), false);
 	}
-	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
-	displayPrintCore(pwrX, EFIR_Y_ZONE, pwr, ((perChannel || flash) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, flash);   // жирна -- своя для каналу
-	right = uiUtilityDrawMsgEnvelopes((int16_t)(pwrX - 3 - (flash ? 2 : 0)), (EFIR_Y_ZONE - 1));
+	displayPrintCore(x, EFIR_Y_ZONE, pwr, ((perChannel || flash) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, flash);
+	x = (int16_t)(x - 2 - (flash ? 1 : 0));
+
+	// GPS (кольоровий -- є фікс)
+	if (SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON)
+	{
+		bool fix = ((gpsData.Status & GPS_STATUS_HAS_FIX) != 0);
+
+		x = (int16_t)(x - 7);
+		displayThemeApply((fix ? THEME_ITEM_FG_GPS_COLOUR : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG);
+		displayDrawCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 3), 3, true);
+		displayFillCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 3), 1, true);
+		x = (int16_t)(x - 1);
+	}
+
+	x = uiUtilityDrawMsgEnvelopes(x, (EFIR_Y_ZONE - 1));
 
 	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-	printLeft(0, (int16_t)(right - 2), EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
+	printLeft(0, x, EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
 	displayThemeResetToDefault();
 }
 
@@ -962,6 +1044,10 @@ void efirFinish(bool qso)
 	displayFillRect(0, EFIR_Y_A, DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - EFIR_Y_A), true);
 
 	aRight = DISPLAY_SIZE_X;
+	if ((s_txSecs >= 0) && ((EFIR_RING_CY - EFIR_RING_R) < (EFIR_Y_A + FONT_SIZE_3_HEIGHT - 1)))
+	{
+		aRight = (int16_t)(EFIR_RING_CX - EFIR_RING_R - 2);   // велике кільце заходить на рядок A
+	}
 #if defined(ENABLE_AES)
 	if (uiAesLockShown())
 	{
@@ -1083,9 +1169,9 @@ void efirFinish(bool qso)
 
 				fmtFreq(hero, sizeof(hero), tx, 5);
 				hl = strlen(hero);
-				if ((hl > 0U) && (hero[hl - 1U] == '0'))
+				while ((hl > 7U) && (hero[hl - 1U] == '0'))   // 433.450 -- великим поруч із кільцем (до 3 знаків після крапки)
 				{
-					hero[hl - 1U] = 0;   // 433.4500 -- великим поруч із кільцем; 446.00625 -- повністю, середнім шрифтом
+					hero[--hl] = 0;
 				}
 			}
 			else
