@@ -102,6 +102,7 @@ static int      s_modeKey = -1;
 static int      s_sqlKey = -1;
 static uint32_t s_rxStartMs;                // початок поточного прийому (0 -- не приймаємо)
 static uint32_t s_lastOpenMs;               // коли востаннє було чути (0 -- не було)
+static uint32_t s_dmrEndMs;                 // DMR: коли востаннє йшов виклик (для «Ост. абонент» N с після виклику)
 static bool     s_carrierPrev;
 static int16_t  s_sqlDbm;                   // рівень у мить відкриття шумодава (усереднений)
 static bool     s_sqlDbmValid;
@@ -472,6 +473,7 @@ static void trackReception(void)
 		s_sqlKey = squelchSetting();
 		s_rxStartMs = 0U;
 		s_lastOpenMs = 0U;
+		s_dmrEndMs = 0U;
 		s_sqlDbmValid = false;
 		s_carrierPrev = carrier;
 	}
@@ -487,6 +489,10 @@ static void trackReception(void)
 	else
 	{
 		s_rxStartMs = 0U;
+	}
+	if (digital && (audio || s_qso))
+	{
+		s_dmrEndMs = now;   // виклик триває (чути або показано абонента)
 	}
 
 	// FM: шумодав щойно відкрився -- запам'ятати рівень (мітка SQL на смузі S-метра)
@@ -664,11 +670,11 @@ static int16_t iconChip(int16_t right, int16_t y, int16_t h, themeItem_t key, co
 	return x;
 }
 
-// Конверти непрочитаних: SMS DMR -- кольором контакту (як фішка DMR), APRS -- білим (як фішка APRS)
+// Конверти непрочитаних: SMS DMR -- кольором контакту (як фішка DMR), лівіше; APRS -- білим (як фішка APRS), праворуч
 static int16_t envelopeChips(int16_t right, int16_t y, int16_t h)
 {
 #if defined(DUAL_CHANNEL_ENABLED)   // uiUnreadCount() -- там же
-	static const char kinds[2] = { 'D', 'A' };
+	static const char kinds[2] = { 'A', 'D' };   // малюємо справа наліво: APRS праворуч, DMR лівіше
 
 	for (int k = 0; k < 2; k++)
 	{
@@ -868,12 +874,14 @@ static void drawState(void)
 	}
 	else if (trxGetMode() == RADIO_MODE_DIGITAL)
 	{
-		if ((uiDataGlobal.lastHeardCount > 0) && (LinkHead != NULL))
+		// «Ост. абонент» (Дисплей): Вимк (0) -- рядок порожній; N с -- останній абонент N секунд після виклику, далі рядок очищається
+		if ((nonVolatileSettings.lastTalkerOnScreenTimer > 0U) && (uiDataGlobal.lastHeardCount > 0) && (LinkHead != NULL) && (s_dmrEndMs != 0U) &&
+				((now - s_dmrEndMs) < ((uint32_t)nonVolatileSettings.lastTalkerOnScreenTimer * 1000U)))
 		{
 			char call[24];
 
 			icon = iconClock;                                           // востаннє
-			fmtAge(a, sizeof(a), (now - LinkHead->time));
+			fmtAge(a, sizeof(a), (now - s_dmrEndMs));   // скільки секунд після виклику
 			snprintf(line, sizeof(line), "%s %s", lastHeardCallsign(call), a);
 		}
 	}
