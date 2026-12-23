@@ -36,10 +36,6 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiLocalisation.h"
 #include "user_interface/uiUtilities.h"
-#if defined(EFIR_ENABLED)
-#include "user_interface/uiEfir.h"
-#include "user_interface/languages/efir_ua.h"
-#endif
 /* R19 Е5 (форк): пункт «Шрифт SMS» прибрано з української збірки -- шрифт SMS DMR і повідомлень APRS завжди великий (UI_SMS_FONT_SMALL() = false, біт лишається в розкладці).
  * Це ОСТАННІЙ пункт enum, тож його видалення не зсуває жодної швидкої клавіші. В інших збірках з DMR_DATA пункт лишається. */
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA) && !defined(LANGUAGE_BUILD_UKRAINIAN)
@@ -136,9 +132,6 @@ enum
 #if defined(HAS_COLOURS) && defined(LANGUAGE_BUILD_UKRAINIAN)
 	DISPLAY_THEME_OPTIONS,   /* R91A: «Опції теми» переїхали сюди з «Налаштувань»; останнім -- індекси QuickKey наявних пунктів ті самі */
 #endif
-#if defined(EFIR_ENABLED)
-	DISPLAY_EFIR_SCREEN,     /* «Ефір» (2026-12-22): вигляд головного екрана; останнім у enum -- індекси QuickKey наявних пунктів ті самі */
-#endif
 	NUM_DISPLAY_MENU_ITEMS
 };
 
@@ -150,9 +143,6 @@ enum
 #define DISPLAY_HIDE_TYPE_STYLE 1
 static const uint8_t displayVisibleItems[] =
 {
-#if defined(EFIR_ENABLED)
-	DISPLAY_EFIR_SCREEN,     /* «Ефір»: першим у списку -- вибір вигляду головного екрана */
-#endif
 	DISPLAY_MENU_BRIGHTNESS,
 #if ! defined(PLATFORM_GD77S)
 	DISPLAY_MENU_BRIGHTNESS_NIGHT,
@@ -275,7 +265,7 @@ static void updateScreen(bool isFirstRun)
 			}
 
 			buf[0] = 0;
-#if defined(DISPLAY_HAS_SMS_FONT) || defined(EFIR_ENABLED)
+#if defined(DISPLAY_HAS_SMS_FONT)
 			bool leftSideIsFork = false;   /* підпис -- не рядок currentLanguage: без голосової підказки */
 #endif
 			leftSide = NULL;
@@ -442,13 +432,6 @@ static void updateScreen(bool isFirstRun)
 					rightSideConst = ">>";   /* R91A: пункт-вхід (як «TA diag»): відкривається вправо */
 					break;
 #endif
-#if defined(EFIR_ENABLED)
-				case DISPLAY_EFIR_SCREEN:   /* «Ефір»: Класичний / Ефір (біт BIT_EFIR_SCREEN) */
-					leftSide = EFIR_MENU_LABEL;
-					leftSideIsFork = true;
-					snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%s", (efirEnabled() ? EFIR_MENU_EFIR : EFIR_MENU_CLASSIC));
-					break;
-#endif
 
 				case DISPLAY_SHOW_DISTANCE:
 					leftSide = currentLanguage->show_distance;
@@ -500,7 +483,7 @@ static void updateScreen(bool isFirstRun)
 
 				if (!wasPlaying || (menuDataGlobal.newOptionSelected || (menuDataGlobal.menuOptionsTimeout > 0)))
 				{
-#if defined(DISPLAY_HAS_SMS_FONT) || defined(EFIR_ENABLED)
+#if defined(DISPLAY_HAS_SMS_FONT)
 					if (leftSideIsFork == false)   /* індекс підказки рахується від currentLanguage */
 #endif
 					voicePromptsAppendLanguageString(leftSide);
@@ -896,14 +879,6 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 #endif
-#if defined(EFIR_ENABLED)
-				case DISPLAY_EFIR_SCREEN:   /* праворуч -- «Ефір» */
-					if (efirEnabled() == false)
-					{
-						settingsSetOptionBit(BIT_EFIR_SCREEN, true);
-					}
-					break;
-#endif
 #if defined(DISPLAY_HAS_SMS_FONT)
 				case DISPLAY_SMS_FONT:   /* праворуч -- більший */
 					if (UI_SMS_FONT_SMALL())
@@ -1120,14 +1095,6 @@ static void handleEvent(uiEvent_t *ev)
 					if (settingsIsOptionBitSet(BIT_SHOW_SMETER_IN_HEADER))
 					{
 						settingsSetOptionBit(BIT_SHOW_SMETER_IN_HEADER, false);
-					}
-					break;
-#endif
-#if defined(EFIR_ENABLED)
-				case DISPLAY_EFIR_SCREEN:   /* ліворуч -- «Класичний» */
-					if (efirEnabled())
-					{
-						settingsSetOptionBit(BIT_EFIR_SCREEN, false);
 					}
 					break;
 #endif

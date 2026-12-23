@@ -1,12 +1,11 @@
 /*
- * «Ефір» -- другий вигляд головного екрана каналу й VFO (форк, 2026-12-22, EFIR_ENABLED).
+ * «Ефір» -- головний екран каналу й VFO (форк, 2026-12-22..23, EFIR_ENABLED; вибору в меню нема, 2026-12-23).
  *
- * Вмикається в меню «Дисплей» пунктом «Головний екран» (біт BIT_EFIR_SCREEN, типово -- «Класичний»).
- * Шапка лишається стокова (режим, TS/CC, тони, потужність, APRS, GPS, заряд, годинник -- усі позначки як були).
- * Тіло: назва каналу / TG, великий контакт або частота, рядок TG/тонів, рядок стану (8x16),
- * S-метр смугою, рядок зони. Стоковий код каналу/VFO будує всі рядки як завжди, а uiUtilityDisplayInformation()
- * лише віддає їх сюди (efirCapture) замість малювання; у кінці efirFinish() малює тіло наново.
- * Передача -- теж «Ефір» (кільце TOT, MIC). У параметрах SK1, у вводі частоти, скануванні меж, спектрі й Dual Watch -- стоковий екран.
+ * Шапка: кольорові фішки 8x16 (режим, TS, CC / тони, APRS) і годинник. Тіло: номер і назва каналу, великий контакт або частота,
+ * рядок TG/тонів, рядок стану (8x16) з фішками конвертів, роумінгу й замка, S-метр, рядок зони (назва, GPS, потужність, заряд).
+ * Стоковий код каналу/VFO будує всі рядки як завжди, а uiUtilityDisplayInformation() лише віддає їх сюди (efirCapture)
+ * замість малювання; у кінці efirFinish() малює тіло наново. Передача і деталі SK1 -- теж «Ефір».
+ * Стоковий екран лишається: шрифт подвійної висоти, ввід частоти, сканування меж, спектр, Dual Watch, «Подвійний прийом».
  */
 #ifndef _OPENGD77_UIEFIR_H_
 #define _OPENGD77_UIEFIR_H_
@@ -23,7 +22,6 @@ typedef enum
 	EFIR_SCREEN_VFO
 } efirScreen_t;
 
-bool efirEnabled(void);                                   // біт «Головний екран: Ефір»
 void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected, int txSecs); // на початку UpdateScreen, ДО шапки; txSecs -- секунди екрана TX або -1
 bool efirDrawMicLevel(int barWidth);                      // передача: смуга MIC (0..DISPLAY_SIZE_X); true -- намальовано тут, не в шапці
 bool efirResume(void);                                    // повторне малювання виклику поза UpdateScreen (той самий екран)
@@ -32,7 +30,7 @@ bool efirCapture(const char *str, displayInformation_t line); // з uiUtilityDis
 bool efirCaptureText(const char *text);                   // з displayContactTextInfos(): текст абонента
 void efirEndFrame(void);                                  // кінець UpdateScreen (у т.ч. без efirFinish)
 void efirFinish(bool qso);                                // перед displayRender(): очистити тіло й намалювати «Ефір»
-void efirDrawLower(void);                                 // кожні 200 мс: графік і S-метр (з uiUtilityDrawRSSIBarGraph)
+void efirDrawLower(void);                                 // кожні 200 мс: рядок стану і S-метр (з uiUtilityDrawRSSIBarGraph)
 #define EFIR_HEADER_H 20   // висота шапки «Ефіру» (кольорові фішки 8x16), тіло -- нижче
 bool efirShowPower(void);                                 // потужність змінено: 1,5 с залита в рядку зони; true -- без вікна
 bool efirShowSql(void);                                   // SQL змінено: 1,5 с у рядку стану; true -- без вікна
