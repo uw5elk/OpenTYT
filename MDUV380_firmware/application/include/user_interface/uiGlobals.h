@@ -538,7 +538,7 @@ typedef struct
 		uint8_t				tmpVFONumber;
 		bool				tmpTalkaround;
 		roaming_t			tmpRoaming;
-		bool				tmpAudioMute;
+		bool				tmpAudioMute;   /* лише для збірок без QUICK_GRID: там беззвучний режим лишився */
 	} QuickMenu;
 
 	struct

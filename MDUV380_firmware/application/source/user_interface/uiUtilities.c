@@ -2522,7 +2522,6 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 	}
 	{
 		bool filled = (special == false);
-		int16_t x0 = x;
 
 		themeItem_t scanKey;
 
@@ -2531,11 +2530,6 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			filled = !filled;   // сканування: режим блимає (як стокова інверсія); скан VFO -- окрема фішка «SCAN»
 		}
 		x = efirHeaderChip(x, modeText, modeKey, filled, hotspot);
-		if (audioAmpIsMuted())
-		{
-			displayThemeApply(modeKey, (filled ? THEME_ITEM_BG : THEME_ITEM_BG_HEADER_TEXT));
-			displayDrawFastHLine((int16_t)(x0 + 2), (EFH_TEXT_Y + 7), (int16_t)(strlen(modeText) * 8), !filled);   // закреслено -- звук вимкнено (колір тексту фішки)
-		}
 	}
 
 	// 2) TS і CC (DMR) / тони й тон-відгук (FM); на час маяка APRS -- «APRS»
@@ -2668,8 +2662,8 @@ static void efirRenderDwHeader(void)
 #endif
 
 #if defined(ENABLE_FAST_SCAN)
-/* Спектр у стилі «Ефіру»: фішка режиму (зелена, поки слухаємо сигнал), «Центр» або «Від-До», «>>» (автопрокрутка; число -- проходів
- * на вікно), праворуч годинник і заряд. Межі огляду -- підписами під графіком (uiVFOMode.c), ширина в шапці вже не потрібна. */
+/* Спектр у стилі «Ефіру»: «Центр» або «Від-До», «>>» (автопрокрутка; число -- проходів
+ * на вікно), праворуч годинник (заряд -- внизу екрана). Межі огляду -- підписами під графіком (uiVFOMode.c), ширина в шапці вже не потрібна. */
 static void efirRenderSweepHeader(void)
 {
 	uint32_t lo, hi;
@@ -2677,9 +2671,7 @@ static void efirRenderSweepHeader(void)
 
 	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
 	displayFillRect(0, 0, DISPLAY_SIZE_X, EFIR_HEADER_H, true);
-	x = efirHeaderChip(1, ((trxGetMode() == RADIO_MODE_DIGITAL) ? "DMR" : "FM"),
-			(uiVFOModeSweepListening() ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), true, false);
-	x = efirHeaderChip(x, (uiVFOModeSweepRange(&lo, &hi) ? EFIR_SWEEP_RANGE : EFIR_SWEEP_CENTRE), THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
+	x = efirHeaderChip(1, (uiVFOModeSweepRange(&lo, &hi) ? EFIR_SWEEP_RANGE : EFIR_SWEEP_CENTRE), THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
 	if (uiVFOModeSweepIsAutoScrolling())
 	{
 		char mark[6];
@@ -2695,7 +2687,7 @@ static void efirRenderSweepHeader(void)
 		}
 		x = efirHeaderChip(x, mark, THEME_ITEM_FG_CHANNEL_NAME, true, false);
 	}
-	(void)efirHeaderRightChips((int16_t)(efirHeaderClock(x) - 2), EFH_Y, EFH_H, false);
+	(void)efirHeaderClock(x);   // заряд -- лише внизу праворуч (vfoSweepDrawLastFound), не двічі
 	displayThemeResetToDefault();
 }
 #endif
@@ -5019,17 +5011,6 @@ bool handleMonitorMode(uiEvent_t *ev)
 	}
 	return false;
 }
-
-#if defined(QUICK_GRID_ENABLED)
-// R149: «Без звуку» застосовано зі списку швидкого меню -- те саме сповіщення, що показує довге 0 на екрані каналу/VFO.
-void uiUtilityQgMuteNotify(void)
-{
-	char buf[SCREEN_LINE_BUFFER_SIZE];
-
-	snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (audioAmpIsMuted() ? currentLanguage->yes : currentLanguage->no));
-	uiNotificationShowShort(1000U, buf, true);
-}
-#endif
 
 // Helper function that manages the returned value from the codeplug quickkey code
 static bool setQuickkeyFunctionID(char key, uint16_t functionId, bool silent)

@@ -240,7 +240,6 @@ uint32_t uiVFOModeSweepSpan(void);
 bool uiVFOModeSweepRange(uint32_t *lo, uint32_t *hi);   // R125-SPECTRUM: «Від–До» -- true і межі
 bool uiVFOModeSweepIsAutoScrolling(void);
 uint8_t uiVFOModeSweepDwellPasses(void);
-bool uiVFOModeSweepListening(void);      // «Ефір»: спектр зараз слухає знайдений сигнал
 /* R120-SPECTRUM: PTT під час прослуховування в спектрі -- VFO на цю частоту (перед uiVFOModeStopScanning). */
 void uiVFOModeSweepAdoptListenFreq(void);
 #endif

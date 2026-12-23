@@ -2162,6 +2162,7 @@ static void handleEvent(uiEvent_t *ev)
 #endif
 			}
 		}
+#if !defined(QUICK_GRID_ENABLED)   /* беззвучний режим прибрано (довге 0 вільне); лишився лише для збірок без швидкого меню-плиток */
 		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_0) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_0) == false))
 		{
 			char buf[SCREEN_LINE_BUFFER_SIZE];
@@ -2178,6 +2179,13 @@ static void handleEvent(uiEvent_t *ev)
 			audioAmpMute(!muted);
 
 			snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (muted ? currentLanguage->no : currentLanguage->yes));
+#if defined(EFIR_ENABLED)
+			if (efirIsActive())
+			{
+				uiUtilityRedrawHeaderOnly(false, false, false);   // «Ефір»: звук вимкнено -- фішка режиму закреслена, без вікна
+			}
+			else
+#endif
 			uiNotificationShowShort(1000U, buf, true);
 
 			if (muted)
@@ -2195,6 +2203,7 @@ static void handleEvent(uiEvent_t *ev)
 				voicePromptsPlay();
 			}
 		}
+#endif
 		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_8) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_8) == false))
 		{
 			// Clear entered numbers
@@ -2570,7 +2579,9 @@ menuStatus_t uiChannelModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 		uiDataGlobal.QuickMenu.tmpAnalogFilterLevel = nonVolatileSettings.analogFilterLevel;
 		uiDataGlobal.QuickMenu.tmpTalkaround = uiDataGlobal.talkaround;
 		uiDataGlobal.QuickMenu.tmpRoaming = nonVolatileSettings.roaming;
+#if !defined(QUICK_GRID_ENABLED)
 		uiDataGlobal.QuickMenu.tmpAudioMute = audioAmpIsMuted();
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 		dcSetMenuValue(dcIsEnabled());   // R97: тимчасове значення пункту «Подв. прийом»
 #endif
@@ -2889,10 +2900,12 @@ static void updateQuickMenuScreen(bool isFirstRun)
 
 					}
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					leftSide = currentLanguage->mute;
 					rightSideConst = (uiDataGlobal.QuickMenu.tmpAudioMute ? currentLanguage->yes : currentLanguage->no);
 					break;
+#endif
 #if defined(CH_QUICKMENU_DELETE_ENABLED)
 				case CH_SCREEN_QUICK_MENU_DELETE:
 					rightSideConst = currentLanguage->delete_channel;
@@ -3001,7 +3014,6 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 	bool isDirty = false;
 	bool executingQuickKey = false;
 #if defined(QUICK_GRID_ENABLED)
-	bool qgMuteChanged = false;
 #endif
 
 	if ((menuDataGlobal.menuOptionsTimeout > 0) && (!BUTTONCHECK_DOWN(ev, BUTTON_SK2)))
@@ -3392,14 +3404,13 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						currentChannelData->rxFreq = 0U; // force reload of zone, hence execute distance sort.
 					}
 
+#if !defined(QUICK_GRID_ENABLED)
 					// CH_SCREEN_QUICK_MENU_MUTE
 					if (audioAmpIsMuted() != uiDataGlobal.QuickMenu.tmpAudioMute)
 					{
 						audioAmpMute(uiDataGlobal.QuickMenu.tmpAudioMute);
-#if defined(QUICK_GRID_ENABLED)
-						qgMuteChanged = true;
-#endif
 					}
+#endif
 					break;
 			}
 
@@ -3411,12 +3422,6 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 			{
 				menuSystemPopPreviousMenu();
 			}
-#if defined(QUICK_GRID_ENABLED)
-			if (qgMuteChanged)
-			{
-				uiUtilityQgMuteNotify();   // R149: «Без звуку» зі списку -- те саме сповіщення, що й довге 0 (раніше зміну не було видно)
-			}
-#endif
 			return;
 		}
 		else if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
@@ -3502,9 +3507,11 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						}
 					}
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = true;
 					break;
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 				case CH_SCREEN_QUICK_MENU_DUAL_CHANNEL:   // R97
 					dcSetMenuValue(true);
@@ -3576,9 +3583,11 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						}
 					}
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = false;
 					break;
+#endif
 #if defined(DUAL_CHANNEL_ENABLED)
 				case CH_SCREEN_QUICK_MENU_DUAL_CHANNEL:   // R97
 					dcSetMenuValue(false);
@@ -5303,7 +5312,7 @@ static bool dualEntryKey(uiEvent_t *ev)
 	// набір триває
 	if ((KEYCHECK_LONGDOWN(ev->keys, KEY_0) || KEYCHECK_LONGDOWN(ev->keys, KEY_8)) && (sk == false))
 	{
-		directChannelNumber = 0;   // стоково довге 0/8 теж скидає набір; далі -- стокова дія (без звуку / пеленг)
+		directChannelNumber = 0;   // стоково довге 0/8 теж скидає набір; далі -- стокова дія (довге 8 -- пеленг; довге 0 у збірці з плитками нічого не робить)
 		freqEnterReset();
 		return false;
 	}
@@ -5578,7 +5587,9 @@ bool uiChannelModeDualEnableFromVfo(uint8_t vfo)
 		}
 	}
 
+#if !defined(EFIR_ENABLED)   // «Ефір»: екран і так одразу показує фішку «DW» і дві картки -- без вікна
 	uiNotificationShowShort(1500U, currentLanguage->dual_on, true);
+#endif
 	return true;
 }
 
@@ -5604,10 +5615,14 @@ static void dualSetMode(bool on, bool notify)
 		}
 	}
 
+#if defined(EFIR_ENABLED)
+	(void)notify;   // «Ефір»: увімкнено -- фішка «DW» і дві картки, вимкнено -- звичайний екран; вікно лише повторювало б це
+#else
 	if (notify && (menuSystemGetCurrentMenuNumber() == UI_CHANNEL_MODE))
 	{
 		uiNotificationShowShort(1500U, (on ? currentLanguage->dual_on : currentLanguage->dual_off), true);
 	}
+#endif
 }
 
 // Гаряча клавіша -- довге ▼ без SK2/SK1 на екрані каналу: перемкнути режим (ввімкнено -> вимкнути, інакше -> ввімкнути).

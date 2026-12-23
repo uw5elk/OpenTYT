@@ -1202,6 +1202,13 @@ static void drawZoneLine(void)
 
 bool efirShowPower(void)
 {
+#if defined(DUAL_CHANNEL_ENABLED)
+	if ((menuSystemGetCurrentMenuNumber() == UI_CHANNEL_MODE) && uiChannelModeDualScreenShown())
+	{
+		uiChannelModeUpdateScreen(0);   // «Подвійний прийом»: потужність -- у рядку 3 картки; перемалювати картки замість вікна
+		return true;
+	}
+#endif
 	if (efirIsActive() == false)
 	{
 		return false;
@@ -1488,7 +1495,7 @@ lower:
 
 // ---------------------------------------------------------------- шапка інших екранів (uiUtilities.c малює смугу, фішки й годинник)
 
-// Праворуч у шапці «Подвійного прийому» / спектра: фішка заряду, ліворуч від неї -- конверти непрочитаних (dw). Повертає ліву межу.
+// Фішка заряду правим краєм до right, ліворуч від неї -- конверти непрочитаних (envelopes): шапка «Подвійного прийому», низ спектра. Повертає ліву межу.
 int16_t efirHeaderRightChips(int16_t right, int16_t y, int16_t h, bool envelopes)
 {
 	right = (int16_t)(batteryChip(right, y, h) - 1);

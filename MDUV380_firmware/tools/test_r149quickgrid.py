@@ -17,7 +17,7 @@
   Е  мутанти: зламана перевірка А ловиться
   Ж  клавіші: справжні функції uiQuickGrid.c зібрані gcc на хості з моделлю стека меню / сканування; сценарії плиток,
      цифри 0, SK2 + цифра в меню і швидкої клавіші з головного екрана; мутанти мають провалитися
-  З  «Без звуку» зі списку під 0 показує той самий напис, що довга 0
+  З  беззвучний режим прибрано: довге 0 вільне, «Без звуку» нема ні в списку під 0, ні напису
 Запуск: python3 tools/test_r149quickgrid.py"""
 import os
 import re
@@ -602,16 +602,16 @@ def main():
             caught = ok and mres is not None and any(b[0] == scen for b in keys_failures(mres))
             check(caught, "Ж-мутант «%s» ловиться сценарієм %s" % (title, scen))
 
-    # ---- З
+    # ---- З (беззвучний режим прибрано: довге 0 вільне, у списку під 0 його нема, напису нема)
     for name, src in (("канал", CH), ("VFO", VF)):
-        i = src.find("bool qgMuteChanged = false;")
-        j = src.find("audioAmpMute(uiDataGlobal.QuickMenu.tmpAudioMute);", i)
-        k = src.find("if (qgMuteChanged)", j)
-        check(i > 0 and j > i and src.find("qgMuteChanged = true;", j) > j and k > j and
-              "uiUtilityQgMuteNotify();" in src[k:k + 80] and "menuSystemPopPreviousMenu()" in src[j:k],
-              "З1 (%s): список під 0 після зміни «Без звуку» показує напис" % name)
-    check(re.search(r"void uiUtilityQgMuteNotify\(void\)\n\{[^}]*currentLanguage->mute, \(audioAmpIsMuted\(\)", UT) is not None,
-          "З2: напис -- як у довгої 0 (назва + Так/Ні з поточного стану підсилювача)")
+        k0 = src.find("else if (KEYCHECK_LONGDOWN(ev->keys, KEY_0) &&")
+        g = src.rfind("#if !defined(QUICK_GRID_ENABLED)", 0, k0)
+        e = src.find("#endif", g)
+        check(k0 > 0 and g > 0 and e > k0 and src.count("else if (KEYCHECK_LONGDOWN(ev->keys, KEY_0) &&") == 1,
+              "З1 (%s): довге 0 (беззвучний режим) є лише в збірці без плиток" % name)
+        check("qgMuteChanged" not in src and "uiUtilityQgMuteNotify" not in src,
+              "З2 (%s): у списку під 0 нема «Без звуку» і його напису" % name)
+    check("uiUtilityQgMuteNotify" not in UT, "З3: напису «Без звуку» для списку нема")
 
     print("test_r149quickgrid: %s (%d перевірок)" % ("ПРОВАЛІВ: %d" % len(FAILS) if FAILS else "усе гаразд", N[0]))
     return 1 if FAILS else 0

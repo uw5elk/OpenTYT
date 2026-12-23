@@ -2857,6 +2857,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 				}
 			}
+#if !defined(QUICK_GRID_ENABLED)   /* беззвучний режим прибрано (довге 0 вільне); лишився лише для збірок без швидкого меню-плиток */
 			else if (KEYCHECK_LONGDOWN(ev->keys, KEY_0) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_0) == false))
 			{
 				char buf[SCREEN_LINE_BUFFER_SIZE];
@@ -2865,6 +2866,13 @@ static void handleEvent(uiEvent_t *ev)
 				audioAmpMute(!muted);
 
 				snprintf(buf, SCREEN_LINE_BUFFER_SIZE, "%s: %s", currentLanguage->mute, (muted ? currentLanguage->no : currentLanguage->yes));
+#if defined(EFIR_ENABLED)
+				if (efirIsActive())
+				{
+					uiUtilityRedrawHeaderOnly(false, false, false);   // «Ефір»: звук вимкнено -- фішка режиму закреслена, без вікна
+				}
+				else
+#endif
 				uiNotificationShowShort(1000U, buf, true);
 
 				if (muted)
@@ -2882,6 +2890,7 @@ static void handleEvent(uiEvent_t *ev)
 					voicePromptsPlay();
 				}
 			}
+#endif
 		}
 		else // (uiDataGlobal.FreqEnter.index == 0)
 		{
@@ -4124,9 +4133,6 @@ static void vfoSweepDrawLastFound(bool render)
 static void vfoSweepStartListening(uint32_t f)
 {
 	vfoSweepListening = true;
-#if defined(EFIR_ENABLED)
-	uiUtilityRedrawHeaderOnly(false, true, false);   // «Ефір»: фішка режиму зелена, поки слухаємо
-#endif
 	vfoSweepListenFreq = f;
 	vfoSweepLastFoundFreq = f;
 	vfoSweepListenStartMs = ticksGetMillis();   // R125: для макс. часу
@@ -4575,9 +4581,6 @@ static void vfoSweepStopListening(void)
 	if (vfoSweepListening)
 	{
 		vfoSweepListening = false;
-#if defined(EFIR_ENABLED)
-		uiUtilityRedrawHeaderOnly(false, true, false);   // «Ефір»: фішка режиму знову синя
-#endif
 		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
 		LedWrite(LED_GREEN, 0);
 		vfoSweepDrawListenTime(true);   // R125
@@ -5183,7 +5186,9 @@ menuStatus_t uiVFOModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 		uiDataGlobal.QuickMenu.tmpTxRxLockMode = settingsIsOptionBitSet(BIT_TX_RX_FREQ_LOCK);
 		uiDataGlobal.QuickMenu.tmpVFONumber = nonVolatileSettings.currentVFONumber;
 		uiDataGlobal.QuickMenu.tmpToneScanCSS = toneScanCSS;
+#if !defined(QUICK_GRID_ENABLED)
 		uiDataGlobal.QuickMenu.tmpAudioMute = audioAmpIsMuted();
+#endif
 		
 		menuDataGlobal.numItems = NUM_VFO_SCREEN_QUICK_MENU_ITEMS;
 #if defined(QUICK_GRID_ENABLED)
@@ -5689,10 +5694,12 @@ static void updateQuickMenuScreen(bool isFirstRun)
 					leftSide = currentLanguage->vfo_freq_bind_mode;
 					rightSideConst = (!uiDataGlobal.QuickMenu.tmpTxRxLockMode) ? currentLanguage->on : currentLanguage->off;
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case VFO_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					leftSide = currentLanguage->mute;
 					rightSideConst = (uiDataGlobal.QuickMenu.tmpAudioMute ? currentLanguage->yes : currentLanguage->no);
 					break;
+#endif
 				default:
 					strcpy(buf, "");
 					break;
@@ -5779,7 +5786,6 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 	bool isDirty = false;
 	bool executingQuickKey = false;
 #if defined(QUICK_GRID_ENABLED)
-	bool qgMuteChanged = false;
 #endif
 
 	if ((menuDataGlobal.menuOptionsTimeout > 0) && (!BUTTONCHECK_DOWN(ev, BUTTON_SK2)))
@@ -5968,14 +5974,13 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						settingsSetOptionBit(BIT_TX_RX_FREQ_LOCK, uiDataGlobal.QuickMenu.tmpTxRxLockMode);
 					}
 
+#if !defined(QUICK_GRID_ENABLED)
 					// VFO_SCREEN_QUICK_MENU_MUTE
 					if (audioAmpIsMuted() != uiDataGlobal.QuickMenu.tmpAudioMute)
 					{
 						audioAmpMute(uiDataGlobal.QuickMenu.tmpAudioMute);
-#if defined(QUICK_GRID_ENABLED)
-						qgMuteChanged = true;
-#endif
 					}
+#endif
 					break;
 			}
 
@@ -5987,12 +5992,6 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 			{
 				menuSystemPopPreviousMenu();
 			}
-#if defined(QUICK_GRID_ENABLED)
-			if (qgMuteChanged)
-			{
-				uiUtilityQgMuteNotify();   // R149: «Без звуку» зі списку -- те саме сповіщення, що й довге 0 (раніше зміну не було видно)
-			}
-#endif
 			return;
 		}
 		else if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
@@ -6101,9 +6100,11 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 				case VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE:
 					uiDataGlobal.QuickMenu.tmpTxRxLockMode = false;
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case VFO_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = false;
 					break;
+#endif
 			}
 
 			if (executingQuickKey) // Instantly apply new setting
@@ -6179,9 +6180,11 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 				case VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE:
 					uiDataGlobal.QuickMenu.tmpTxRxLockMode = true;
 					break;
+#if !defined(QUICK_GRID_ENABLED)
 				case VFO_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = true;
 					break;
+#endif
 			}
 
 			if (executingQuickKey) // Instantly apply new setting
@@ -6259,11 +6262,6 @@ bool uiVFOModeSweepIsAutoScrolling(void)
 uint8_t uiVFOModeSweepDwellPasses(void)
 {
 	return vfoSweepDwellPasses;
-}
-
-bool uiVFOModeSweepListening(void)
-{
-	return vfoSweepListening;
 }
 #endif
 

@@ -50,7 +50,6 @@ void uiVFOModeQgToneScanStop(void);              /* зупинка на екра
 void uiVFOModeQgToneScanText(char *buf, int cap);/* рядок «CTCSS 88.5Hz» / «DCS ...» під час скану */
 
 /* uiUtilities.c */
-void uiUtilityQgMuteNotify(void);                /* сповіщення «Без звуку: Так/Ні», як довге 0 (після зміни у списку під цифрою 0) */
 
 #endif /* QUICK_GRID_ENABLED */
 
