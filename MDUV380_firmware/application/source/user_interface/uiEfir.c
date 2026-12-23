@@ -49,13 +49,13 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #define EFIR_Y_HERO       36
 #define EFIR_Y_HERO_SMALL 44
 #define EFIR_Y_INFO       68
-#define EFIR_Y_STATE      85
-#define EFIR_Y_SMETER     104
+#define EFIR_Y_STATE      84
+#define EFIR_Y_SMETER     102
 #define EFIR_SMETER_H     9
 #define EFIR_SMETER_FW    130   // рамка S-метра; праворуч -- dBm / MIC / % гучності
 #define EFIR_SMETER_BAR_W (EFIR_SMETER_FW - 2)            // 128: смуга всередині рамки
-#define EFIR_Y_SCALE      (EFIR_Y_SMETER + 3)   // лише межа очистки: під рамкою -- рисочки (до y+11)
-#define EFIR_Y_ZONE       120
+#define EFIR_Y_SCALE      (EFIR_Y_SMETER + 2)   // лише межа очистки: під рамкою -- рисочки (y+9)
+#define EFIR_Y_ZONE       112
 #define EFIR_A_RIGHT_LOCK 144                            // ліва межа замка AES -- 3 px
 #define EFIR_ICON_W       9
 #define EFIR_ICON_TEXT_X  12
@@ -729,7 +729,7 @@ static void drawSmeter(void)
 	{
 		int16_t tx = (int16_t)(1 + uiUtilitySmeterPos((SMETER_S0 + (s * 4)), EFIR_SMETER_BAR_W));
 
-		displayDrawFastVLine(tx, (EFIR_Y_SMETER + EFIR_SMETER_H), ((s & 1) ? 2 : 1), true);
+		displayDrawFastVLine(tx, (EFIR_Y_SMETER + EFIR_SMETER_H), 1, true);
 
 	}
 
@@ -833,7 +833,7 @@ void efirDrawLower(void)
 		drawZoneLine();   // потужність знову звичайним текстом / змінився заряд чи GPS
 		if (uiNotificationIsVisible() == false)
 		{
-			displayRenderRows(((EFIR_Y_ZONE - 1) / 8), (DISPLAY_SIZE_Y / 8));
+			displayRenderRows((EFIR_Y_ZONE / 8), (DISPLAY_SIZE_Y / 8));
 		}
 	}
 	drawState();
@@ -915,7 +915,34 @@ static uint32_t zoneSignature(void)
 }
 
 
-// Рядок зони: назва зони ... [GPS] потужність [заряд]. Заряд і GPS -- тут, щоб у шапці завжди вміщався годинник 8x16.
+// Назва зони, що не вміщається: скорочуємо саму назву, а " Ch:NN" у кінці лишаємо, щоб номер каналу не губився.
+static void zoneFit(char *out, size_t outLen, const char *zone, int maxChars)
+{
+	const char *ch = strstr(zone, " Ch:");
+	int len = (int)strlen(zone);
+	int tail;
+	int keep;
+
+	if ((len <= maxChars) || (ch == NULL))
+	{
+		snprintf(out, outLen, "%s", zone);
+		return;
+	}
+	tail = (int)strlen(ch);
+	keep = maxChars - tail;
+	if (keep < 2)
+	{
+		snprintf(out, outLen, "%s", zone);
+		return;
+	}
+	while ((keep > 0) && (zone[keep - 1] == ' '))
+	{
+		keep--;
+	}
+	snprintf(out, outLen, "%.*s%s", keep, zone, ch);
+}
+
+// Рядок зони (y=112..127): назва зони ... [GPS] потужність [заряд]. Заряд і GPS -- тут, щоб у шапці завжди вміщався годинник 8x16.
 static void drawZoneLine(void)
 {
 	char pwr[12];
@@ -925,58 +952,65 @@ static void drawZoneLine(void)
 	uint8_t powerLevel = trxGetPowerLevel();
 	bool perChannel = ((currentChannelData->libreDMR_Power != 0x00) && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH)));
 	bool flash = s_pwrShown;
+	bool gpsOn = (SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON);
+	bool fix = ((gpsData.Status & GPS_STATUS_HAS_FIX) != 0);
 	int16_t x = DISPLAY_SIZE_X;
 	int16_t w;
 
 	s_zoneSig = zoneSignature();
 
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-	displayFillRect(0, (EFIR_Y_ZONE - 1), DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - (EFIR_Y_ZONE - 1)), true);
+	displayFillRect(0, EFIR_Y_ZONE, DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - EFIR_Y_ZONE), true);
 
-	// Заряд -- маленька кольорова фішка (низький -- блимає)
 	batteryText(bat, sizeof(bat), &batKey, &batBlinkOff);
-	w = (int16_t)((strlen(bat) * 6) + 3);
+	snprintf(pwr, sizeof(pwr), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
+
+	// Усе шрифтом 8x16, як назва зони
+	w = (int16_t)((strlen(bat) * 8) + 3);
 	x = (int16_t)(x - w);
 	displayThemeApply(batKey, THEME_ITEM_BG);
 	if (batBlinkOff)
 	{
-		displayDrawRoundRect(x, (EFIR_Y_ZONE - 1), w, (FONT_SIZE_1_HEIGHT + 1), 2, true);
+		displayDrawRoundRect(x, EFIR_Y_ZONE, w, FONT_SIZE_3_HEIGHT, 2, true);
 	}
 	else
 	{
-		displayFillRoundRect(x, (EFIR_Y_ZONE - 1), w, (FONT_SIZE_1_HEIGHT + 1), 2, true);
+		displayFillRoundRect(x, EFIR_Y_ZONE, w, FONT_SIZE_3_HEIGHT, 2, true);
 	}
-	displayPrintCore((int16_t)(x + 2), EFIR_Y_ZONE, bat, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, (batBlinkOff == false));
-	x = (int16_t)(x - 1);
+	displayPrintCore((int16_t)(x + 2), EFIR_Y_ZONE, bat, FONT_SIZE_3, TEXT_ALIGN_LEFT, (batBlinkOff == false));
+	x = (int16_t)(x - 2);
 
-	// Потужність (жирна -- своя для каналу; щойно змінена -- 1,5 с залита)
-	snprintf(pwr, sizeof(pwr), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
-	w = (int16_t)(strlen(pwr) * 6);
-	x = (int16_t)(x - w - (flash ? 1 : 0));
+	w = (int16_t)(strlen(pwr) * 8);
+	x = (int16_t)(x - w);
 	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
 	if (flash)
 	{
-		displayFillRect((int16_t)(x - 1), (EFIR_Y_ZONE - 1), (int16_t)(w + 2), (FONT_SIZE_1_HEIGHT + 1), false);
+		displayFillRect((int16_t)(x - 1), EFIR_Y_ZONE, (int16_t)(w + 2), FONT_SIZE_3_HEIGHT, false);
 	}
-	displayPrintCore(x, EFIR_Y_ZONE, pwr, ((perChannel || flash) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, flash);
-	x = (int16_t)(x - 2 - (flash ? 1 : 0));
-
-	// GPS (кольоровий -- є фікс)
-	if (SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON)
+	displayPrintCore(x, EFIR_Y_ZONE, pwr, FONT_SIZE_3, TEXT_ALIGN_LEFT, flash);
+	if (perChannel)
 	{
-		bool fix = ((gpsData.Status & GPS_STATUS_HAS_FIX) != 0);
+		// потужність задана для каналу -- підкреслена (у шрифті 8x16 немає жирного)
+		displayDrawFastHLine(x, (EFIR_Y_ZONE + FONT_SIZE_3_HEIGHT - 1), w, (flash == false));
+	}
+	x = (int16_t)(x - 3);
 
+	if (gpsOn)
+	{
 		x = (int16_t)(x - 7);
 		displayThemeApply((fix ? THEME_ITEM_FG_GPS_COLOUR : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG);
-		displayDrawCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 3), 3, true);
-		displayFillCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 3), 1, true);
-		x = (int16_t)(x - 1);
+		displayDrawCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 7), 3, true);
+		displayFillCircle((int16_t)(x + 3), (EFIR_Y_ZONE + 7), 1, true);
+		x = (int16_t)(x - 4);
 	}
 
-	x = uiUtilityDrawMsgEnvelopes(x, (EFIR_Y_ZONE - 1));
-
-	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-	printLeft(0, x, EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
+	x = uiUtilityDrawMsgEnvelopes(x, (EFIR_Y_ZONE + 4));
+	{
+		char zb[EFIR_TEXT_LEN];
+		zoneFit(zb, sizeof(zb), s_zone, ((x - 1) / 8));
+		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+		printLeft(0, x, EFIR_Y_ZONE, zb, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+	}
 	displayThemeResetToDefault();
 }
 
@@ -991,7 +1025,7 @@ bool efirShowPower(void)
 	drawZoneLine();
 	if (uiNotificationIsVisible() == false)
 	{
-		displayRenderRows(((EFIR_Y_ZONE - 1) / 8), (DISPLAY_SIZE_Y / 8));
+		displayRenderRows((EFIR_Y_ZONE / 8), (DISPLAY_SIZE_Y / 8));
 	}
 	return true;
 }
