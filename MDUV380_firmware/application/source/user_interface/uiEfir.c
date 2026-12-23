@@ -16,6 +16,9 @@
  *
  * Передача (той самий екран): кільце TOT із секундами праворуч від героя, «TX частота» (DMR) / «TX m:ss» (FM, скільки вже) червоним,
  * смуга MIC на місці S-метра. Рядок тонів FM: «T..» і «R..» окремо; без тонів -- порожній.
+ *
+ * Той самий стиль на інших екранах (2026-12-23): VFO -- ввід частоти, межі скану, скан (рядки A..інфо свої, efirSetVfoExtra);
+ * «Подвійний прийом» = Dual Watch -- дві картки (efirDwCard); шапки «Подвійного прийому» і спектра -- у uiUtilities.c.
  */
 #include "user_interface/uiEfir.h"
 
@@ -53,6 +56,9 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #define EFIR_SMETER_BAR_W (EFIR_SMETER_FW - 2)            // 128: смуга всередині рамки
 #define EFIR_Y_SCALE      (EFIR_Y_SMETER + 2)   // лише межа очистки: під рамкою -- рисочки (y+9)
 #define EFIR_Y_ZONE       112
+#define EFIR_Y_LIM_LO     36    // межі скану: «Від» -- цифри 16x32 (y=36..67)
+#define EFIR_Y_LIM_HI     70    // «До» (y=70..101)
+#define EFIR_LIM_X        28    // цифри меж -- після підпису (3 знаки 8x16 + проміжок)
 #define EFIR_ICON_W       9
 #define EFIR_ICON_TEXT_X  12
 
@@ -135,6 +141,10 @@ static bool efirMenuMatches(void)
 	return (((s_screen == EFIR_SCREEN_CHANNEL) && (menu == UI_CHANNEL_MODE)) || ((s_screen == EFIR_SCREEN_VFO) && (menu == UI_VFO_MODE)));
 }
 
+static efirVfoExtra_t s_vfo = { .kind = EFIR_VFO_PLAIN };   // VFO: ввід частоти, межі скану, скан (efirSetVfoExtra після efirBegin)
+static bool vfoEntryKind(void);
+static void drawVfoExtra(uint32_t rx, uint32_t tx);
+
 static bool s_details = false;   // SK1: сторінка деталей каналу (частоти RX/TX, TG або тони і SQL, заряд у вольтах)
 
 bool efirIsActive(void)
@@ -149,6 +159,7 @@ void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected, int txSecs
 		s_micW = 0;
 	}
 	s_screen = screen;
+	s_vfo.kind = EFIR_VFO_PLAIN;   // інший вигляд VFO задає efirSetVfoExtra() після efirBegin
 	s_details = (uiDataGlobal.displayChannelSettings && (txSecs < 0));   // SK1 утримано: деталі каналу
 	s_vfoTxSel = vfoTxSelected;
 	s_txSecs = txSecs;
@@ -172,7 +183,10 @@ bool efirResume(void)
 {
 	if (s_active && efirMenuMatches())
 	{
+		efirVfoKind_t kind = s_vfo.kind;
+
 		efirBegin(s_screen, true, s_vfoTxSel, -1);
+		s_vfo.kind = kind;   // той самий вигляд VFO (скан, ввід), що в останньому кадрі
 		return true;
 	}
 	return false;
@@ -623,15 +637,16 @@ static const char *const s_iconEnvelope[] = {
 };
 
 // Фішка зі значком (і числом) притиснута правим краєм до right; повертає її ліву межу
-static int16_t iconChip(int16_t right, int16_t y, themeItem_t key, const char *const *rows, int nRows, const char *num)
+// h -- висота фішки: 16 у тілі, 17 у шапці (текст -- на 1 px нижче, як у фішках шапки)
+static int16_t iconChip(int16_t right, int16_t y, int16_t h, themeItem_t key, const char *const *rows, int nRows, const char *num)
 {
 	int iconW = (int)strlen(rows[0]);
 	int16_t w = (int16_t)(2 + iconW + ((num != NULL) ? (1 + ((int)strlen(num) * 8)) : 0) + 2);
 	int16_t x = (int16_t)(right - w);
-	int16_t iy = (int16_t)(y + ((FONT_SIZE_3_HEIGHT - nRows) / 2));
+	int16_t iy = (int16_t)(y + ((h - nRows) / 2));
 
 	displayThemeApply(key, THEME_ITEM_BG);
-	displayFillRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+	displayFillRoundRect(x, y, w, h, 2, true);
 	for (int r = 0; r < nRows; r++)
 	{
 		for (int c = 0; c < iconW; c++)
@@ -644,13 +659,13 @@ static int16_t iconChip(int16_t right, int16_t y, themeItem_t key, const char *c
 	}
 	if (num != NULL)
 	{
-		displayPrintCore((int16_t)(x + 2 + iconW + 1), y, num, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+		displayPrintCore((int16_t)(x + 2 + iconW + 1), (int16_t)(y + ((h - FONT_SIZE_3_HEIGHT + 1) / 2)), num, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
 	}
 	return x;
 }
 
 // Конверти непрочитаних: SMS DMR -- кольором контакту (як фішка DMR), APRS -- білим (як фішка APRS)
-static int16_t envelopeChips(int16_t right, int16_t y)
+static int16_t envelopeChips(int16_t right, int16_t y, int16_t h)
 {
 #if defined(DUAL_CHANNEL_ENABLED)   // uiUnreadCount() -- там же
 	static const char kinds[2] = { 'D', 'A' };
@@ -664,12 +679,13 @@ static int16_t envelopeChips(int16_t right, int16_t y)
 			char num[4];
 
 			snprintf(num, sizeof(num), "%u", ((n > 99U) ? 99U : n));
-			right = (int16_t)(iconChip(right, y, ((kinds[k] == 'D') ? THEME_ITEM_FG_CHANNEL_CONTACT : THEME_ITEM_FG_ZONE_NAME),
+			right = (int16_t)(iconChip(right, y, h, ((kinds[k] == 'D') ? THEME_ITEM_FG_CHANNEL_CONTACT : THEME_ITEM_FG_ZONE_NAME),
 					s_iconEnvelope, (int)(sizeof(s_iconEnvelope) / sizeof(s_iconEnvelope[0])), num) - 2);
 		}
 	}
 #else
 	(void)y;
+	(void)h;
 #endif
 	return right;
 }
@@ -712,7 +728,7 @@ static void zoneSplit(char *name, size_t nl, char *num, size_t nn, char *roam, s
 }
 
 // Текстова фішка 8x16 (залита або контур), правим краєм до right; повертає ліву межу
-static int16_t textChip(int16_t right, int16_t y, themeItem_t key, const char *t, bool filled)
+static int16_t textChipH(int16_t right, int16_t y, int16_t h, themeItem_t key, const char *t, bool filled)
 {
 	int16_t w = (int16_t)((strlen(t) * 8) + 3);
 	int16_t x = (int16_t)(right - w);
@@ -720,14 +736,19 @@ static int16_t textChip(int16_t right, int16_t y, themeItem_t key, const char *t
 	displayThemeApply(key, THEME_ITEM_BG);
 	if (filled)
 	{
-		displayFillRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+		displayFillRoundRect(x, y, w, h, 2, true);
 	}
 	else
 	{
-		displayDrawRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+		displayDrawRoundRect(x, y, w, h, 2, true);
 	}
-	displayPrintCore((int16_t)(x + 2), y, t, FONT_SIZE_3, TEXT_ALIGN_LEFT, filled);
+	displayPrintCore((int16_t)(x + 2), (int16_t)(y + ((h - FONT_SIZE_3_HEIGHT + 1) / 2)), t, FONT_SIZE_3, TEXT_ALIGN_LEFT, filled);
 	return x;
+}
+
+static int16_t textChip(int16_t right, int16_t y, themeItem_t key, const char *t, bool filled)
+{
+	return textChipH(right, y, FONT_SIZE_3_HEIGHT, key, t, filled);
 }
 
 // Праворуч у рядку стану: замок AES (канал із шифруванням) і конверти непрочитаних. Повертає праву межу тексту стану.
@@ -738,7 +759,7 @@ static int16_t stateChips(void)
 #if defined(ENABLE_AES)
 	if (uiAesLockShown())
 	{
-		right = (int16_t)(iconChip(right, EFIR_Y_STATE, THEME_ITEM_FG_CHANNEL_NAME, s_iconLock, (int)(sizeof(s_iconLock) / sizeof(s_iconLock[0])), NULL) - 2);
+		right = (int16_t)(iconChip(right, EFIR_Y_STATE, FONT_SIZE_3_HEIGHT, THEME_ITEM_FG_CHANNEL_NAME, s_iconLock, (int)(sizeof(s_iconLock) / sizeof(s_iconLock[0])), NULL) - 2);
 	}
 #endif
 	if (s_screen == EFIR_SCREEN_CHANNEL)
@@ -753,7 +774,7 @@ static int16_t stateChips(void)
 			right = (int16_t)(textChip(right, EFIR_Y_STATE, THEME_ITEM_FG_DECORATION, roam, true) - 2);   // список роумінгу
 		}
 	}
-	right = envelopeChips(right, EFIR_Y_STATE);
+	right = envelopeChips(right, EFIR_Y_STATE, FONT_SIZE_3_HEIGHT);
 	return right;
 }
 
@@ -836,7 +857,7 @@ static void drawState(void)
 	{
 		// виклик без хвоста і без звуку (чужий TG) -- порожньо
 	}
-	else if ((s_screen == EFIR_SCREEN_VFO) && ((tx != rx) || s_vfoTxSel))
+	else if ((s_screen == EFIR_SCREEN_VFO) && (s_vfo.kind == EFIR_VFO_PLAIN) && ((tx != rx) || s_vfoTxSel))
 	{
 		char t[16];
 
@@ -1023,6 +1044,10 @@ void efirDrawLower(void)
 			displayRenderRows((EFIR_Y_ZONE / 8), (DISPLAY_SIZE_Y / 8));
 		}
 	}
+	if (vfoEntryKind())
+	{
+		return;   // ввід частоти / меж: лише цифри (рядка стану й S-метра нема, рядки не чіпаємо)
+	}
 	drawState();
 	if (volumeVisible())
 	{
@@ -1081,6 +1106,17 @@ static bool batteryText(char *buf, size_t n, themeItem_t *key, bool *lowBlinkOff
 	return low;
 }
 
+// Фішка заряду правим краєм до right (низький заряд -- блимає контуром); повертає ліву межу
+static int16_t batteryChip(int16_t right, int16_t y, int16_t h)
+{
+	char bat[8];
+	themeItem_t key;
+	bool blinkOff;
+
+	batteryText(bat, sizeof(bat), &key, &blinkOff);
+	return textChipH(right, y, h, key, bat, (blinkOff == false));
+}
+
 // Знімок того, що показує рядок зони праворуч (заряд, GPS): змінився -- efirDrawLower() перемальовує рядок
 static uint32_t zoneSignature(void)
 {
@@ -1107,9 +1143,6 @@ static uint32_t zoneSignature(void)
 static void drawZoneLine(void)
 {
 	char pwr[12];
-	char bat[8];
-	themeItem_t batKey;
-	bool batBlinkOff;
 	uint8_t powerLevel = trxGetPowerLevel();
 	bool perChannel = ((currentChannelData->libreDMR_Power != 0x00) && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH)));
 	bool flash = s_pwrShown;
@@ -1123,23 +1156,10 @@ static void drawZoneLine(void)
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
 	displayFillRect(0, EFIR_Y_ZONE, DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - EFIR_Y_ZONE), true);
 
-	batteryText(bat, sizeof(bat), &batKey, &batBlinkOff);
 	snprintf(pwr, sizeof(pwr), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
 
 	// Усе шрифтом 8x16, як назва зони
-	w = (int16_t)((strlen(bat) * 8) + 3);
-	x = (int16_t)(x - w);
-	displayThemeApply(batKey, THEME_ITEM_BG);
-	if (batBlinkOff)
-	{
-		displayDrawRoundRect(x, EFIR_Y_ZONE, w, FONT_SIZE_3_HEIGHT, 2, true);
-	}
-	else
-	{
-		displayFillRoundRect(x, EFIR_Y_ZONE, w, FONT_SIZE_3_HEIGHT, 2, true);
-	}
-	displayPrintCore((int16_t)(x + 2), EFIR_Y_ZONE, bat, FONT_SIZE_3, TEXT_ALIGN_LEFT, (batBlinkOff == false));
-	x = (int16_t)(x - 2);
+	x = (int16_t)(batteryChip(x, EFIR_Y_ZONE, FONT_SIZE_3_HEIGHT) - 2);
 
 	w = (int16_t)(strlen(pwr) * 8);
 	x = (int16_t)(x - w);
@@ -1315,6 +1335,11 @@ void efirFinish(bool qso)
 			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
 			displayFillRoundRect(0, EFIR_Y_A, 13, FONT_SIZE_3_HEIGHT, 3, true);
 			displayPrintCore(3, EFIR_Y_A, letter, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+			if (s_vfo.kind != EFIR_VFO_PLAIN)
+			{
+				drawVfoExtra(rx, tx);   // ввід частоти, межі скану, скан VFO: свій вміст рядків A..інфо
+				goto lower;
+			}
 			displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
 			printLeft(18, aRight, EFIR_Y_A, (digital ? s_contact : "VFO"), FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 		}
@@ -1446,6 +1471,7 @@ void efirFinish(bool qso)
 		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 	}
 
+lower:
 	drawZoneLine();
 
 	if (s_txSecs >= 0)
@@ -1458,6 +1484,275 @@ void efirFinish(bool qso)
 	s_inFull = false;
 
 	displayThemeResetToDefault();
+}
+
+// ---------------------------------------------------------------- шапка інших екранів (uiUtilities.c малює смугу, фішки й годинник)
+
+// Праворуч у шапці «Подвійного прийому» / спектра: фішка заряду, ліворуч від неї -- конверти непрочитаних (dw). Повертає ліву межу.
+int16_t efirHeaderRightChips(int16_t right, int16_t y, int16_t h, bool envelopes)
+{
+	right = (int16_t)(batteryChip(right, y, h) - 1);
+	if (envelopes)
+	{
+		right = (int16_t)(envelopeChips(right, y, h) - 1);
+	}
+	displayThemeResetToDefault();
+	return right;
+}
+
+#if defined(DUAL_CHANNEL_ENABLED)
+// ---------------------------------------------------------------- «Подвійний прийом» (Dual Watch) у стилі «Ефіру» (його вибір, 2026-12-23)
+// Дві картки без рамок, між ними -- одна лінія. Рядки (від верху картки y): 1 -- стрілка обраної, назва, фішка режиму (8x16, y+1);
+// 2 -- абонент / контакт / частота FM ліворуч, коротка частота або відстань праворуч (8x16, y+18); 3 -- TG, TS, CC або тони ліворуч,
+// потужність і фішка замка праворуч (8x16, y+34); 4 -- тонкий S-метр картки, де чути (2 px, y+50).
+
+// Рядок 3: частини по черзі, поки влазять (TG > TS > CC); перша, що не влазить і сама, -- обрізається
+static void dwJoinParts(char *out, size_t size, const char *const *parts, int n, int maxChars)
+{
+	size_t len = 0;
+
+	out[0] = 0;
+	for (int i = 0; i < n; i++)
+	{
+		size_t pl;
+
+		if ((parts[i] == NULL) || (parts[i][0] == 0))
+		{
+			continue;
+		}
+		pl = strlen(parts[i]);
+		if ((len + ((len != 0) ? 1U : 0U) + pl) > (size_t)maxChars)
+		{
+			if (len == 0)
+			{
+				snprintf(out, size, "%.*s", maxChars, parts[i]);
+			}
+			break;
+		}
+		len += (size_t)snprintf((out + len), (size - len), "%s%s", ((len != 0) ? " " : ""), parts[i]);
+	}
+}
+
+int16_t efirDwCard(int16_t y, const efirDwCard_t *c)
+{
+	int16_t right = DISPLAY_SIZE_X;
+	int16_t r2x = -1;
+	char l3[EFIR_TEXT_LEN];
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, y, DISPLAY_SIZE_X, EFIR_DW_CARD_H, true);
+
+	// Рядок 1
+	if (c->selected)
+	{
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		displayFillTriangle(1, (y + EFIR_DW_ROW1_DY + 1), 1, (y + EFIR_DW_ROW1_DY + 13), 7, (y + EFIR_DW_ROW1_DY + 7), true);
+	}
+	if ((c->mode != NULL) && (c->mode[0] != 0))
+	{
+		right = (int16_t)(textChip(right, (y + EFIR_DW_ROW1_DY), (c->hearing ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), c->mode, true) - 2);
+	}
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+	printLeft(EFIR_DW_NAME_X, right, (y + EFIR_DW_ROW1_DY), c->name, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+
+	// Рядок 2: ліва частина важливіша -- права лише коли обидві влазять з проміжком в один знак;
+	// r2First (відстань до кореспондента) -- навпаки: обрізається кінець лівої (ім'я після позивного)
+	{
+		size_t ll = strlen(c->l2);
+		size_t rl = ((c->r2 != NULL) ? strlen(c->r2) : 0U);
+		int16_t l2Right = DISPLAY_SIZE_X;
+
+		if ((rl != 0U) && (c->r2First || ((int)((ll + 1U + rl) * 8) <= c->r2Right)))
+		{
+			r2x = (int16_t)(c->r2Right - (int16_t)(rl * 8));
+			l2Right = (int16_t)(r2x - 8);
+			displayThemeApply(c->r2Key, THEME_ITEM_BG);
+			displayPrintCore(r2x, (y + EFIR_DW_ROW2_DY), c->r2, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+		}
+		displayThemeApply(c->l2Key, THEME_ITEM_BG);
+		printLeft(0, l2Right, (y + EFIR_DW_ROW2_DY), c->l2, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+	}
+
+	// Рядок 3: праворуч замок і потужність, ліворуч -- що влізе
+	right = DISPLAY_SIZE_X;
+	if (c->aes)
+	{
+		right = (int16_t)(iconChip(right, (y + EFIR_DW_ROW3_DY), FONT_SIZE_3_HEIGHT, THEME_ITEM_FG_CHANNEL_NAME, s_iconLock, (int)(sizeof(s_iconLock) / sizeof(s_iconLock[0])), NULL) - 2);
+	}
+	if ((c->power != NULL) && (c->power[0] != 0))
+	{
+		right = (int16_t)(right - (int16_t)(strlen(c->power) * 8));
+		displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+		displayPrintCore(right, (y + EFIR_DW_ROW3_DY), c->power, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+		right = (int16_t)(right - 8);
+	}
+	dwJoinParts(l3, sizeof(l3), c->l3, 3, (right / 8));
+	displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+	displayPrintCore(0, (y + EFIR_DW_ROW3_DY), l3, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+
+	displayThemeResetToDefault();
+	return r2x;
+}
+
+// S-метр картки, де чути: тонка смуга на всю ширину (понад S9 -- кольором «S9+»); active == false -- лише стерти
+void efirDwMeter(int16_t y, bool active)
+{
+	int16_t my = (int16_t)(y + EFIR_DW_METER_DY);
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, my, DISPLAY_SIZE_X, EFIR_DW_METER_H, true);
+	if (active)
+	{
+		int dbm = trxGetRSSIdBm(RADIO_DEVICE_PRIMARY);
+		int w = (DISPLAY_SIZE_X - 2);
+		int pos = CLAMP(uiUtilitySmeterPos(dbm, w), 0, w);
+		int s9 = uiUtilitySmeterPos(SMETER_S9, w);
+
+		if (pos > 0)
+		{
+			displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
+			displayFillRect(1, my, (int16_t)MIN(pos, s9), EFIR_DW_METER_H, false);
+		}
+		if (pos > s9)
+		{
+			displayThemeApply(THEME_ITEM_FG_RSSI_BAR_S9P, THEME_ITEM_BG);
+			displayFillRect((int16_t)(1 + s9), my, (int16_t)(pos - s9), EFIR_DW_METER_H, false);
+		}
+	}
+	displayThemeResetToDefault();
+}
+
+// Лінія між картками
+void efirDwSeparator(void)
+{
+	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+	displayDrawFastHLine(0, EFIR_DW_SEP_Y, DISPLAY_SIZE_X, true);
+	displayThemeResetToDefault();
+}
+#endif // DUAL_CHANNEL_ENABLED
+
+// ---------------------------------------------------------------- VFO: ввід частоти, межі скану, скан VFO (його вибір, 2026-12-23)
+// Рядок A -- фішка VFO і заголовок; велике -- цифри 16x32; рядок інфо -- друга частота / межі зі стрілкою напрямку.
+// Під час вводу S-метра й рядка стану нема (лише цифри); низ -- потужність і заряд, як на головному екрані.
+
+void efirSetVfoExtra(const efirVfoExtra_t *x)
+{
+	if (x == NULL)
+	{
+		s_vfo.kind = EFIR_VFO_PLAIN;
+		return;
+	}
+	s_vfo = *x;
+	s_vfo.digits[sizeof(s_vfo.digits) - 1] = 0;
+}
+
+bool efirVfoScanChip(themeItem_t *key)
+{
+	if ((efirIsActive() == false) || (s_vfo.kind != EFIR_VFO_SCAN))
+	{
+		return false;
+	}
+	*key = (s_vfo.onSignal ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_NAME);
+	return true;
+}
+
+static bool vfoEntryKind(void)
+{
+	return ((s_vfo.kind == EFIR_VFO_FREQ_ENTRY) || (s_vfo.kind == EFIR_VFO_LIMITS_ENTRY));
+}
+
+// Цифри вводу: n знаків digits (решта -- «_»), крапка після третього; курсор -- риска під знаком index (блимає)
+static void bigDigits(int16_t x, int16_t y, int from, int n, themeItem_t key, int cursor)
+{
+	char buf[12];
+	int k = 0;
+	int len = (int)strlen(s_vfo.digits);
+
+	for (int i = 0; i < n; i++)
+	{
+		char ch = (((from + i) < len) ? s_vfo.digits[from + i] : '-');
+
+		if (i == 3)
+		{
+			buf[k++] = '.';
+		}
+		buf[k++] = ((ch == '-') ? '_' : ch);
+	}
+	buf[k] = 0;
+	displayThemeApply(key, THEME_ITEM_BG);
+	displayPrintCore(x, y, buf, FONT_SIZE_4, TEXT_ALIGN_LEFT, false);
+
+	if ((cursor >= 0) && (cursor < n) && (((ticksGetMillis() / 500U) & 1U) == 0U))
+	{
+		int16_t cx = (int16_t)(x + ((cursor + ((cursor >= 3) ? 1 : 0)) * 16));
+
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		displayFillRect(cx, (int16_t)(y + FONT_SIZE_4_HEIGHT - 3), 15, 3, false);
+	}
+}
+
+static void drawVfoExtra(uint32_t rx, uint32_t tx)
+{
+	char line[EFIR_TEXT_LEN];
+	char f[16];
+	const char *title = EFIR_VFO_SCAN_TITLE;
+
+	if (s_vfo.kind == EFIR_VFO_FREQ_ENTRY)
+	{
+		title = (s_vfo.txEntry ? EFIR_VFO_TX_TITLE : EFIR_VFO_RX_TITLE);
+	}
+	else if (s_vfo.kind == EFIR_VFO_LIMITS_ENTRY)
+	{
+		title = EFIR_VFO_LIMITS_TITLE;
+	}
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+	printLeft(18, DISPLAY_SIZE_X, EFIR_Y_A, title, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+
+	switch (s_vfo.kind)
+	{
+		case EFIR_VFO_FREQ_ENTRY:
+			bigDigits(0, EFIR_Y_HERO, 0, 8, (s_vfo.txEntry ? THEME_ITEM_FG_TX_FREQ : THEME_ITEM_FG_RX_FREQ), s_vfo.index);
+			fmtFreq(f, sizeof(f), (s_vfo.txEntry ? rx : tx), 5);
+			snprintf(line, sizeof(line), "%s %s", (s_vfo.txEntry ? "RX" : "TX"), f);
+			displayThemeApply((s_vfo.txEntry ? THEME_ITEM_FG_RX_FREQ : THEME_ITEM_FG_TX_FREQ), THEME_ITEM_BG);
+			printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, line, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+			break;
+
+		case EFIR_VFO_LIMITS_ENTRY:
+			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+			displayPrintCore(0, (EFIR_Y_LIM_LO + 8), EFIR_VFO_FROM, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+			displayPrintCore(0, (EFIR_Y_LIM_HI + 8), EFIR_VFO_TO, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+			bigDigits(EFIR_LIM_X, EFIR_Y_LIM_LO, 0, 6, THEME_ITEM_FG_RX_FREQ, ((s_vfo.index < 6) ? s_vfo.index : -1));
+			bigDigits(EFIR_LIM_X, EFIR_Y_LIM_HI, 6, 6, THEME_ITEM_FG_RX_FREQ, ((s_vfo.index >= 6) ? (s_vfo.index - 6) : -1));
+			break;
+
+		default:   // EFIR_VFO_SCAN
+		{
+			int16_t x;
+
+			fmtFreq(line, sizeof(line), rx, 5);
+			displayThemeApply((s_vfo.onSignal ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_RX_FREQ), THEME_ITEM_BG);
+			printHero(line, false);
+
+			snprintf(f, sizeof(f), "%u.%03u", (unsigned)(s_vfo.lo / 100000U), (unsigned)((s_vfo.lo % 100000U) / 100U));
+			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+			displayPrintCore(0, EFIR_Y_INFO, f, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+			x = (int16_t)((strlen(f) * 8) + 4);
+			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+			if (s_vfo.up)
+			{
+				displayFillTriangle(x, (EFIR_Y_INFO + 3), x, (EFIR_Y_INFO + 13), (int16_t)(x + 6), (EFIR_Y_INFO + 8), true);
+			}
+			else
+			{
+				displayFillTriangle((int16_t)(x + 6), (EFIR_Y_INFO + 3), (int16_t)(x + 6), (EFIR_Y_INFO + 13), x, (EFIR_Y_INFO + 8), true);
+			}
+			snprintf(f, sizeof(f), "%u.%03u", (unsigned)(s_vfo.hi / 100000U), (unsigned)((s_vfo.hi % 100000U) / 100U));
+			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+			displayPrintCore((int16_t)(x + 11), EFIR_Y_INFO, f, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+			break;
+		}
+	}
 }
 
 // Маяк APRS (разовий SK1+3 або ручний): тік каналу/VFO на час маяка повертається зарані, тож шапку з червоною фішкою «APRS»

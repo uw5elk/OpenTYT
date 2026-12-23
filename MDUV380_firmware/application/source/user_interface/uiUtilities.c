@@ -39,6 +39,9 @@
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
+#if defined(EFIR_ENABLED)
+#include "user_interface/languages/efir_ua.h"   /* «Ефір»: фішки шапки спектра (cp1251) */
+#endif
 #include "user_interface/menu_grid.h"
 #include "functions/dmr_data.h"   /* R127-FIX2: dmrDataTxBusy() -- передача даних не рахується «передачею» для екрана */
 #include "user_interface/uiLocalisation.h"
@@ -2457,6 +2460,8 @@ static int16_t efirHeaderChip(int16_t x, const char *s, themeItem_t key, bool fi
 	return (int16_t)(x + w + 1);
 }
 
+static int16_t efirHeaderClock(int16_t xMin);
+
 static void efirRenderHeader(bool forceBatteryDisplay)
 {
 	(void)forceBatteryDisplay;   // заряд -- завжди внизу, у рядку зони
@@ -2470,7 +2475,6 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 #endif
 			) || uiDataGlobal.Scan.toneActive);
 	bool blink = (((ticksGetMillis() / 500U) & 1U) != 0U);
-	bool apoEnabled = (nonVolatileSettings.apo > 0);
 	bool hotspot = ((nonVolatileSettings.hotspotType != HOTSPOT_TYPE_OFF) && ((radioMode != RADIO_MODE_ANALOG) || (uiDataGlobal.dmrDisabled == false)));
 	bool special = uiDataGlobal.talkaround;
 	const char *modeText;
@@ -2520,9 +2524,11 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		bool filled = (special == false);
 		int16_t x0 = x;
 
-		if (scanIsActive && blink)
+		themeItem_t scanKey;
+
+		if (scanIsActive && blink && (efirVfoScanChip(&scanKey) == false))
 		{
-			filled = !filled;   // сканування: режим блимає (як стокова інверсія)
+			filled = !filled;   // сканування: режим блимає (як стокова інверсія); скан VFO -- окрема фішка «SCAN»
 		}
 		x = efirHeaderChip(x, modeText, modeKey, filled, hotspot);
 		if (audioAmpIsMuted())
@@ -2601,7 +2607,26 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		x = efirHeaderChip(x, "APRS", THEME_ITEM_FG_ZONE_NAME, true, false);
 	}
 
-	// 4) Справа: годинник 8x16 (заряд, GPS і потужність -- у рядку зони внизу екрана, uiEfir.c). Риска під годинником -- APO.
+	// 4) Скан VFO: фішка «SCAN» (жовта -- шукає, зелена -- зупинився на сигналі)
+	{
+		themeItem_t scanKey;
+
+		if (efirVfoScanChip(&scanKey))
+		{
+			x = efirHeaderChip(x, "SCAN", scanKey, true, false);
+		}
+	}
+
+	// 5) Справа: годинник 8x16 (заряд, GPS і потужність -- у рядку зони внизу екрана, uiEfir.c)
+	(void)efirHeaderClock(x);
+
+	displayThemeResetToDefault();
+}
+
+/* Годинник 8x16 праворуч у шапці «Ефіру» (риска під ним -- APO), лише якщо не налазить на фішки, що кінчаються на xMin.
+ * Повертає лівий край годинника (DISPLAY_SIZE_X -- годинника нема). */
+static int16_t efirHeaderClock(int16_t xMin)
+{
 	if (settingsIsOptionBitSet(BIT_DISPLAY_TIME_IN_HEADER))
 	{
 		char timeBuf[8];
@@ -2612,21 +2637,68 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		snprintf(timeBuf, sizeof(timeBuf), "%02u%c%02u", timeAndDate.tm_hour, (((timeAndDate.tm_sec % 2) == 0) ? ':' : ' '), timeAndDate.tm_min);
 		timeW = (int16_t)(strlen(timeBuf) * 8);
 
-		if ((x + timeW + 1) <= DISPLAY_SIZE_X)
+		if ((xMin + timeW + 1) <= DISPLAY_SIZE_X)
 		{
 			int16_t xr = (int16_t)(DISPLAY_SIZE_X - timeW - 1);
 
 			displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
 			displayPrintCore(xr, EFH_TEXT_Y, timeBuf, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
-			if (apoEnabled)
+			if (nonVolatileSettings.apo > 0)
 			{
 				displayDrawFastHLine(xr, (EFH_Y + EFH_H - 2), (int16_t)(timeW - 1), true);
 			}
+			return xr;
 		}
 	}
+	return DISPLAY_SIZE_X;
+}
 
+#if defined(DUAL_CHANNEL_ENABLED)
+/* «Подвійний прийом» у стилі «Ефіру»: фішка «DW», праворуч годинник, ліворуч від нього заряд і конверти непрочитаних (SMS DMR, APRS). */
+static void efirRenderDwHeader(void)
+{
+	int16_t x;
+
+	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
+	displayFillRect(0, 0, DISPLAY_SIZE_X, EFIR_HEADER_H, true);
+	x = efirHeaderChip(1, "DW", THEME_ITEM_FG_CHANNEL_CONTACT, true, false);
+	(void)efirHeaderRightChips((int16_t)(efirHeaderClock(x) - 2), EFH_Y, EFH_H, true);
 	displayThemeResetToDefault();
 }
+#endif
+
+#if defined(ENABLE_FAST_SCAN)
+/* Спектр у стилі «Ефіру»: фішка режиму (зелена, поки слухаємо сигнал), «Центр» або «Від-До», «>>» (автопрокрутка; число -- проходів
+ * на вікно), праворуч годинник і заряд. Межі огляду -- підписами під графіком (uiVFOMode.c), ширина в шапці вже не потрібна. */
+static void efirRenderSweepHeader(void)
+{
+	uint32_t lo, hi;
+	int16_t x;
+
+	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
+	displayFillRect(0, 0, DISPLAY_SIZE_X, EFIR_HEADER_H, true);
+	x = efirHeaderChip(1, ((trxGetMode() == RADIO_MODE_DIGITAL) ? "DMR" : "FM"),
+			(uiVFOModeSweepListening() ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), true, false);
+	x = efirHeaderChip(x, (uiVFOModeSweepRange(&lo, &hi) ? EFIR_SWEEP_RANGE : EFIR_SWEEP_CENTRE), THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
+	if (uiVFOModeSweepIsAutoScrolling())
+	{
+		char mark[6];
+		uint8_t passes = uiVFOModeSweepDwellPasses();
+
+		if (passes > 1)
+		{
+			snprintf(mark, sizeof(mark), ">>%u", (unsigned)(passes % 100U));
+		}
+		else
+		{
+			snprintf(mark, sizeof(mark), ">>");
+		}
+		x = efirHeaderChip(x, mark, THEME_ITEM_FG_CHANNEL_NAME, true, false);
+	}
+	(void)efirHeaderRightChips((int16_t)(efirHeaderClock(x) - 2), EFH_Y, EFH_H, false);
+	displayThemeResetToDefault();
+}
+#endif
 #endif
 
 #if defined(DUAL_CHANNEL_ENABLED)
@@ -2761,6 +2833,16 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 #endif
 		return;
 	}
+#if defined(ENABLE_FAST_SCAN)
+	if (isVFOSweepScanning)
+	{
+		efirRenderSweepHeader();   // «Ефір»: спектр -- фішки замість рядка 6x8
+#if defined(DUAL_CHANNEL_ENABLED)
+		currentChannelData = savedChannelData;
+#endif
+		return;
+	}
+#endif
 #endif
 
 	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
@@ -3276,9 +3358,14 @@ void uiUtilityRenderHeaderForChannel(const uiHeaderOverride_t *ov, bool forceBat
 // R98-FIX5 Б1: шапка екрана «Подвійного прийому» -- лише «DW» ліворуч, заряд і час праворуч (як у стоку); S-метра нема (він у картці).
 void uiUtilityRenderHeaderDw(bool forceBatteryDisplay)
 {
+#if defined(EFIR_ENABLED)
+	(void)forceBatteryDisplay;
+	efirRenderDwHeader();   // «Ефір»: фішки «DW», конверти, заряд, годинник
+#else
 	uiHeaderOverride_t ov = { .ch = NULL, .mode = 0U, .bw25 = 0U, .ts = 0U, .cc = 0U };
 
 	uiUtilityRenderHeaderCore(false, false, forceBatteryDisplay, &ov);
+#endif
 }
 #endif
 
@@ -3298,7 +3385,11 @@ void uiUtilityRedrawHeaderOnly(bool isVFODualWatchScanning, bool isVFOSweepScann
 		}
 		else
 		{
+#if defined(EFIR_ENABLED)
+			displayRenderRows(0, ((EFIR_HEADER_H + 7) / 8));   // «Ефір»: шапка y=0..19
+#else
 			displayRenderRows(0, 2);
+#endif
 		}
 		return;
 	}
@@ -3339,6 +3430,13 @@ void uiUtilityRedrawHeaderOnly(bool isVFODualWatchScanning, bool isVFOSweepScann
 	}
 	else
 	{
+#if defined(EFIR_ENABLED) && defined(ENABLE_FAST_SCAN)
+		if (isVFOSweepScanning)
+		{
+			displayRenderRows(0, ((EFIR_HEADER_H + 7) / 8));   // «Ефір»: шапка спектра y=0..19
+			return;
+		}
+#endif
 		displayRenderRows(0, uiUtilityRSSIRenderEndRow(2));
 	}
 }

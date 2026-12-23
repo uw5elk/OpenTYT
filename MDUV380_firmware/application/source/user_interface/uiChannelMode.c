@@ -6330,6 +6330,157 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 		dualEntryText(l2, sizeof(l2));   // R98-FIX3 А1: набір цифр для цієї картки -- поле введення в рядку 2
 	}
 
+#if defined(EFIR_ENABLED)
+	// «Ефір» (його вибір, 2026-12-23): картка без рамки; обрана -- стрілка перед назвою; режим -- фішкою (зелена -- тут чути); рядок 3 -- 8x16,
+	// TG > TS > CC (зайве відкидається з кінця), тому біжучої стрічки нема; відстань і азимут виклику -- у рядку 2 праворуч.
+	{
+		efirDwCard_t c;
+		char nm[24];
+		char r2[DW_R3_SIZE];
+		char p0[24];
+		char p1[12];
+		char p2[8];
+		char pw[12];
+		bool entry = ((directChannelNumber != 0) && (isB == dcPointerB()));
+		int16_t r2x;
+
+		mq->win = 0U;   // стрічки нема
+		nm[0] = 0;
+		r2[0] = 0;
+		p0[0] = 0;
+		p1[0] = 0;
+		p2[0] = 0;
+		pw[0] = 0;
+
+		if (isVfo)
+		{
+			snprintf(nm, sizeof(nm), "VFO %c", ((vfoType == DC_TYPE_VFO_B) ? 'B' : 'A'));
+		}
+		else
+		{
+			snprintf(nm, sizeof(nm), "%s", name);
+		}
+
+		memset(&c, 0, sizeof(c));
+		c.name = nm;
+		c.selected = selected;
+		c.hearing = active;
+		c.l2 = l2;
+		c.l2Key = (callerHere ? THEME_ITEM_FG_CHANNEL_CONTACT_INFO : THEME_ITEM_FG_CHANNEL_CONTACT);
+		c.r2 = r2;
+		c.r2Key = THEME_ITEM_FG_RX_FREQ;
+		c.r2Right = DISPLAY_SIZE_X;
+		c.l3[0] = p0;
+		c.l3[1] = p1;
+		c.l3[2] = p2;
+		c.power = pw;
+		c.aes = aes;
+
+		if (known)
+		{
+			uint8_t lvl = ((rec->libreDMR_Power != 0x00) ? (uint8_t)(rec->libreDMR_Power - 1U) : nonVolatileSettings.txPowerLevel);
+
+			snprintf(pw, sizeof(pw), "%s%s", UI_SAFE_STR(getPowerLevel(lvl)), UI_SAFE_STR(getPowerLevelUnit(lvl)));
+
+			if (rec->chMode == RADIO_MODE_DIGITAL)
+			{
+				c.mode = "DMR";
+				snprintf(r2, sizeof(r2), "%u.%03u", (unsigned)(rec->rxFreq / 100000U), (unsigned)((rec->rxFreq % 100000U) / 100U));
+				if (callerHere && (LinkHead != NULL))
+				{
+					snprintf(p0, sizeof(p0), "%.11s", LinkHead->talkgroup);
+				}
+				else
+				{
+					char dn[17];
+					bool numOnly;
+					uint8_t tsFlags;
+					uint32_t dest = dualDestination(rec, dn, &numOnly, &tsFlags, dualCardTgIdx(isB, vfoType));
+
+					if (numOnly == false)
+					{
+						snprintf(p0, sizeof(p0), "%s%u", (((dest >> 24) != TG_CALL_FLAG) ? "PC" : "TG"), (unsigned)(dest & 0x00FFFFFFU));
+					}
+				}
+				snprintf(p1, sizeof(p1), "TS%d", (int)l3Ts);
+				snprintf(p2, sizeof(p2), "C%d", (int)rec->txColor);
+			}
+			else
+			{
+				char t[12];
+
+				c.mode = (codeplugChannelGetFlag((CodeplugChannel_t *)rec, CHANNEL_FLAG_BW_25K) ? "FM" : "FMN");
+				if (callerHere == false)
+				{
+					c.l2Key = THEME_ITEM_FG_RX_FREQ;   // рядок 2 -- частота прийому
+				}
+				if ((rec->txFreq != 0U) && (rec->txFreq != rec->rxFreq))
+				{
+					snprintf(r2, sizeof(r2), "%u.%03u", (unsigned)(rec->txFreq / 100000U), (unsigned)((rec->txFreq % 100000U) / 100U));
+					c.r2Key = THEME_ITEM_FG_TX_FREQ;
+				}
+				(void)dualToneOne(t, sizeof(t), "T", rec->txTone);
+				snprintf(p0, sizeof(p0), "%s", t);
+				(void)dualToneOne(t, sizeof(t), "R", rec->rxTone);
+				snprintf(p1, sizeof(p1), "%s", t);
+			}
+		}
+		else
+		{
+			snprintf(p0, sizeof(p0), "%s", l3);   // каналу нема -- лише номер
+		}
+
+		if (entry)
+		{
+			c.l2Key = THEME_ITEM_FG_CHANNEL_CONTACT;   // набір цифр
+			r2[0] = 0;
+		}
+
+		if (callerHere && (r3[0] != 0))
+		{
+			snprintf(r2, sizeof(r2), "%s", r3);   // відстань до кореспондента (і стрілка азимута праворуч)
+			c.r2Key = THEME_ITEM_FG_CHANNEL_CONTACT_INFO;
+			c.r2First = true;
+			if (bearingKnown)
+			{
+				c.r2Right = (int16_t)(DISPLAY_SIZE_X - (DW_ARROW_CELL + DW_ARROW_GAP));
+			}
+		}
+		else if (callerHere)
+		{
+			r2[0] = 0;   // абонент -- на весь рядок
+		}
+
+		r2x = efirDwCard(y, &c);
+
+#if defined(LC_DISTANCE)
+		if (bearingKnown && (r2x >= 0) && callerHere && (r3[0] != 0))
+		{
+			lcDistArrow_t a;
+			lcDistSpan_t tail = { .x0 = r2x, .x1 = (int16_t)(r2x + (strlen(r2) * 8)), .y = (int16_t)(y + EFIR_DW_ROW2_DY), .h = FONT_SIZE_3_HEIGHT };
+			lcDistSpan_t above = { .x0 = 0, .x1 = 0, .y = 0, .h = 0 };
+
+			lcDistArrowAfter(&a, &tail, &above, DISPLAY_SIZE_X, bearing);
+			displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
+			displayFillTriangle(a.g.tx, a.g.ty, a.g.lx, a.g.ly, a.g.nx, a.g.ny, true);
+			displayFillTriangle(a.g.tx, a.g.ty, a.g.rx, a.g.ry, a.g.nx, a.g.ny, true);
+			displayDrawLine(a.g.tx, a.g.ty, a.g.lx, a.g.ly, true);
+			displayDrawLine(a.g.lx, a.g.ly, a.g.nx, a.g.ny, true);
+			displayDrawLine(a.g.nx, a.g.ny, a.g.rx, a.g.ry, true);
+			displayDrawLine(a.g.rx, a.g.ry, a.g.tx, a.g.ty, true);
+			displayThemeResetToDefault();
+		}
+#else
+		(void)r2x;
+#endif
+		if (active)
+		{
+			efirDwMeter(y, true);
+		}
+		return;
+	}
+#endif
+
 	// рамка картки (R98-FIX8 Б2): однакова для обох -- 1 px кольором декору
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
 	displayDrawRect(DW_CARD_X, y, DW_CARD_W, DW_CARD_H, true);
@@ -6524,7 +6675,11 @@ static bool dualRenderMeter(void)
 		return false;
 	}
 
+#if defined(EFIR_ENABLED)
+	efirDwMeter((cardB ? EFIR_DW_B_Y : EFIR_DW_A_Y), true);
+#else
 	dualMeterRow(cardB ? DW_CARD_B_Y : DW_CARD_A_Y);
+#endif
 	return true;
 }
 
@@ -6645,8 +6800,14 @@ static void dualRenderScreen(void)
 		uiDataGlobal.receivedPcId = 0x00;
 	}
 
+#if defined(EFIR_ENABLED)
+	dualRenderRow(EFIR_DW_A_Y, false, dualChannelA(), dcTypeA(), (selB == false), (active && (cardB == false)), (caller && (cardB == false)));
+	dualRenderRow(EFIR_DW_B_Y, true, dcChannelB(), dcTypeB(), selB, (active && cardB), (caller && cardB));
+	efirDwSeparator();
+#else
 	dualRenderRow(DW_CARD_A_Y, false, dualChannelA(), dcTypeA(), (selB == false), (active && (cardB == false)), (caller && (cardB == false)));   // R98-FIX4 Б3: A -- канал або VFO
 	dualRenderRow(DW_CARD_B_Y, true, dcChannelB(), dcTypeB(), selB, (active && cardB), (caller && cardB));
+#endif
 	displayRender();
 }
 #endif // DUAL_CHANNEL_ENABLED

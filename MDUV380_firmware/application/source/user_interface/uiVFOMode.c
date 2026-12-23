@@ -116,6 +116,10 @@ static void vfoSweepNoiseAddColumn(uint8_t mean);
 static void vfoSweepTune(uint32_t f);
 static uint32_t vfoSweepSignalEntry(uint32_t centre);
 static void vfoSweepDrawListenTime(bool clear);
+#if defined(EFIR_ENABLED)
+static void vfoSweepDrawEdges(void);
+static void vfoSweepDrawCursorFreq(void);
+#endif
 static void vfoSweepMarkListened(uint32_t f, uint8_t level);
 static void vfoSweepDrawSmeter(bool clear, bool render);
 static void vfoSweepSmeterTick(void);
@@ -193,8 +197,13 @@ static ticksTimer_t vfoScanDisplayTimer = { 0, 0 };
 #define VFO_SWEEP_GRAPH_START_Y     8
 #define VFO_SWEEP_GRAPH_HEIGHT_Y   30
 #elif defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
+#if defined(EFIR_ENABLED)
+#define VFO_SWEEP_GRAPH_START_Y    (EFIR_HEADER_H + 2)    // «Ефір»: шапка-фішки y=0..19; низ графіка той самий (y=87)
+#define VFO_SWEEP_GRAPH_HEIGHT_Y   (88 - VFO_SWEEP_GRAPH_START_Y)
+#else
 #define VFO_SWEEP_GRAPH_START_Y    10
 #define VFO_SWEEP_GRAPH_HEIGHT_Y   78
+#endif
 #else
 #define VFO_SWEEP_GRAPH_START_Y    10
 #define VFO_SWEEP_GRAPH_HEIGHT_Y   38
@@ -963,9 +972,35 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 
 	displayClearBuf();
 #if defined(EFIR_ENABLED)
-	efirBegin(EFIR_SCREEN_VFO, ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) && (uiDataGlobal.FreqEnter.index == 0) &&
+	// Ввід частоти, межі скану і скан VFO -- теж «Ефір» (2026-12-23); стоковий -- лише спектр (свій екран) і стоковий Dual Watch
+	efirBegin(EFIR_SCREEN_VFO, (((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) ||
+			(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SCAN)) &&
 			(uiVFOModeSweepScanning(true) == false) && (uiVFOModeDualWatchIsScanning() == false)),
 			(selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX), (isTransmitting ? txTimeSecs : -1));
+	if (isTransmitting == false)
+	{
+		efirVfoExtra_t xv;
+		bool scanMode = (screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SCAN);
+
+		memset(&xv, 0, sizeof(xv));
+		xv.kind = EFIR_VFO_PLAIN;
+		if (uiDataGlobal.FreqEnter.index != 0)
+		{
+			xv.kind = (scanMode ? EFIR_VFO_LIMITS_ENTRY : EFIR_VFO_FREQ_ENTRY);
+		}
+		else if (scanMode)
+		{
+			xv.kind = EFIR_VFO_SCAN;
+		}
+		memcpy(xv.digits, uiDataGlobal.FreqEnter.digits, MIN(sizeof(uiDataGlobal.FreqEnter.digits), (sizeof(xv.digits) - 1)));
+		xv.index = uiDataGlobal.FreqEnter.index;
+		xv.txEntry = (selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX);
+		xv.lo = nonVolatileSettings.vfoScanLow[nonVolatileSettings.currentVFONumber];
+		xv.hi = nonVolatileSettings.vfoScanHigh[nonVolatileSettings.currentVFONumber];
+		xv.up = (uiDataGlobal.Scan.direction > 0);
+		xv.onSignal = (uiDataGlobal.Scan.active && (uiDataGlobal.Scan.state != SCAN_STATE_SCANNING));
+		efirSetVfoExtra(&xv);
+	}
 #endif
 	uiUtilityRenderHeader(uiVFOModeDualWatchIsScanning(), uiVFOModeSweepScanning(true),
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)
@@ -1119,6 +1154,13 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 				{
 					if (!isTransmitting)
 					{
+#if defined(ENABLE_FAST_SCAN) && defined(EFIR_ENABLED)
+						if ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) && (vfoSweepRangeActive == false))
+						{
+							vfoSweepDrawCursorFreq();   // «Ефір»: частота VFO ліворуч 8x16, межі огляду -- під графіком
+						}
+						else
+#endif
 #if defined(ENABLE_FAST_SCAN)
 						if ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) && vfoSweepRangeActive)
 						{
@@ -1137,6 +1179,9 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 						if (screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP)
 						{
 							vfoSweepDrawLastFound(false);   // R120-SPECTRUM: остання знайдена частота -- під частотою VFO
+#if defined(EFIR_ENABLED)
+							vfoSweepDrawEdges();
+#endif
 						}
 #endif
 					}
@@ -3996,6 +4041,50 @@ static void vfoSweepSettingsDraw(void)
 	displayRenderRows((VFO_SWEEP_GRAPH_START_Y / 8), (DISPLAY_SIZE_Y / 8));
 }
 
+#if defined(EFIR_ENABLED)
+/* «Ефір» (2026-12-23): межі огляду -- підписами 6x8 під графіком (ліворуч і праворуч рядка «0:07/0:30»), частота VFO -- 8x16 ліворуч. */
+#define VFO_SWEEP_EDGE_CHARS   7                                         // «431.000»
+#define VFO_SWEEP_TIME_X0      ((VFO_SWEEP_EDGE_CHARS * 6) + 2)          // 44: середина рядка -- для «0:07/0:30» (9 знаків = 54 px, по центру)
+#define VFO_SWEEP_TIME_W       (DISPLAY_SIZE_X - (2 * VFO_SWEEP_TIME_X0))
+typedef char vfoSweepTimeFits[(VFO_SWEEP_TIME_W >= (9 * 6)) ? 1 : -1];
+
+static void vfoSweepDrawEdges(void)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	uint32_t lo, hi;
+
+	if (uiVFOModeSweepRange(&lo, &hi) == false)
+	{
+		uint32_t half = (vfoSweepSpan() / 2);
+
+		lo = (currentChannelData->rxFreq - half);
+		hi = (currentChannelData->rxFreq + half);
+	}
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_X0, 8, true);
+	displayFillRect((DISPLAY_SIZE_X - VFO_SWEEP_TIME_X0), VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_X0, 8, true);
+	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%03u", (unsigned)((lo / 100000U) % 1000U), (unsigned)((lo % 100000U) / 100U));
+	displayPrintCore(0, VFO_SWEEP_TIME_Y, buffer, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%03u", (unsigned)((hi / 100000U) % 1000U), (unsigned)((hi % 100000U) / 100U));
+	displayPrintCore((int16_t)(DISPLAY_SIZE_X - (strlen(buffer) * 6)), VFO_SWEEP_TIME_Y, buffer, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	displayThemeResetToDefault();
+}
+
+static void vfoSweepDrawCursorFreq(void)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	uint32_t f = (uiDataGlobal.reverseRepeaterVFO ? currentChannelData->txFreq : currentChannelData->rxFreq);
+
+	displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%05u", (unsigned)(f / 100000U), (unsigned)(f % 100000U));
+	displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
+	displayPrintCore(0, DISPLAY_Y_POS_TX_FREQ, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+	displayThemeResetToDefault();
+}
+#endif
+
 /* R120-SPECTRUM: остання знайдена частота -- внизу екрана спектра (під частотою VFO), «>» -- поки слухаємо. */
 static void vfoSweepDrawLastFound(bool render)
 {
@@ -4003,6 +4092,18 @@ static void vfoSweepDrawLastFound(bool render)
 
 	displayFillRect(0, (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT)), true);
 
+#if defined(EFIR_ENABLED)
+	// «Ефір»: ліворуч (жовта; зелена -- поки слухаємо), праворуч -- фішка заряду
+	(void)efirHeaderRightChips(DISPLAY_SIZE_X, (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), FONT_SIZE_3_HEIGHT, false);
+	if (vfoSweepLastFoundFreq != 0)
+	{
+		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%u.%05u", (vfoSweepListening ? ">" : ""),
+				(unsigned)(vfoSweepLastFoundFreq / 100000), (unsigned)(vfoSweepLastFoundFreq % 100000));
+		displayThemeApply((vfoSweepListening ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_NAME), THEME_ITEM_BG);
+		displayPrintCore(0, (DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+		displayThemeResetToDefault();
+	}
+#else
 	if (vfoSweepLastFoundFreq != 0)
 	{
 		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%u.%05u", (vfoSweepListening ? ">" : " "),
@@ -4011,6 +4112,7 @@ static void vfoSweepDrawLastFound(bool render)
 		displayPrintCentered((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT), buffer, FONT_SIZE_3);
 		displayThemeResetToDefault();
 	}
+#endif
 
 	if (render)
 	{
@@ -4022,6 +4124,9 @@ static void vfoSweepDrawLastFound(bool render)
 static void vfoSweepStartListening(uint32_t f)
 {
 	vfoSweepListening = true;
+#if defined(EFIR_ENABLED)
+	uiUtilityRedrawHeaderOnly(false, true, false);   // «Ефір»: фішка режиму зелена, поки слухаємо
+#endif
 	vfoSweepListenFreq = f;
 	vfoSweepLastFoundFreq = f;
 	vfoSweepListenStartMs = ticksGetMillis();   // R125: для макс. часу
@@ -4338,7 +4443,11 @@ static void vfoSweepDrawListenTime(bool clear)
 		if (vfoSweepListenShownS != VFO_SWEEP_SHOWN_NONE)
 		{
 			vfoSweepListenShownS = VFO_SWEEP_SHOWN_NONE;
+#if defined(EFIR_ENABLED)
+			displayFillRect(VFO_SWEEP_TIME_X0, VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_W, 8, true);   // межі огляду ліворуч і праворуч лишаються
+#else
 			displayFillRect(0, VFO_SWEEP_TIME_Y, DISPLAY_SIZE_X, 8, true);
+#endif
 			displayRenderRows((VFO_SWEEP_TIME_Y / 8), ((VFO_SWEEP_TIME_Y / 8) + 1));
 		}
 		return;
@@ -4358,7 +4467,11 @@ static void vfoSweepDrawListenTime(bool clear)
 	vfoSweepListenShownS = (uint8_t)el;
 	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u:%02u/%u:%02u", (unsigned)(el / 60U), (unsigned)(el % 60U),
 			(unsigned)(maxS / 60U), (unsigned)(maxS % 60U));
+#if defined(EFIR_ENABLED)
+	displayFillRect(VFO_SWEEP_TIME_X0, VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_W, 8, true);   // межі огляду ліворуч і праворуч лишаються
+#else
 	displayFillRect(0, VFO_SWEEP_TIME_Y, DISPLAY_SIZE_X, 8, true);
+#endif
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
 	displayPrintCentered(VFO_SWEEP_TIME_Y, buffer, FONT_SIZE_1);
 	displayThemeResetToDefault();
@@ -4462,6 +4575,9 @@ static void vfoSweepStopListening(void)
 	if (vfoSweepListening)
 	{
 		vfoSweepListening = false;
+#if defined(EFIR_ENABLED)
+		uiUtilityRedrawHeaderOnly(false, true, false);   // «Ефір»: фішка режиму знову синя
+#endif
 		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
 		LedWrite(LED_GREEN, 0);
 		vfoSweepDrawListenTime(true);   // R125
@@ -6143,6 +6259,11 @@ bool uiVFOModeSweepIsAutoScrolling(void)
 uint8_t uiVFOModeSweepDwellPasses(void)
 {
 	return vfoSweepDwellPasses;
+}
+
+bool uiVFOModeSweepListening(void)
+{
+	return vfoSweepListening;
 }
 #endif
 
