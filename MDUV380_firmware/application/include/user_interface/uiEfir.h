@@ -36,6 +36,7 @@ void efirDrawLower(void);                                 // кожні 200 мс
 #define EFIR_HEADER_H 20   // висота шапки «Ефіру» (кольорові фішки 8x16), тіло -- нижче
 bool efirShowPower(void);                                 // потужність змінено: 1,5 с залита в рядку зони; true -- без вікна
 bool efirShowSql(void);                                   // SQL змінено: 1,5 с у рядку стану; true -- без вікна
+void efirBeaconHeaderTick(void);                          // маяк APRS почався / закінчився -- перемалювати шапку (червона фішка «APRS»)
 bool efirShowVolume(void);                                // ручка гучності: смуга на місці S-метра на 1,5 с; true -- показано тут, без картки
 
 #endif // EFIR_ENABLED

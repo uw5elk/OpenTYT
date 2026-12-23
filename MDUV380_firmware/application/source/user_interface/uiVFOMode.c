@@ -730,6 +730,9 @@ menuStatus_t uiVFOMode(uiEvent_t *ev, bool isFirstRun)
 		uiUtilitySfrHeaderTick();   // SFR-UI
 #endif
 
+#if defined(EFIR_ENABLED)
+		efirBeaconHeaderTick();   // «Ефір»: червона фішка «APRS», поки йде маяк (тік нижче на цей час повертається зарані)
+#endif
 #if ! defined(PLATFORM_GD77S)
 		// Don't go any further while APRS is beaconing
 		if (aprsBeaconingForcedManualBeaconingTriggered() && aprsBeaconingIsTransmitting())
@@ -960,8 +963,7 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 
 	displayClearBuf();
 #if defined(EFIR_ENABLED)
-	efirBegin(EFIR_SCREEN_VFO, ((uiDataGlobal.displayChannelSettings == false) &&
-			(screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) && (uiDataGlobal.FreqEnter.index == 0) &&
+	efirBegin(EFIR_SCREEN_VFO, ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_NORMAL) && (uiDataGlobal.FreqEnter.index == 0) &&
 			(uiVFOModeSweepScanning(true) == false) && (uiVFOModeDualWatchIsScanning() == false)),
 			(selectedFreq == VFO_SELECTED_FREQUENCY_INPUT_TX), (isTransmitting ? txTimeSecs : -1));
 #endif
@@ -1288,6 +1290,9 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 			// лише під час активного виклику або останнього почутого).
 #if defined(EFIR_ENABLED)
 			efirFinish(false);
+#endif
+#if defined(EFIR_ENABLED)
+			if (efirIsActive() == false)   // «Ефір»: замок -- фішка в рядку стану
 #endif
 			uiDrawAesEnabledIcon();
 #endif

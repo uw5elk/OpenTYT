@@ -44,6 +44,7 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "applicationMain.h"   // headerRowIsDirty
 #include "interfaces/batteryAndPowerManagement.h"   // заряд у рядку зони
 #include "interfaces/gps.h"
+#include "functions/aprs.h"   // маяк APRS -- червона фішка в шапці
 
 #define EFIR_Y_A          20
 #define EFIR_Y_HERO       36
@@ -56,7 +57,6 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #define EFIR_SMETER_BAR_W (EFIR_SMETER_FW - 2)            // 128: смуга всередині рамки
 #define EFIR_Y_SCALE      (EFIR_Y_SMETER + 2)   // лише межа очистки: під рамкою -- рисочки (y+9)
 #define EFIR_Y_ZONE       112
-#define EFIR_A_RIGHT_LOCK 144                            // ліва межа замка AES -- 3 px
 #define EFIR_ICON_W       9
 #define EFIR_ICON_TEXT_X  12
 
@@ -144,6 +144,8 @@ static bool efirMenuMatches(void)
 	return (((s_screen == EFIR_SCREEN_CHANNEL) && (menu == UI_CHANNEL_MODE)) || ((s_screen == EFIR_SCREEN_VFO) && (menu == UI_VFO_MODE)));
 }
 
+static bool s_details = false;   // SK1: сторінка деталей каналу (частоти RX/TX, TG або тони і SQL, заряд у вольтах)
+
 bool efirIsActive(void)
 {
 	return (s_active && efirMenuMatches());
@@ -156,6 +158,7 @@ void efirBegin(efirScreen_t screen, bool allowed, bool vfoTxSelected, int txSecs
 		s_micW = 0;
 	}
 	s_screen = screen;
+	s_details = (uiDataGlobal.displayChannelSettings && (txSecs < 0));   // SK1 утримано: деталі каналу
 	s_vfoTxSel = vfoTxSelected;
 	s_txSecs = txSecs;
 	s_active = (allowed && efirEnabled() && !UI_USES_DOUBLE_HEIGHT());
@@ -230,8 +233,15 @@ bool efirCapture(const char *str, displayInformation_t line)
 			s_zoneSet = true;
 			break;
 
+		case DISPLAY_INFO_CHANNEL_DETAILS:
+			if (s_details == false)
+			{
+				return false;
+			}
+			break;   // SK1: деталі малює efirFinish() / drawState()
+
 		default:
-			return false;   // TX_TIMER / CHANNEL_DETAILS -- «Ефір» тоді неактивний, але про всяк випадок малює стоковий код
+			return false;   // TX_TIMER -- «Ефір» тоді неактивний, але про всяк випадок малює стоковий код
 	}
 
 	return true;
@@ -596,6 +606,98 @@ bool efirDrawMicLevel(int barWidth)
 
 // ---------------------------------------------------------------- рядок стану і S-метр
 
+// Замок AES і конверт непрочитаних -- фішки 8x16 у стилі шапки: залита фішка, значок кольором фону
+static const char *const s_iconLock[] = {
+	"..#####..",
+	".##...##.",
+	".#.....#.",
+	".#.....#.",
+	"#########",
+	"#########",
+	"####.####",
+	"####.####",
+	"####.####",
+	"#########",
+	"#########",
+};
+static const char *const s_iconEnvelope[] = {
+	"###########",
+	"##.......##",
+	"#.##...##.#",
+	"#...#.#...#",
+	"#....#....#",
+	"#.........#",
+	"#.........#",
+	"###########",
+};
+
+// Фішка зі значком (і числом) притиснута правим краєм до right; повертає її ліву межу
+static int16_t iconChip(int16_t right, int16_t y, themeItem_t key, const char *const *rows, int nRows, const char *num)
+{
+	int iconW = (int)strlen(rows[0]);
+	int16_t w = (int16_t)(2 + iconW + ((num != NULL) ? (1 + ((int)strlen(num) * 8)) : 0) + 2);
+	int16_t x = (int16_t)(right - w);
+	int16_t iy = (int16_t)(y + ((FONT_SIZE_3_HEIGHT - nRows) / 2));
+
+	displayThemeApply(key, THEME_ITEM_BG);
+	displayFillRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+	for (int r = 0; r < nRows; r++)
+	{
+		for (int c = 0; c < iconW; c++)
+		{
+			if (rows[r][c] == '#')
+			{
+				displaySetPixel((int16_t)(x + 2 + c), (int16_t)(iy + r), false);
+			}
+		}
+	}
+	if (num != NULL)
+	{
+		displayPrintCore((int16_t)(x + 2 + iconW + 1), y, num, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+	}
+	return x;
+}
+
+// Конверти непрочитаних: SMS DMR -- кольором контакту (як фішка DMR), APRS -- білим (як фішка APRS)
+static int16_t envelopeChips(int16_t right, int16_t y)
+{
+#if defined(DUAL_CHANNEL_ENABLED)   // uiUnreadCount() -- там же
+	static const char kinds[2] = { 'D', 'A' };
+
+	for (int k = 0; k < 2; k++)
+	{
+		unsigned n = uiUnreadCount(kinds[k]);
+
+		if (n > 0U)
+		{
+			char num[4];
+
+			snprintf(num, sizeof(num), "%u", ((n > 99U) ? 99U : n));
+			right = (int16_t)(iconChip(right, y, ((kinds[k] == 'D') ? THEME_ITEM_FG_CHANNEL_CONTACT : THEME_ITEM_FG_ZONE_NAME),
+					s_iconEnvelope, (int)(sizeof(s_iconEnvelope) / sizeof(s_iconEnvelope[0])), num) - 2);
+		}
+	}
+#else
+	(void)y;
+#endif
+	return right;
+}
+
+// Праворуч у рядку стану: замок AES (канал із шифруванням) і конверти непрочитаних. Повертає праву межу тексту стану.
+static int16_t stateChips(void)
+{
+	int16_t right = DISPLAY_SIZE_X;
+
+#if defined(ENABLE_AES)
+	if (uiAesLockShown())
+	{
+		right = (int16_t)(iconChip(right, EFIR_Y_STATE, THEME_ITEM_FG_CHANNEL_NAME, s_iconLock, (int)(sizeof(s_iconLock) / sizeof(s_iconLock[0])), NULL) - 2);
+	}
+#endif
+	right = envelopeChips(right, EFIR_Y_STATE);
+	return right;
+}
+
 static void drawState(void)
 {
 	char line[EFIR_TEXT_LEN];
@@ -629,6 +731,28 @@ static void drawState(void)
 		else
 		{
 			copyText(line, "TX");                                       // без TOT кільце саме показує, скільки вже
+		}
+	}
+	else if (s_details)
+	{
+		if (trxGetMode() == RADIO_MODE_DIGITAL)
+		{
+			uint32_t id = ((nonVolatileSettings.overrideTG != 0) ? nonVolatileSettings.overrideTG : codeplugContactGetPackedId(&currentContactData));
+
+			if (s_screen == EFIR_SCREEN_CHANNEL)   // у VFO номер TG -- уже в рядку A
+			{
+				snprintf(line, sizeof(line), "%s%u %s", (((id >> 24) == PC_CALL_FLAG) ? "PC" : "TG"), (unsigned)(id & 0xFFFFFF), s_contact);
+			}
+		}
+		else
+		{
+			char t1[12];
+			char t2[12];
+
+			fmtTone(t1, sizeof(t1), currentChannelData->txTone);
+			fmtTone(t2, sizeof(t2), currentChannelData->rxTone);
+			snprintf(line, sizeof(line), "%s%s%s%s%sSQL %d%%", (t1[0] ? "T" : ""), t1, (t2[0] ? (t1[0] ? " R" : "R") : ""), t2, ((t1[0] || t2[0]) ? " " : ""), (5 * (squelchSetting() - 1)));
+			colour = THEME_ITEM_FG_CSS_SQL_VALUES;
 		}
 	}
 	else if (flashActive(&s_sqlShown, s_sqlUntil))
@@ -687,15 +811,19 @@ static void drawState(void)
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
 	displayFillRect(0, EFIR_Y_STATE, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
 
-	displayThemeApply(colour, THEME_ITEM_BG);
-	if (icon != NULL)
 	{
-		displayDrawXBitmap(0, (EFIR_Y_STATE + 3), icon, EFIR_ICON_W, EFIR_ICON_W, true);
-		printLeft(EFIR_ICON_TEXT_X, DISPLAY_SIZE_X, EFIR_Y_STATE, line, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
-	}
-	else
-	{
-		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_STATE, line, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, inverted);
+		int16_t right = stateChips();
+
+		displayThemeApply(colour, THEME_ITEM_BG);
+		if (icon != NULL)
+		{
+			displayDrawXBitmap(0, (EFIR_Y_STATE + 3), icon, EFIR_ICON_W, EFIR_ICON_W, true);
+			printLeft(EFIR_ICON_TEXT_X, right, EFIR_Y_STATE, line, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		}
+		else
+		{
+			printLeft(0, right, EFIR_Y_STATE, line, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, inverted);
+		}
 	}
 	displayThemeResetToDefault();
 }
@@ -877,7 +1005,7 @@ static bool batteryText(char *buf, size_t n, themeItem_t *key, bool *lowBlinkOff
 	bool low = batteryIsLowWarning();
 	int pct = -1;
 
-	if (settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
+	if (s_details || settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
 	{
 		int volts, mvolts;
 
@@ -910,6 +1038,7 @@ static uint32_t zoneSignature(void)
 	sig = ((sig * 7U) + (uint32_t)key);
 	sig = ((sig << 1) | (blinkOff ? 1U : 0U));
 	sig = ((sig << 1) | ((SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON) ? 1U : 0U));
+	sig = ((sig << 1) | (s_details ? 1U : 0U));
 	sig = ((sig << 1) | (((gpsData.Status & GPS_STATUS_HAS_FIX) != 0) ? 1U : 0U));
 	return sig;
 }
@@ -1004,7 +1133,6 @@ static void drawZoneLine(void)
 		x = (int16_t)(x - 4);
 	}
 
-	x = uiUtilityDrawMsgEnvelopes(x, (EFIR_Y_ZONE + 4));
 	{
 		char zb[EFIR_TEXT_LEN];
 		zoneFit(zb, sizeof(zb), s_zone, ((x - 1) / 8));
@@ -1082,12 +1210,6 @@ void efirFinish(bool qso)
 	{
 		aRight = (int16_t)(EFIR_RING_CX - EFIR_RING_R - 2);   // велике кільце заходить на рядок A
 	}
-#if defined(ENABLE_AES)
-	if (uiAesLockShown())
-	{
-		aRight = EFIR_A_RIGHT_LOCK;
-	}
-#endif
 
 	info[0] = 0;
 	hero[0] = 0;
@@ -1164,7 +1286,19 @@ void efirFinish(bool qso)
 			printLeft(0, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, s_channelInv);
 		}
 
-		if (digital && (s_screen == EFIR_SCREEN_CHANNEL))
+		if (s_details)
+		{
+			// SK1: частоти RX і TX повністю (у DMR TX інакше не видно), номер TG / тони і SQL -- у рядку стану
+			char t[16];
+
+			fmtFreq(hero, sizeof(hero), rx, 5);
+			displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
+			printHero(hero, false);
+			fmtFreq(t, sizeof(t), tx, 5);
+			snprintf(info, sizeof(info), "TX %s", t);
+			displayThemeApply(THEME_ITEM_FG_TX_FREQ, THEME_ITEM_BG);
+		}
+		else if (digital && (s_screen == EFIR_SCREEN_CHANNEL))
 		{
 			// Герой: TG/контакт (рамка -- тимчасовий TG); інфо: номер TG/PC і частота RX (TS, CC, потужність -- у шапці)
 			uint32_t id = ((nonVolatileSettings.overrideTG != 0) ? nonVolatileSettings.overrideTG : codeplugContactGetPackedId(&currentContactData));
@@ -1268,10 +1402,24 @@ void efirFinish(bool qso)
 	efirDrawLower();   // рядок стану і S-метр / MIC (без окремого рендеру)
 	s_inFull = false;
 
-#if defined(ENABLE_AES)
-	uiDrawAesEnabledIcon();
-#endif
 	displayThemeResetToDefault();
+}
+
+// Маяк APRS (разовий SK1+3 або ручний): тік каналу/VFO на час маяка повертається зарані, тож шапку з червоною фішкою «APRS»
+// перемальовуємо тут -- щойно маяк почався і щойно закінчився.
+void efirBeaconHeaderTick(void)
+{
+	static bool shown = false;
+	bool tx = aprsBeaconingIsTransmitting();
+
+	if (tx != shown)
+	{
+		shown = tx;
+		if (efirIsActive())
+		{
+			uiUtilityRedrawHeaderOnly(false, false, false);
+		}
+	}
 }
 
 #endif // EFIR_ENABLED

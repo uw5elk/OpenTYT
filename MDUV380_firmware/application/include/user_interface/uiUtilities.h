@@ -207,7 +207,6 @@ int uiChannelHasAesEnabled(void);   /* 1, якщо ВИБРАНИЙ канал �
 bool uiAesLockShown(void);          /* R121-AUDIT: замок у шапці буде намальовано (екран каналу/VFO/передачі, ключ є, не спектр) */
 void uiDrawAesEnabledIcon(void);    /* малює позначку замка, якщо uiChannelHasAesEnabled() (див. uiUtilities.c) */
 #if defined(EFIR_ENABLED)
-int16_t uiUtilityDrawMsgEnvelopes(int16_t rightX, int16_t y);   /* «Ефір»: конверти непрочитаних у рядку зони; повертає ліву межу */
 int uiUtilitySmeterPos(int dbm, int width);                     /* «Ефір»: позиція рівня на смузі S-метра заданої ширини */
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)

@@ -2204,6 +2204,9 @@ void uiUtilityRenderQSOData(void)
 	}
 
 #if defined(ENABLE_AES)
+#if defined(EFIR_ENABLED)
+	if (efirIsActive() == false)   // «Ефір»: замок -- фішка в рядку стану
+#endif
 	uiDrawAesEnabledIcon();
 #endif
 
@@ -2334,33 +2337,6 @@ unsigned uiUnreadCount(char kind)
 }
 
 #if defined(EFIR_ENABLED)
-// «Ефір»: конверти непрочитаних «A ✉ N» і «D ✉ N» у рядку зони, притиснуті вправо до rightX. Повертає ліву межу (для обрізання тексту зони).
-int16_t uiUtilityDrawMsgEnvelopes(int16_t rightX, int16_t y)
-{
-	int16_t x = rightX;
-#if defined(APRS_RX) || (defined(ENABLE_AES) && defined(ENABLE_DMR_DATA))
-	static const char kinds[2] = { 'D', 'A' };
-
-	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-	for (int k = 0; k < 2; k++)
-	{
-		unsigned n = uiUnreadCount(kinds[k]);
-
-		if (n > 0U)
-		{
-			int16_t w = (int16_t)(MSG_ENV_LETTER_W + 1 + MSG_ENV_BODY_W + 2 + ((n > 9U) ? 12 : 6));
-
-			x = (int16_t)(x - w);
-			drawMsgEnvelope(x, y, kinds[k], n);
-			x = (int16_t)(x - 4);
-		}
-	}
-	displayThemeResetToDefault();
-#endif
-	(void)y;
-	return x;
-}
-
 // «Ефір»: позиція рівня dbm на смузі ширини width -- та сама шкала, що в блоці S-метра (S9 на 79%, далі до S9+20)
 int uiUtilitySmeterPos(int dbm, int width)
 {
@@ -3203,7 +3179,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 #if defined(EFIR_ENABLED)
 		if (efirIsActive())
 		{
-			unread = 0;   // «Ефір»: конверт -- у рядку зони (uiUtilityDrawMsgEnvelopes)
+			unread = 0;   // «Ефір»: конверт -- фішка в рядку стану (uiEfir.c)
 		}
 #endif   // R121-AUDIT: у спектрі на y=14 -- графік (конверт затирався стовпчиками)
 #if defined(DUAL_CHANNEL_ENABLED)
@@ -3237,7 +3213,7 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 #if defined(EFIR_ENABLED)
 		if (efirIsActive())
 		{
-			aun = 0U;   // «Ефір»: конверт -- у рядку зони
+			aun = 0U;   // «Ефір»: конверт -- фішка в рядку стану (uiEfir.c)
 		}
 #endif
 #if defined(DUAL_CHANNEL_ENABLED)

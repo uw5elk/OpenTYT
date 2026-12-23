@@ -355,6 +355,9 @@ menuStatus_t uiChannelMode(uiEvent_t *ev, bool isFirstRun)
 #if defined(PLATFORM_GD77S)
 		uiChannelModeHeartBeatActivityForGD77S(ev);
 #else
+#if defined(EFIR_ENABLED)
+		efirBeaconHeaderTick();   // «Ефір»: червона фішка «APRS», поки йде маяк (тік нижче на цей час повертається зарані)
+#endif
 		// Don't go any further while APRS is beaconing
 		if (aprsBeaconingForcedManualBeaconingTriggered() && aprsBeaconingIsTransmitting())
 		{
@@ -1036,7 +1039,14 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 
 	displayClearBuf();
 #if defined(EFIR_ENABLED)
-	efirBegin(EFIR_SCREEN_CHANNEL, (uiDataGlobal.displayChannelSettings == false), false, (isTransmitting ? txTimeSecs : -1));
+	// SK1 утримано -- деталі каналу в стилі «Ефіру»; у режимі двох каналів -- стокова панель деталей
+	efirBegin(EFIR_SCREEN_CHANNEL,
+#if defined(DUAL_CHANNEL_ENABLED)
+			((uiDataGlobal.displayChannelSettings == false) || (dcIsEnabled() == false)),
+#else
+			true,
+#endif
+			false, (isTransmitting ? txTimeSecs : -1));
 #endif
 	uiUtilityRenderHeader(false, false,
 #if defined(PLATFORM_MD9600) || defined(CPU_MK22FN512VLL12)
@@ -1334,6 +1344,9 @@ void uiChannelModeUpdateScreen(int txTimeSecs)
 			// лише під час активного виклику або останнього почутого).
 #if defined(EFIR_ENABLED)
 			efirFinish(false);
+#endif
+#if defined(EFIR_ENABLED)
+			if (efirIsActive() == false)   // «Ефір»: замок -- фішка в рядку стану
 #endif
 			uiDrawAesEnabledIcon();
 #endif
