@@ -29,6 +29,9 @@
 
 #include "functions/sfr_test.h"   // SFR-UI: sfrUserTick()
 #include "functions/parrot.h"     // Parrot
+#if defined(EFIR_ENABLED)
+#include "user_interface/uiEfir.h"   // «Ефір»: смуга гучності
+#endif
 #include <hardware/HX8353E.h>
 #include <stdbool.h>
 #include <memory.h>
@@ -358,6 +361,9 @@ static void updateVolumeGain(int menuScreen)
 		lastDisplayedVolume = lastVolume;
 
 		displayLightTrigger(true);
+#if defined(EFIR_ENABLED)
+		if (efirShowVolume() == false)   // «Ефір»: смуга гучності на місці S-метра замість картки на весь екран
+#endif
 		uiNotificationShow(NOTIFICATION_TYPE_VOLUME, NOTIFICATION_ID_VOLUME, 1000, NULL, true);
 	}
 #endif

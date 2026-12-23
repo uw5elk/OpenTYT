@@ -2448,9 +2448,9 @@ static bool headerSweepPowerFits(int16_t textEnd, int16_t powerX)
  * Ті самі пункти й умови, що в ядрі стокової шапки (uiUtilityRenderHeaderCore), але кожен -- залита фішка свого кольору з теми (текст -- кольором тла шапки).
  * ОСОБЛИВИЙ стан (стокова інверсія) -- фішка лише рамкою: talkaround / фільтр призначення DMR / повтор PRT чи SFR (режим), фільтр TS вимкнено (TS),
  * фільтр CC вимкнено (CC), тон-фільтр вимкнено (тони). Режим: зелений -- чути (RX), червоний -- передача, інакше колір режиму.
- * Жирний: хотспот (режим), TS вручну (TS), потужність каналу, APO (заряд/годинник). Закреслений режим -- звук вимкнено. Сканування -- режим блимає.
- * Заряд: зелений > 30 %, жовтий 16..30 %, червоний -- низький (блимає). Справа наліво: заряд, годинник, GPS, потужність; не влазить -- спершу
- * ховається годинник, далі GPS. Смуга y=0..13 (10..13 -- місце колишньої смуги RSSI, її гасить efirDrawLower()). */
+ * Текст фішок жирний, кольором тла екрана. Риска під текстом: хотспот (режим), TS вручну (TS), APO (заряд); годинник жирний -- APO.
+ * Режим у тиші синій (FG_GPS_COLOUR). Закреслений режим -- звук вимкнено. Сканування -- режим блимає. APRS -- біла фішка, лише поки йдуть маяки.
+ * Заряд: зелений > 30 %, жовтий 16..30 %, червоний -- низький (блимає). Справа наліво: заряд, годинник, GPS. Потужність -- у рядку зони (uiEfir.c). Смуга y=0..13 (10..13 -- місце колишньої смуги RSSI, її гасить efirDrawLower()). */
 #define EFH_Y        1
 #define EFH_H        11
 #define EFH_TEXT_Y   3
@@ -2468,7 +2468,16 @@ static int16_t efirHeaderChip(int16_t x, const char *s, themeItem_t key, bool fi
 	{
 		displayDrawRoundRect(x, EFH_Y, w, EFH_H, 2, true);
 	}
-	displayPrintCore((int16_t)(x + 2), EFH_TEXT_Y, s, (bold ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, filled);
+	if (filled)
+	{
+		displayThemeApply(key, THEME_ITEM_BG);   // текст залитої фішки -- кольором тла екрана (ніч -- чорний, день -- білий)
+	}
+	displayPrintCore((int16_t)(x + 2), EFH_TEXT_Y, s, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, filled);
+	if (bold)
+	{
+		// Колишній жирний маркер (хотспот, TS вручну): риска під текстом фішки
+		displayDrawFastHLine((int16_t)(x + 2), (EFH_Y + EFH_H - 2), (int16_t)((strlen(s) * 6) - 1), !filled);
+	}
 	return (int16_t)(x + w + 1);
 }
 
@@ -2501,12 +2510,12 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 	if (radioMode == RADIO_MODE_ANALOG)
 	{
 		modeText = (trxGetBandwidthIs25kHz() ? "FM" : "FMN");
-		modeKey = THEME_ITEM_FG_RX_FREQ;
+		modeKey = THEME_ITEM_FG_GPS_COLOUR;   // у тиші -- синій і на FM, і на DMR (зелений -- лише прийом)
 	}
 	else
 	{
 		modeText = "DMR";
-		modeKey = THEME_ITEM_FG_CHANNEL_CONTACT;
+		modeKey = THEME_ITEM_FG_GPS_COLOUR;
 		special = (special || (nonVolatileSettings.dmrDestinationFilter > DMR_DESTINATION_FILTER_NONE));
 #if defined(SFR_ENABLED)
 		if (sfrUserShowLabel())
@@ -2542,7 +2551,7 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		x = efirHeaderChip(x, modeText, modeKey, filled, hotspot);
 		if (audioAmpIsMuted())
 		{
-			displayThemeApply(modeKey, THEME_ITEM_BG_HEADER_TEXT);
+			displayThemeApply(modeKey, (filled ? THEME_ITEM_BG : THEME_ITEM_BG_HEADER_TEXT));
 			displayDrawFastHLine((int16_t)(x0 + 2), (EFH_TEXT_Y + 3), (int16_t)(strlen(modeText) * 6), !filled);   // закреслено -- звук вимкнено (колір тексту фішки)
 		}
 	}
@@ -2609,26 +2618,20 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 #endif
 	}
 
-	// 3) Прапорець APRS «a» (жирний -- маяки йдуть, тонкий -- вимкнено/призупинено)
-	if ((currentChannelData->aprsConfigIndex != 0) && (aprsIsTXing == false))
+	// 3) APRS: біла фішка «APRS», лише поки маяки йдуть (вимкнено/призупинено -- нічого)
+	if ((currentChannelData->aprsConfigIndex != 0) && (aprsIsTXing == false) &&
+			(aprsBeaconingGetMode() != APRS_BEACONING_MODE_OFF) && (aprsBeaconingIsSuspended() == false))
 	{
-		bool aprsSuspended = ((aprsBeaconingGetMode() == APRS_BEACONING_MODE_OFF) || aprsBeaconingIsSuspended());
-
-		displayThemeApply(THEME_ITEM_FG_GPS_COLOUR, THEME_ITEM_BG_HEADER_TEXT);
-		displayPrintCore((int16_t)(x + 1), EFH_TEXT_Y, "a", (aprsSuspended ? FONT_SIZE_1 : FONT_SIZE_1_BOLD), TEXT_ALIGN_LEFT, false);
-		x = (int16_t)(x + 8);
+		x = efirHeaderChip(x, "APRS", THEME_ITEM_FG_ZONE_NAME, true, false);
 	}
 
-	// 4) Справа наліво: заряд, годинник, GPS, потужність
+	// 4) Справа наліво: заряд, годинник, GPS (потужність -- у рядку зони внизу екрана, uiEfir.c)
 	{
 		bool displayTime = (settingsIsOptionBitSet(BIT_DISPLAY_TIME_IN_HEADER) && (forceBatteryDisplay == false) && (batteryIsLow == false));
 		bool gpsOn = (SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON);
-		uint8_t powerLevel = trxGetPowerLevel();
-		bool isPerChannelPower = (currentChannelData->libreDMR_Power != 0x00);
 		char batBuf[8];
 		char timeBuf[8];
-		char pwrBuf[12];
-		int16_t batW, timeW, pwrW;
+		int16_t batW, timeW;
 		themeItem_t batKey;
 		int pct = -1;
 
@@ -2653,21 +2656,18 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			gmtime_r_Custom(&t, &timeAndDate);
 			snprintf(timeBuf, sizeof(timeBuf), "%02u%c%02u", timeAndDate.tm_hour, (((timeAndDate.tm_sec % 2) == 0) ? ':' : ' '), timeAndDate.tm_min);
 		}
-		snprintf(pwrBuf, sizeof(pwrBuf), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
 
 		batW = (int16_t)((strlen(batBuf) * 6) + 3);
 		timeW = (int16_t)(displayTime ? ((strlen(timeBuf) * 6) + 2) : 0);
-		pwrW = (int16_t)((strlen(pwrBuf) * 6) + 3);
 
-		// Не влазить -- спершу годинник, далі GPS
-		if ((x + pwrW + (gpsOn ? 9 : 0) + timeW + batW) > DISPLAY_SIZE_X)
-		{
-			timeW = 0;
-			displayTime = false;
-		}
-		if ((x + pwrW + (gpsOn ? 9 : 0) + batW) > DISPLAY_SIZE_X)
+		// Не влазить (лише у крайньому разі) -- спершу GPS, далі годинник
+		if ((x + (gpsOn ? 9 : 0) + timeW + batW) > DISPLAY_SIZE_X)
 		{
 			gpsOn = false;
+		}
+		if ((x + timeW + batW) > DISPLAY_SIZE_X)
+		{
+			displayTime = false;
 		}
 
 		{
@@ -2690,14 +2690,6 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 				displayThemeApply((fix ? THEME_ITEM_FG_GPS_COLOUR : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG_HEADER_TEXT);
 				displayDrawCircle((int16_t)(xr + 3), (EFH_TEXT_Y + 3), 3, true);
 				displayFillCircle((int16_t)(xr + 3), (EFH_TEXT_Y + 3), 1, true);
-			}
-			if ((xr - pwrW) >= x)
-			{
-				xr = (int16_t)(xr - pwrW);
-				displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG_HEADER_TEXT);
-				displayPrintCore(xr, EFH_TEXT_Y, pwrBuf,
-						((isPerChannelPower && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH))) ? FONT_SIZE_1_BOLD : FONT_SIZE_1),
-						TEXT_ALIGN_LEFT, false);
 			}
 		}
 	}
@@ -3953,6 +3945,9 @@ bool increasePowerLevel(bool allowFullPower)
 
 	announceItem(PROMPT_SEQUENCE_POWER, PROMPT_THRESHOLD_3);
 
+#if defined(EFIR_ENABLED)
+	if (efirShowPower() == false)   // «Ефір»: потужність видно в рядку зони -- без спливаючого вікна
+#endif
 	uiNotificationShow(NOTIFICATION_TYPE_POWER, NOTIFICATION_ID_POWER, 1000, NULL, true);
 
 	return powerHasChanged;
@@ -3983,6 +3978,9 @@ bool decreasePowerLevel(void)
 
 	announceItem(PROMPT_SEQUENCE_POWER, PROMPT_THRESHOLD_3);
 
+#if defined(EFIR_ENABLED)
+	if (efirShowPower() == false)   // «Ефір»: потужність видно в рядку зони -- без спливаючого вікна
+#endif
 	uiNotificationShow(NOTIFICATION_TYPE_POWER, NOTIFICATION_ID_POWER, 1000, NULL, true);
 
 	return powerHasChanged;

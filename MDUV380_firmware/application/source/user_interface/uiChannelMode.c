@@ -1391,6 +1391,9 @@ static inline __attribute__((always_inline)) void channelSquelchStep(int dir)
 	announceItem(PROMPT_SQUENCE_SQUELCH, PROMPT_THRESHOLD_3);
 
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+#if defined(EFIR_ENABLED)
+	if (efirShowSql() == false)   // «Ефір»: SQL видно в рядку стану -- без спливаючого вікна
+#endif
 	uiNotificationShow(NOTIFICATION_TYPE_SQUELCH, NOTIFICATION_ID_SQUELCH, 1000, NULL, false);
 	uiChannelModeUpdateScreen(0);
 }

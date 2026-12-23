@@ -103,6 +103,14 @@ static const uint8_t iconSpeaker[] = { // «чути»
 	0x10, 0x00, 0x98, 0x00, 0x1F, 0x01, 0x5F, 0x01, 0x5F, 0x01, 0x5F, 0x01, 0x1F, 0x01, 0x98, 0x00, 0x10, 0x00
 };
 
+static bool volumeVisible(void);
+static bool flashActive(bool *shown, uint32_t until);
+static void drawZoneLine(void);
+static bool s_sqlShown = false;   // «Ефір»: SQL і потужність 1,5 с після зміни -- замість спливаючих вікон
+static uint32_t s_sqlUntil = 0;
+static bool s_pwrShown = false;
+static uint32_t s_pwrUntil = 0;
+
 bool efirEnabled(void)
 {
 	return settingsIsOptionBitSet(BIT_EFIR_SCREEN);
@@ -562,6 +570,10 @@ bool efirDrawMicLevel(int barWidth)
 	}
 
 	s_micW = (int16_t)CLAMP(((barWidth * EFIR_SMETER_BAR_W) / DISPLAY_SIZE_X), 0, EFIR_SMETER_BAR_W);
+	if (volumeVisible())
+	{
+		return true;   // поки видно гучність, MIC не малюємо
+	}
 	drawMic();
 	if (uiNotificationIsVisible() == false)
 	{
@@ -606,6 +618,11 @@ static void drawState(void)
 		{
 			copyText(line, "TX");                                       // без TOT кільце саме показує, скільки вже
 		}
+	}
+	else if (flashActive(&s_sqlShown, s_sqlUntil))
+	{
+		snprintf(line, sizeof(line), EFIR_SQL_LEVEL_FMT, (5 * (squelchSetting() - 1)));   // щойно змінений SQL -- замість спливаючого вікна
+		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
 	}
 	else if (s_qso && s_tail[0])
 	{
@@ -725,6 +742,64 @@ static void drawSmeter(void)
 	displayThemeResetToDefault();
 }
 
+// Гучність: на 1,5 с після повороту ручки смуга гучності стоїть на місці S-метра (замість повноекранної картки)
+#define EFIR_VOLUME_MS 1500
+static uint32_t s_volUntil = 0;
+static bool s_volShown = false;
+
+static bool volumeVisible(void)
+{
+	if (s_volShown && ((int32_t)(ticksGetMillis() - s_volUntil) >= 0))
+	{
+		s_volShown = false;
+	}
+	return s_volShown;
+}
+
+static void drawVolume(void)
+{
+	char buf[8];
+	int pct = ((CLAMP((lastVolume + 32), 0, 62) * 100) / 62);
+	int fillW = (((DISPLAY_SIZE_X - 16) * pct) / 100);
+	int16_t len;
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, (EFIR_Y_SMETER - 2), DISPLAY_SIZE_X, ((EFIR_Y_SCALE + FONT_SIZE_1_HEIGHT) - (EFIR_Y_SMETER - 2)), true);
+
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+	displayDrawXBitmap(0, EFIR_Y_SMETER, iconSpeaker, 9, 9, true);
+	if (fillW > 0)
+	{
+		displayFillRect(14, (EFIR_Y_SMETER + 2), (int16_t)fillW, 5, false);
+	}
+	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+	displayDrawRect(12, EFIR_Y_SMETER, (DISPLAY_SIZE_X - 12), EFIR_SMETER_H, true);
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayPrintAt(12, EFIR_Y_SCALE, UI_SAFE_STR(currentLanguage->volume), FONT_SIZE_1);
+	snprintf(buf, sizeof(buf), "%d%%", pct);
+	len = (int16_t)strlen(buf);
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+	displayPrintCore((int16_t)(DISPLAY_SIZE_X - (len * 6)), EFIR_Y_SCALE, buf, FONT_SIZE_1_BOLD, TEXT_ALIGN_LEFT, false);
+	displayThemeResetToDefault();
+}
+
+bool efirShowVolume(void)
+{
+	if (efirIsActive() == false)
+	{
+		return false;
+	}
+	s_volUntil = (ticksGetMillis() + EFIR_VOLUME_MS);
+	s_volShown = true;
+	drawVolume();
+	if (uiNotificationIsVisible() == false)
+	{
+		displayRenderRows(((EFIR_Y_SMETER - 2) / 8), ((EFIR_Y_ZONE - 1) / 8) + 1);
+	}
+	return true;
+}
+
 void efirDrawLower(void)
 {
 	if (efirIsActive() == false)
@@ -752,8 +827,20 @@ void efirDrawLower(void)
 			}
 		}
 	}
+	if (s_pwrShown && (flashActive(&s_pwrShown, s_pwrUntil) == false) && (s_inFull == false))
+	{
+		drawZoneLine();   // потужність знову звичайним текстом
+		if (uiNotificationIsVisible() == false)
+		{
+			displayRenderRows(((EFIR_Y_ZONE - 1) / 8), (DISPLAY_SIZE_Y / 8));
+		}
+	}
 	drawState();
-	if (s_txSecs >= 0)
+	if (volumeVisible())
+	{
+		drawVolume();
+	}
+	else if (s_txSecs >= 0)
 	{
 		drawMic();
 	}
@@ -768,6 +855,74 @@ void efirDrawLower(void)
 	{
 		displayRenderRows((EFIR_Y_STATE / 8), ((EFIR_Y_ZONE - 1) / 8) + 1);
 	}
+}
+
+// Рядок зони + потужність (з шапки, щоб там вміщався годинник) і конверти непрочитаних справа.
+// Щойно змінену потужність (SK2 + стрілка) 1,5 с видно залитою фішкою -- замість спливаючого вікна.
+#define EFIR_FLASH_MS 1500
+
+static bool flashActive(bool *shown, uint32_t until)
+{
+	if (*shown && ((int32_t)(ticksGetMillis() - until) >= 0))
+	{
+		*shown = false;
+	}
+	return *shown;
+}
+
+static void drawZoneLine(void)
+{
+	char pwr[12];
+	uint8_t powerLevel = trxGetPowerLevel();
+	bool perChannel = ((currentChannelData->libreDMR_Power != 0x00) && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH)));
+	bool flash = s_pwrShown;
+	int16_t pwrX;
+	int16_t right;
+
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(0, (EFIR_Y_ZONE - 1), DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - (EFIR_Y_ZONE - 1)), true);
+
+	snprintf(pwr, sizeof(pwr), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
+	pwrX = (int16_t)(DISPLAY_SIZE_X - (strlen(pwr) * 6));
+	if (flash)
+	{
+		displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+		displayFillRect((int16_t)(pwrX - 2), (EFIR_Y_ZONE - 1), (int16_t)((strlen(pwr) * 6) + 2), (FONT_SIZE_1_HEIGHT + 1), false);
+	}
+	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+	displayPrintCore(pwrX, EFIR_Y_ZONE, pwr, ((perChannel || flash) ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, flash);   // жирна -- своя для каналу
+	right = uiUtilityDrawMsgEnvelopes((int16_t)(pwrX - 3 - (flash ? 2 : 0)), (EFIR_Y_ZONE - 1));
+
+	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+	printLeft(0, (int16_t)(right - 2), EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
+	displayThemeResetToDefault();
+}
+
+bool efirShowPower(void)
+{
+	if (efirIsActive() == false)
+	{
+		return false;
+	}
+	s_pwrUntil = (ticksGetMillis() + EFIR_FLASH_MS);
+	s_pwrShown = true;
+	drawZoneLine();
+	if (uiNotificationIsVisible() == false)
+	{
+		displayRenderRows(((EFIR_Y_ZONE - 1) / 8), (DISPLAY_SIZE_Y / 8));
+	}
+	return true;
+}
+
+bool efirShowSql(void)
+{
+	if (efirIsActive() == false)
+	{
+		return false;
+	}
+	s_sqlUntil = (ticksGetMillis() + EFIR_FLASH_MS);
+	s_sqlShown = true;   // рядок стану 1,5 с показує «SQL NN%» (екран перемальовує сам виклик)
+	return true;
 }
 
 // ---------------------------------------------------------------- тіло
@@ -982,13 +1137,7 @@ void efirFinish(bool qso)
 		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 	}
 
-	// Рядок зони + конверти непрочитаних справа
-	{
-		int16_t right = uiUtilityDrawMsgEnvelopes(DISPLAY_SIZE_X - 1, (EFIR_Y_ZONE - 1));
-
-		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-		printLeft(0, (int16_t)(right - 2), EFIR_Y_ZONE, s_zone, FONT_SIZE_1, 6, FONT_SIZE_1_HEIGHT, false);
-	}
+	drawZoneLine();
 
 	if (s_txSecs >= 0)
 	{
