@@ -41,6 +41,7 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "hardware/HX8353E.h"
 #include "hardware/HR-C6000.h"
 #include "hardware/radioHardwareInterface.h"
+#include "applicationMain.h"   // headerRowIsDirty
 
 #define EFIR_Y_A          16
 #define EFIR_Y_HERO       32
@@ -731,12 +732,26 @@ void efirDrawLower(void)
 		return;
 	}
 
-	// Тонка смуга RSSI у шапці не малюється (як і з блоком S-метра) -- гасимо її місце
+	// Тонка смуга RSSI у шапці не малюється (як і з блоком S-метра) -- гасимо її місце під фішками шапки (y=12..13; фішки -- y=1..11)
 	displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG_HEADER_TEXT);
-	displayFillRect(0, DISPLAY_Y_POS_BAR, DISPLAY_SIZE_X, 4, true);
+	displayFillRect(0, (DISPLAY_Y_POS_BAR + 2), DISPLAY_SIZE_X, 2, true);
 	displayThemeResetToDefault();
 
 	trackReception();
+	{
+		// Шапка Б: режим зелений, поки чути -- перемалювати шапку, коли це змінилось (головний цикл, headerRowIsDirty)
+		static bool hearPrev = false;
+		bool hear = ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0);
+
+		if (hear != hearPrev)
+		{
+			hearPrev = hear;
+			if (s_inFull == false)
+			{
+				headerRowIsDirty = true;
+			}
+		}
+	}
 	drawState();
 	if (s_txSecs >= 0)
 	{

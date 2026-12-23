@@ -2443,6 +2443,269 @@ static bool headerSweepPowerFits(int16_t textEnd, int16_t powerX)
 }
 #endif
 
+#if defined(EFIR_ENABLED)
+/* «Ефір», шапка Б «Кольорові фішки» (його вибір, 2026-12-23). Лише на екрані «Ефір» (канал/VFO/передача); класичний екран -- стокова шапка.
+ * Ті самі пункти й умови, що в ядрі стокової шапки (uiUtilityRenderHeaderCore), але кожен -- залита фішка свого кольору з теми (текст -- кольором тла шапки).
+ * ОСОБЛИВИЙ стан (стокова інверсія) -- фішка лише рамкою: talkaround / фільтр призначення DMR / повтор PRT чи SFR (режим), фільтр TS вимкнено (TS),
+ * фільтр CC вимкнено (CC), тон-фільтр вимкнено (тони). Режим: зелений -- чути (RX), червоний -- передача, інакше колір режиму.
+ * Жирний: хотспот (режим), TS вручну (TS), потужність каналу, APO (заряд/годинник). Закреслений режим -- звук вимкнено. Сканування -- режим блимає.
+ * Заряд: зелений > 30 %, жовтий 16..30 %, червоний -- низький (блимає). Справа наліво: заряд, годинник, GPS, потужність; не влазить -- спершу
+ * ховається годинник, далі GPS. Смуга y=0..13 (10..13 -- місце колишньої смуги RSSI, її гасить efirDrawLower()). */
+#define EFH_Y        1
+#define EFH_H        11
+#define EFH_TEXT_Y   3
+
+static int16_t efirHeaderChip(int16_t x, const char *s, themeItem_t key, bool filled, bool bold)
+{
+	int16_t w = (int16_t)((strlen(s) * 6) + 3);
+
+	displayThemeApply(key, THEME_ITEM_BG_HEADER_TEXT);
+	if (filled)
+	{
+		displayFillRoundRect(x, EFH_Y, w, EFH_H, 2, true);
+	}
+	else
+	{
+		displayDrawRoundRect(x, EFH_Y, w, EFH_H, 2, true);
+	}
+	displayPrintCore((int16_t)(x + 2), EFH_TEXT_Y, s, (bold ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, filled);
+	return (int16_t)(x + w + 1);
+}
+
+static void efirRenderHeader(bool forceBatteryDisplay)
+{
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+	int radioMode = trxGetMode();
+	bool transmitting = isTransmittingIgnoringAPRSBeaconing();
+	bool hearing = ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0);
+	bool scanIsActive = ((uiDataGlobal.Scan.active
+#if defined(DUAL_CHANNEL_ENABLED)
+			&& (uiDataGlobal.Scan.scanType != SCAN_TYPE_DUAL_CHANNEL)
+#endif
+			) || uiDataGlobal.Scan.toneActive);
+	bool blink = (((ticksGetMillis() / 500U) & 1U) != 0U);
+	bool batteryIsLow = batteryIsLowWarning();
+	bool apoEnabled = (nonVolatileSettings.apo > 0);
+	bool hotspot = ((nonVolatileSettings.hotspotType != HOTSPOT_TYPE_OFF) && ((radioMode != RADIO_MODE_ANALOG) || (uiDataGlobal.dmrDisabled == false)));
+	bool special = uiDataGlobal.talkaround;
+	const char *modeText;
+	themeItem_t modeKey;
+	int16_t x = 1;
+	bool aprsIsTXing = aprsBeaconingIsTransmitting();
+	bool aprsSameQRG = (aprsIsTXing && (aprsBeaconingOnDifferentFrequency() == false));
+
+	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
+	displayFillRect(0, 0, DISPLAY_SIZE_X, (DISPLAY_Y_POS_BAR + 4), true);
+
+	// 1) Режим
+	if (radioMode == RADIO_MODE_ANALOG)
+	{
+		modeText = (trxGetBandwidthIs25kHz() ? "FM" : "FMN");
+		modeKey = THEME_ITEM_FG_RX_FREQ;
+	}
+	else
+	{
+		modeText = "DMR";
+		modeKey = THEME_ITEM_FG_CHANNEL_CONTACT;
+		special = (special || (nonVolatileSettings.dmrDestinationFilter > DMR_DESTINATION_FILTER_NONE));
+#if defined(SFR_ENABLED)
+		if (sfrUserShowLabel())
+		{
+			modeText = "SFR";
+			special = (special || hrc6000SfrRptIsActive());
+		}
+#endif
+#if defined(PARROT_ENABLED)
+		if (parrotShowLabel())
+		{
+			modeText = "PRT";
+			special = (special || parrotIsTransmitting());
+		}
+#endif
+	}
+	if (transmitting)
+	{
+		modeKey = THEME_ITEM_FG_TX_FREQ;
+	}
+	else if (hearing)
+	{
+		modeKey = THEME_ITEM_FG_RSSI_BAR;
+	}
+	{
+		bool filled = (special == false);
+		int16_t x0 = x;
+
+		if (scanIsActive && blink)
+		{
+			filled = !filled;   // сканування: режим блимає (як стокова інверсія)
+		}
+		x = efirHeaderChip(x, modeText, modeKey, filled, hotspot);
+		if (audioAmpIsMuted())
+		{
+			displayThemeApply(modeKey, THEME_ITEM_BG_HEADER_TEXT);
+			displayDrawFastHLine((int16_t)(x0 + 2), (EFH_TEXT_Y + 3), (int16_t)(strlen(modeText) * 6), !filled);   // закреслено -- звук вимкнено (колір тексту фішки)
+		}
+	}
+
+	// 2) TS і CC (DMR) / тони й тон-відгук (FM); на час маяка APRS -- «APRS»
+	if (aprsIsTXing)
+	{
+		x = efirHeaderChip(x, "APRS", THEME_ITEM_FG_TX_COUNTER, true, false);
+	}
+	else if (radioMode == RADIO_MODE_DIGITAL)
+	{
+		if (settingsUsbMode != USB_MODE_HOTSPOT)
+		{
+			bool contactTSActive = ((nonVolatileSettings.overrideTG == 0) && ((currentContactData.reserve1 & CODEPLUG_CONTACT_FLAG_NO_TS_OVERRIDE) == 0x00));
+			bool tsManOverride = false;
+
+			if (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_TS & INFO_ON_SCREEN_BOTH))
+			{
+				tsManOverride = (contactTSActive ? tsIsContactHasBeenOverriddenFromCurrentChannel() : (tsGetManualOverrideFromCurrentChannel() != 0));
+			}
+
+			if (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO) == 0)
+			{
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%d",
+						((contactTSActive && (monitorModeData.isEnabled == false)) ? "cS" : UI_SAFE_STR(currentLanguage->ts)),
+						((monitorModeData.isEnabled && (dmrMonitorCapturedTS != -1)) ? (dmrMonitorCapturedTS + 1) : trxGetDMRTimeSlot() + 1));
+			}
+			else
+			{
+				strncpy(buffer, "DMO", SCREEN_LINE_BUFFER_SIZE);
+			}
+			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, ((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) != 0), tsManOverride);
+
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "C%u", trxGetDMRColourCode());
+			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CHANNEL_NAME, ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) != 0), false);
+		}
+	}
+	else
+	{
+		if ((aprsSameQRG == false) && (monitorModeData.isEnabled == false) &&
+				((currentChannelData->txTone != CODEPLUG_CSS_TONE_NONE) || (currentChannelData->rxTone != CODEPLUG_CSS_TONE_NONE)))
+		{
+			if (currentChannelData->txTone != CODEPLUG_CSS_TONE_NONE)
+			{
+				strcpy(buffer, ((codeplugGetCSSType(currentChannelData->txTone) & CSS_TYPE_DCS) ? "DT" : "CT"));
+			}
+			else
+			{
+				strcpy(buffer, ((codeplugGetCSSType(currentChannelData->rxTone) & CSS_TYPE_DCS) ? "D" : "C"));
+			}
+			if (currentChannelData->rxTone != CODEPLUG_CSS_TONE_NONE)
+			{
+				strcat(buffer, "R");
+			}
+			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, (trxGetAnalogFilterLevel() != ANALOG_FILTER_NONE), false);
+		}
+#if defined(TONE_REPLY_ENABLED)
+		if (toneReplyIsEnabled())
+		{
+			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG_HEADER_TEXT);
+			drawToneReplyIcon((int16_t)(x + 6), toneReplyIsTransmitting());
+			x = (int16_t)(x + 14);
+		}
+#endif
+	}
+
+	// 3) Прапорець APRS «a» (жирний -- маяки йдуть, тонкий -- вимкнено/призупинено)
+	if ((currentChannelData->aprsConfigIndex != 0) && (aprsIsTXing == false))
+	{
+		bool aprsSuspended = ((aprsBeaconingGetMode() == APRS_BEACONING_MODE_OFF) || aprsBeaconingIsSuspended());
+
+		displayThemeApply(THEME_ITEM_FG_GPS_COLOUR, THEME_ITEM_BG_HEADER_TEXT);
+		displayPrintCore((int16_t)(x + 1), EFH_TEXT_Y, "a", (aprsSuspended ? FONT_SIZE_1 : FONT_SIZE_1_BOLD), TEXT_ALIGN_LEFT, false);
+		x = (int16_t)(x + 8);
+	}
+
+	// 4) Справа наліво: заряд, годинник, GPS, потужність
+	{
+		bool displayTime = (settingsIsOptionBitSet(BIT_DISPLAY_TIME_IN_HEADER) && (forceBatteryDisplay == false) && (batteryIsLow == false));
+		bool gpsOn = (SETTINGS_GPS_MODE_EFFECTIVE(nonVolatileSettings) >= GPS_MODE_ON);
+		uint8_t powerLevel = trxGetPowerLevel();
+		bool isPerChannelPower = (currentChannelData->libreDMR_Power != 0x00);
+		char batBuf[8];
+		char timeBuf[8];
+		char pwrBuf[12];
+		int16_t batW, timeW, pwrW;
+		themeItem_t batKey;
+		int pct = -1;
+
+		if (settingsIsOptionBitSet(BIT_BATTERY_VOLTAGE_IN_HEADER))
+		{
+			int volts, mvolts;
+
+			getBatteryVoltage(&volts, &mvolts);
+			snprintf(batBuf, sizeof(batBuf), "%d.%dV", volts, mvolts);
+		}
+		else
+		{
+			pct = getBatteryPercentage();
+			snprintf(batBuf, sizeof(batBuf), "%d%%", pct);
+		}
+		batKey = ((batteryIsLow || ((pct >= 0) && (pct <= 15))) ? THEME_ITEM_FG_TX_FREQ : (((pct >= 0) && (pct <= 30)) ? THEME_ITEM_FG_CHANNEL_NAME : THEME_ITEM_FG_RSSI_BAR));
+
+		if (displayTime)
+		{
+			time_t_custom t = uiDataGlobal.dateTimeSecs + ((nonVolatileSettings.timezone & 0x80) ? ((nonVolatileSettings.timezone & 0x7F) - 64) * (15 * 60) : 0);
+
+			gmtime_r_Custom(&t, &timeAndDate);
+			snprintf(timeBuf, sizeof(timeBuf), "%02u%c%02u", timeAndDate.tm_hour, (((timeAndDate.tm_sec % 2) == 0) ? ':' : ' '), timeAndDate.tm_min);
+		}
+		snprintf(pwrBuf, sizeof(pwrBuf), "%s%s", UI_SAFE_STR(getPowerLevel(powerLevel)), UI_SAFE_STR(getPowerLevelUnit(powerLevel)));
+
+		batW = (int16_t)((strlen(batBuf) * 6) + 3);
+		timeW = (int16_t)(displayTime ? ((strlen(timeBuf) * 6) + 2) : 0);
+		pwrW = (int16_t)((strlen(pwrBuf) * 6) + 3);
+
+		// Не влазить -- спершу годинник, далі GPS
+		if ((x + pwrW + (gpsOn ? 9 : 0) + timeW + batW) > DISPLAY_SIZE_X)
+		{
+			timeW = 0;
+			displayTime = false;
+		}
+		if ((x + pwrW + (gpsOn ? 9 : 0) + batW) > DISPLAY_SIZE_X)
+		{
+			gpsOn = false;
+		}
+
+		{
+			int16_t xr = (int16_t)(DISPLAY_SIZE_X - batW);
+			bool batFilled = ((batteryIsLow == false) || (blink == false));   // низький заряд блимає
+
+			efirHeaderChip(xr, batBuf, batKey, batFilled, apoEnabled);
+
+			if (displayTime)
+			{
+				xr = (int16_t)(xr - timeW);
+				displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
+				displayPrintCore(xr, EFH_TEXT_Y, timeBuf, (apoEnabled ? FONT_SIZE_1_BOLD : FONT_SIZE_1), TEXT_ALIGN_LEFT, false);
+			}
+			if (gpsOn)
+			{
+				bool fix = ((gpsData.Status & GPS_STATUS_HAS_FIX) != 0);
+
+				xr = (int16_t)(xr - 9);
+				displayThemeApply((fix ? THEME_ITEM_FG_GPS_COLOUR : THEME_ITEM_FG_DECORATION), THEME_ITEM_BG_HEADER_TEXT);
+				displayDrawCircle((int16_t)(xr + 3), (EFH_TEXT_Y + 3), 3, true);
+				displayFillCircle((int16_t)(xr + 3), (EFH_TEXT_Y + 3), 1, true);
+			}
+			if ((xr - pwrW) >= x)
+			{
+				xr = (int16_t)(xr - pwrW);
+				displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG_HEADER_TEXT);
+				displayPrintCore(xr, EFH_TEXT_Y, pwrBuf,
+						((isPerChannelPower && (nonVolatileSettings.extendedInfosOnScreen & (INFO_ON_SCREEN_PWR & INFO_ON_SCREEN_BOTH))) ? FONT_SIZE_1_BOLD : FONT_SIZE_1),
+						TEXT_ALIGN_LEFT, false);
+			}
+		}
+	}
+
+	displayThemeResetToDefault();
+}
+#endif
+
 #if defined(DUAL_CHANNEL_ENABLED)
 /* R97-FIX3: шапка екрана «Подвійного прийому» без активності показує ОБРАНИЙ канал (дані з кодплага: режим, смуга, TS, CC, тони, прапорці),
  * а не те, на що рація налаштована цієї миті. ov != NULL -- значення, що інакше беруться з trx*(), читаються з ov; блок S-метра не малюється.
@@ -2561,6 +2824,21 @@ void uiUtilityRenderHeader(bool isVFODualWatchScanning, bool isVFOSweepScanning,
 			}
 		}
 	}
+
+#if defined(EFIR_ENABLED)
+	if (efirIsActive() && (isVFOSweepScanning == false) && (isVFODualWatchScanning == false)
+#if defined(DUAL_CHANNEL_ENABLED)
+			&& (ov == NULL)
+#endif
+			)
+	{
+		efirRenderHeader(forceBatteryDisplay);   // «Ефір»: шапка Б «Кольорові фішки»
+#if defined(DUAL_CHANNEL_ENABLED)
+		currentChannelData = savedChannelData;
+#endif
+		return;
+	}
+#endif
 
 	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
 #if defined(HAS_COLOURS)
