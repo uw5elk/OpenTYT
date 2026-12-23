@@ -683,6 +683,62 @@ static int16_t envelopeChips(int16_t right, int16_t y)
 	return right;
 }
 
+// Рядок зони стокового коду -- «назва Ch:N» (і « R<n>» списку роумінгу): ділимо, щоб кожна частина стала на своє місце
+static void zoneSplit(char *name, size_t nl, char *num, size_t nn, char *roam, size_t rl)
+{
+	const char *p = NULL;
+	const char *c = s_zone;
+	const char *d;
+
+	name[0] = 0;
+	num[0] = 0;
+	roam[0] = 0;
+	while ((c = strstr(c, " Ch")) != NULL)
+	{
+		if (((c[3] == ':') || (c[3] == '^')) && (c[4] >= '0') && (c[4] <= '9'))
+		{
+			p = c;
+		}
+		c++;
+	}
+	if (p == NULL)
+	{
+		snprintf(name, nl, "%s", s_zone);
+		return;
+	}
+	snprintf(name, nl, "%.*s", (int)(p - s_zone), s_zone);
+	c = (p + 4);
+	d = c;
+	while ((*d >= '0') && (*d <= '9'))
+	{
+		d++;
+	}
+	snprintf(num, nn, "%s%.*s", ((p[3] == '^') ? "^" : ""), (int)(d - c), c);
+	if ((d[0] == ' ') && (d[1] == 'R'))
+	{
+		snprintf(roam, rl, "%s", (d + 1));
+	}
+}
+
+// Текстова фішка 8x16 (залита або контур), правим краєм до right; повертає ліву межу
+static int16_t textChip(int16_t right, int16_t y, themeItem_t key, const char *t, bool filled)
+{
+	int16_t w = (int16_t)((strlen(t) * 8) + 3);
+	int16_t x = (int16_t)(right - w);
+
+	displayThemeApply(key, THEME_ITEM_BG);
+	if (filled)
+	{
+		displayFillRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+	}
+	else
+	{
+		displayDrawRoundRect(x, y, w, FONT_SIZE_3_HEIGHT, 2, true);
+	}
+	displayPrintCore((int16_t)(x + 2), y, t, FONT_SIZE_3, TEXT_ALIGN_LEFT, filled);
+	return x;
+}
+
 // Праворуч у рядку стану: замок AES (канал із шифруванням) і конверти непрочитаних. Повертає праву межу тексту стану.
 static int16_t stateChips(void)
 {
@@ -694,6 +750,18 @@ static int16_t stateChips(void)
 		right = (int16_t)(iconChip(right, EFIR_Y_STATE, THEME_ITEM_FG_CHANNEL_NAME, s_iconLock, (int)(sizeof(s_iconLock) / sizeof(s_iconLock[0])), NULL) - 2);
 	}
 #endif
+	if (s_screen == EFIR_SCREEN_CHANNEL)
+	{
+		char name[EFIR_ZONE_LEN];
+		char num[8];
+		char roam[8];
+
+		zoneSplit(name, sizeof(name), num, sizeof(num), roam, sizeof(roam));
+		if (roam[0])
+		{
+			right = (int16_t)(textChip(right, EFIR_Y_STATE, THEME_ITEM_FG_DECORATION, roam, true) - 2);   // список роумінгу
+		}
+	}
 	right = envelopeChips(right, EFIR_Y_STATE);
 	return right;
 }
@@ -1044,33 +1112,6 @@ static uint32_t zoneSignature(void)
 }
 
 
-// Назва зони, що не вміщається: скорочуємо саму назву, а " Ch:NN" у кінці лишаємо, щоб номер каналу не губився.
-static void zoneFit(char *out, size_t outLen, const char *zone, int maxChars)
-{
-	const char *ch = strstr(zone, " Ch:");
-	int len = (int)strlen(zone);
-	int tail;
-	int keep;
-
-	if ((len <= maxChars) || (ch == NULL))
-	{
-		snprintf(out, outLen, "%s", zone);
-		return;
-	}
-	tail = (int)strlen(ch);
-	keep = maxChars - tail;
-	if (keep < 2)
-	{
-		snprintf(out, outLen, "%s", zone);
-		return;
-	}
-	while ((keep > 0) && (zone[keep - 1] == ' '))
-	{
-		keep--;
-	}
-	snprintf(out, outLen, "%.*s%s", keep, zone, ch);
-}
-
 // Рядок зони (y=112..127): назва зони ... [GPS] потужність [заряд]. Заряд і GPS -- тут, щоб у шапці завжди вміщався годинник 8x16.
 static void drawZoneLine(void)
 {
@@ -1134,8 +1175,14 @@ static void drawZoneLine(void)
 	}
 
 	{
+		char name[EFIR_ZONE_LEN];
+		char num[8];
+		char roam[8];
 		char zb[EFIR_TEXT_LEN];
-		zoneFit(zb, sizeof(zb), s_zone, ((x - 1) / 8));
+
+		zoneSplit(name, sizeof(name), num, sizeof(num), roam, sizeof(roam));
+		// лише назва зони (номер каналу -- фішкою в рядку A)
+		snprintf(zb, sizeof(zb), "%s", name);
 		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
 		printLeft(0, x, EFIR_Y_ZONE, zb, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 	}
@@ -1283,7 +1330,24 @@ void efirFinish(bool qso)
 		else
 		{
 			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-			printLeft(0, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, s_channelInv);
+			{
+				char name[EFIR_ZONE_LEN];
+				char num[8];
+				char roam[8];
+				int16_t ax = 0;
+
+				zoneSplit(name, sizeof(name), num, sizeof(num), roam, sizeof(roam));
+				if (num[0])
+				{
+					bool skip = (num[0] == '^');   // канал пропускається скануванням -- фішка контуром
+					const char *n = (skip ? (num + 1) : num);
+					int16_t w = (int16_t)((strlen(n) * 8) + 3);
+
+					ax = (int16_t)(textChip(w, EFIR_Y_A, THEME_ITEM_FG_CHANNEL_NAME, n, (skip == false)) + w + 3);
+				}
+				displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+				printLeft(ax, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, s_channelInv);
+			}
 		}
 
 		if (s_details)
