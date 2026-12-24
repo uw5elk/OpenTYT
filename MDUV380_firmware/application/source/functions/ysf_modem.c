@@ -20,6 +20,7 @@
 
 #if defined(YSF_ENABLED)
 #include <string.h>
+#include <stdio.h>
 #include "main.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -152,6 +153,26 @@ typedef struct
 } ysfModem_t;
 
 static ysfModem_t s;
+
+#if defined(YSF_DIAG)
+/* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
+ * Режим за DG-ID передачі каналу: 91 -- у FIFO лише нулі (той самий ритм), 92 -- FIFO вимкнено (динамік увімкнено). */
+static struct
+{
+	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
+	uint16_t fullHits;       /* чип сказав «повний», хоча оцінка мала місце */
+	uint16_t writes;         /* записів по 32 відліки */
+	uint32_t gapMaxCyc;      /* найдовша пауза між підживленнями FIFO */
+	uint32_t decMaxCyc;      /* найдовший codecDecode одного кадру AMBE */
+	uint32_t isrMaxCyc;      /* найдовше переривання копії */
+	uint32_t lastFeedCyc;
+	uint8_t  mode;
+	uint8_t  valid;
+} d;
+#define DIAG(x) do { x; } while (0)
+#else
+#define DIAG(x) do { } while (0)
+#endif
 
 static inline ysfRxWork_t *rxw(void)
 {
@@ -402,6 +423,16 @@ static YSF_FAR void fifoEnable(bool on)
 		CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
 		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 		s.fifoCyc = DWT->CYCCNT;
+#if defined(YSF_DIAG)
+		memset(&d, 0, sizeof(d));
+		d.valid = 1;
+		d.lastFeedCyc = s.fifoCyc;
+		d.mode = ysfChannelDgTx(currentChannelData);
+		if (d.mode == 92u)
+		{
+			wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 92: FIFO не вмикати */
+		}
+#endif
 	}
 	/* Поки грає голос, задача HR-C6000 вище за інтерфейс: FIFO на 8 мс не має лишитись без підживлення, поки
 	 * малюється екран (так само робить RadioFoundry, gotchas 1.14). Між кроками задача віддає процесор (vTaskDelay). */
@@ -420,6 +451,7 @@ static YSF_FAR void fifoLevelUpdate(void)
 	s.fifoAcc -= n * cycPerSample;
 	if (n >= s.fifoLvl)
 	{
+		DIAG(if ((n > s.fifoLvl) && s.fifoPrimed && (s.draining == 0u)) { d.underruns++; });
 		s.fifoLvl = 0;
 		s.fifoAcc = 0;     /* порожній -- далі рахувати від нуля */
 	}
@@ -448,6 +480,12 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 				soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
 			}
 		}
+#if defined(YSF_DIAG)
+		if (d.mode == 91u)
+		{
+			v = 0;   /* режим 91: той самий ритм, але тиша */
+		}
+#endif
 		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
 		b[2 * i + 1] = (uint8_t)v;
 	}
@@ -469,6 +507,21 @@ static YSF_FAR void fifoFeed(void)
 	{
 		return;
 	}
+#if defined(YSF_DIAG)
+	{
+		uint32_t now = DWT->CYCCNT, g = now - d.lastFeedCyc;
+
+		if (s.fifoPrimed && (g > d.gapMaxCyc))
+		{
+			d.gapMaxCyc = g;
+		}
+		d.lastFeedCyc = now;
+		if (d.mode == 92u)
+		{
+			return;
+		}
+	}
+#endif
 	if (s.fifoPrimed == 0u)
 	{
 		if ((wavbuffer_count < FIFO_PRIME_BUFS) && ((s.draining == 0u) || (wavbuffer_count == 0)))
@@ -483,6 +536,7 @@ static YSF_FAR void fifoFeed(void)
 	{
 		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
 		{
+			DIAG(d.fullHits++);
 			s.fifoLvl = FIFO_DEPTH;   /* чип каже «повний» -- оцінка відстала, вирівняти */
 			s.fifoAcc = 0;
 			break;
@@ -497,6 +551,7 @@ static YSF_FAR void fifoFeed(void)
 			s.stageReady = 1;
 		}
 		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
+		DIAG(d.writes++);
 		s.stageReady = 0;
 		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 	}
@@ -524,6 +579,7 @@ static YSF_FAR void fifoIsrTopUp(void)
 	if (((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH) && ((rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u) == 0u))
 	{
 		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
+		DIAG(d.writes++);
 		s.stageReady = 0;
 		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 	}
@@ -624,7 +680,11 @@ static YSF_FAR void playVch(const uint8_t *frame)
 		ysfAmbe49To72(p, ambe);
 		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
 		{
+#if defined(YSF_DIAG)
+			uint32_t c0 = DWT->CYCCNT;
+#endif
 			codecDecode(ambe, 1);
+			DIAG(if ((DWT->CYCCNT - c0) > d.decMaxCyc) { d.decMaxCyc = DWT->CYCCNT - c0; });
 		}
 		fifoFeed();
 	}
@@ -1126,8 +1186,12 @@ YSF_FAR bool ysfModemIsrSys(void)
 	}
 	if ((s.mode == M_RX) && (flags & 0x02u))
 	{
+#if defined(YSF_DIAG)
+		uint32_t c0 = DWT->CYCCNT;
+#endif
 		fifoIsrTopUp();   /* спершу звук: читання половини триває 2,3 мс */
 		takeHalf();
+		DIAG(if (s.fifoOn && ((DWT->CYCCNT - c0) > d.isrMaxCyc)) { d.isrMaxCyc = DWT->CYCCNT - c0; });
 	}
 	return true;
 }
@@ -1247,6 +1311,27 @@ YSF_FAR bool ysfModemTaskTick(void)
 	}
 	return true;
 }
+
+#if defined(YSF_DIAG)
+/* «U3 F0 G4.2 D1.1»: спорожнінь FIFO, «повний» не за оцінкою, найдовша пауза підживлення і codecDecode (мс);
+ * попереду -- режим, якщо не звичайний (Z -- нулі, X -- FIFO вимкнено). false -- ще не було виклику. */
+bool ysfModemDiagText(char *buf, int len)
+{
+	if (d.valid == 0u)
+	{
+		return false;
+	}
+	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
+	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k, is = d.isrMaxCyc / k;
+
+	(void)is;   /* переривання копії відоме (2,3 мс), на екран не влазить */
+	snprintf(buf, (size_t)len, "%sU%u F%u G%lu.%lu D%lu.%lu",
+			(d.mode == 91u) ? "Z" : ((d.mode == 92u) ? "X" : ""),
+			(unsigned)d.underruns, (unsigned)d.fullHits,
+			(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)(dc / 10u), (unsigned long)(dc % 10u));
+	return true;
+}
+#endif
 
 bool ysfModemIsActive(void)
 {

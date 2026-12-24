@@ -19,6 +19,9 @@ bool ysfModemIsrTimeslot(void);
 bool ysfModemIsrRfTx(void);
 bool ysfModemTaskTick(void);     // true -- канал YSF, DMR-тік не кличемо
 bool ysfModemIsActive(void);     // чип зараз у режимі YSF (кодек і буфер кодера позичено)
+#if defined(YSF_DIAG)
+bool ysfModemDiagText(char *buf, int len);   // лічильники звуку прийому за останній виклик (діагностична збірка)
+#endif
 #endif
 
 #endif

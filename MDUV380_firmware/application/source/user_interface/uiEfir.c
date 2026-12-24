@@ -46,6 +46,7 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "functions/aprs.h"   // маяк APRS -- червона фішка в шапці
 #if defined(YSF_ENABLED)
 #include "functions/ysf.h"
+#include "functions/ysf_modem.h"
 #include "user_interface/languages/ysf_ua.h"
 #endif
 
@@ -1466,6 +1467,12 @@ void efirFinish(bool qso)
 			{
 				copyText(info, ysfMyCall());
 			}
+#if defined(YSF_DIAG)
+			else if (ysfModemDiagText(info, sizeof(info)))
+			{
+				// діагностична збірка: лічильники звуку останнього виклику замість частоти
+			}
+#endif
 			else
 			{
 				fmtFreq(f, sizeof(f), rx, 5);

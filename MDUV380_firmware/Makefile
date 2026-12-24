@@ -138,6 +138,9 @@ $(error ENABLE_YSF=1 потребує ENABLE_RODATA_AFTER_CODEC=1)
 endif
 ifeq ($(ENABLE_EFIR),1)
 DEFS += -DYSF_ENABLED -DENABLE_RODATA_AFTER_CODEC_LD
+ifeq ($(ENABLE_YSF_DIAG),1)
+DEFS += -DYSF_DIAG
+endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
 endif
