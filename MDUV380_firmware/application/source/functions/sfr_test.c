@@ -17,6 +17,9 @@
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
 #include "functions/dmr_rctl_cfg.h"
 #endif
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#endif
 
 #if defined(SFR_BENCH)
 volatile sfrTestCounters_t sfrTestCounters;
@@ -132,6 +135,12 @@ SFR_TEST_FAR bool sfrUserRepeatAllowed(void)
 	{
 		return false;
 	}
+#if defined(YSF_ENABLED)
+	if (ysfIsCurrent())
+	{
+		return false;   // канал YSF теж цифровий, але SFR повторює DMR; без цього в шапці YSF стояв би напис «SFR»
+	}
+#endif
 	if ((currentChannelData == NULL) || (currentChannelData->rxFreq != currentChannelData->txFreq))
 	{
 		return false;

@@ -35,6 +35,9 @@
 #if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"
 #endif
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#endif
 
 typedef enum
 {
@@ -155,6 +158,12 @@ PARROT_FAR static bool parrotChannelOk(void)
 	{
 		return false;
 	}
+#if defined(YSF_ENABLED)
+	if (ysfIsCurrent())
+	{
+		return false;   /* канал YSF теж цифровий, але Parrot повторює DMR: на YSF ключування запустило б передачу YSF з мікрофона */
+	}
+#endif
 	if ((currentChannelData->txFreq == 0U) || (currentChannelData->rxFreq != currentChannelData->txFreq))
 	{
 		return false;
