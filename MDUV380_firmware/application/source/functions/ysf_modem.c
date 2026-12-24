@@ -156,7 +156,7 @@ static ysfModem_t s;
 
 #if defined(YSF_DIAG)
 /* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
- * Режим за DG-ID передачі каналу: 91 -- у FIFO лише нулі (той самий ритм), 92 -- FIFO вимкнено (динамік увімкнено). */
+ * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено). */
 static struct
 {
 	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
@@ -428,9 +428,9 @@ static YSF_FAR void fifoEnable(bool on)
 		d.valid = 1;
 		d.lastFeedCyc = s.fifoCyc;
 		d.mode = ysfChannelDgTx(currentChannelData);
-		if (d.mode == 92u)
+		if (d.mode == 2u)
 		{
-			wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 92: FIFO не вмикати */
+			wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 2: FIFO не вмикати */
 		}
 #endif
 	}
@@ -481,9 +481,9 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 			}
 		}
 #if defined(YSF_DIAG)
-		if (d.mode == 91u)
+		if (d.mode == 1u)
 		{
-			v = 0;   /* режим 91: той самий ритм, але тиша */
+			v = 0;   /* режим 1: той самий ритм, але тиша */
 		}
 #endif
 		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
@@ -516,7 +516,7 @@ static YSF_FAR void fifoFeed(void)
 			d.gapMaxCyc = g;
 		}
 		d.lastFeedCyc = now;
-		if (d.mode == 92u)
+		if (d.mode == 2u)
 		{
 			return;
 		}
@@ -1326,7 +1326,7 @@ bool ysfModemDiagText(char *buf, int len)
 
 	(void)is;   /* переривання копії відоме (2,3 мс), на екран не влазить */
 	snprintf(buf, (size_t)len, "%sU%u F%u G%lu.%lu D%lu.%lu",
-			(d.mode == 91u) ? "Z" : ((d.mode == 92u) ? "X" : ""),
+			(d.mode == 1u) ? "Z" : ((d.mode == 2u) ? "X" : ""),
 			(unsigned)d.underruns, (unsigned)d.fullHits,
 			(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)(dc / 10u), (unsigned long)(dc % 10u));
 	return true;
