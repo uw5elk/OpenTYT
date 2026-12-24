@@ -248,7 +248,8 @@ def csv_roundtrip(R):
         rows = tcsv.read_csv_rows(os.path.join(d, "Channels.csv"))
         hdr = rows[0]
         R.check(hdr[:len(cc.CHANNEL_HDR)] == cc.CHANNEL_HDR, "Q3: стокові колонки йдуть першими і без змін")
-        R.check(hdr[len(cc.CHANNEL_HDR)] == "RoamList" and hdr[-1] == cc.READABLE and len(hdr) == len(cc.CHANNEL_HDR) + 2 and "Roam" not in hdr,
+        R.check(hdr[len(cc.CHANNEL_HDR)] == "RoamList" and hdr[-1] == cc.READABLE and hdr[len(cc.CHANNEL_HDR):-1] == cc.CHANNEL_EXT_HDR and "Roam" not in hdr,   # YSF 2026-12-24: + DG-ID TX/RX після RoamList
+
                 "Q3: «RoamList» -- після стокових, перед «Name (readable)», старої «Roam» в експорті нема: %r" % hdr[-3:])
         ri = hdr.index("RoamList")
         by = {r[0]: r for r in rows[1:]}

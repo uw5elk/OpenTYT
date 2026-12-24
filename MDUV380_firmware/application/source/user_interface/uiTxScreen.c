@@ -52,6 +52,10 @@
 
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/txerr_ua.h"
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#include "user_interface/languages/ysf_ua.h"
+#endif
 #else
 #define TXERR_RPT_LINE1     "Repeater"
 #define TXERR_RPT_LINE2     "not responding"
@@ -181,6 +185,14 @@ menuStatus_t menuTxScreen(uiEvent_t *ev, bool isFirstRun)
 		if (dmrRctlIsInhibited())
 		{
 			menuTxScreenHandleTxTermination(ev, TXSTOP_RCTL_INHIBITED);
+			transmitError = true;
+		}
+		else
+#endif
+#if defined(YSF_ENABLED)
+		if (ysfIsCurrent() && (ysfMyCall()[0] == 0))
+		{
+			menuTxScreenHandleTxTermination(ev, TXSTOP_YSF_NO_CALLSIGN);   // YSF без позивного не передає
 			transmitError = true;
 		}
 		else
@@ -875,6 +887,18 @@ void menuTxScreenHandleTxTermination(uiEvent_t *ev, txTerminationReason_t reason
 			}
 			break;
 
+#if defined(YSF_ENABLED)
+		case TXSTOP_YSF_NO_CALLSIGN:
+#if !defined(PLATFORM_GD77S)
+			displayThemeApply(THEME_ITEM_FG_ERROR_NOTIFICATION, THEME_ITEM_BG_NOTIFICATION);
+			displayPrintCentered(4 + (DISPLAY_V_EXTRA_PIXELS / 4), currentLanguage->error, FONT_SIZE_4);
+			displayPrintCentered((DISPLAY_SIZE_Y - 24) - (DISPLAY_V_EXTRA_PIXELS / 4), YSF_NO_CALLSIGN, FONT_SIZE_3);
+#endif
+			voicePromptsAppendLanguageString(currentLanguage->error);
+			voicePromptsAppendPrompt(PROMPT_SILENCE);
+			xmitErrorTimer = (100 * 10U);
+			break;
+#endif
 		case TXSTOP_RCTL_INHIBITED:
 #if !defined(PLATFORM_GD77S)
 			// Та сама верстка, що й у відмови ретранслятора: заголовок FONT_SIZE_4,

@@ -367,7 +367,9 @@ typedef enum
 	TXSTOP_REPEATER_NO_RESPONSE,
 	// Рацію дистанційно заблоковано (RCTL Disable/stun). Передача заборонена, доки
 	// не прийде Enable по ефіру або зняття кабелем (rctl_capture.py --unlock).
-	TXSTOP_RCTL_INHIBITED
+	TXSTOP_RCTL_INHIBITED,
+	// YSF (форк, 2026-12-24): у кодплагу не задано назву рації (позивний), а без нього YSF не передає
+	TXSTOP_YSF_NO_CALLSIGN
 } txTerminationReason_t;
 
 typedef enum

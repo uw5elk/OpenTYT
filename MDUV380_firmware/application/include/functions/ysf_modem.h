@@ -1,0 +1,24 @@
+/*
+ * ysf_modem.h -- YSF (C4FM) DN: прийом і передача з голосом на HR-C6000 (етап 1, 2026-12-24, YSF_ENABLED).
+ *
+ * Поки поточний канал (або VFO) -- YSF, задача HR-C6000 замість DMR-тіку кличе ysfModemTaskTick(), а три обробники
+ * переривань HR-C6000 спершу питають ysfModem*: true -- переривання наше, DMR-обробник не працює.
+ * Прийом: FM-копія дискримінатора (8 кГц) -> ysf_demod.c -> кадри -> ysf_frame.c -> голос AMBE+2 у кодек DMR.
+ * Передача: physical layer HR-C6000, кадри будує задача з голосу мікрофона (codecEncodeBlock -> 49 параметрів).
+ * Перевірено на залізі в етапі 0 (ysf_probe.c); тут -- той самий низ, але з голосом і без USB.
+ */
+#ifndef _OPENTYT_YSF_MODEM_H_
+#define _OPENTYT_YSF_MODEM_H_
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#if defined(YSF_ENABLED)
+bool ysfModemIsrSys(void);
+bool ysfModemIsrTimeslot(void);
+bool ysfModemIsrRfTx(void);
+bool ysfModemTaskTick(void);     // true -- канал YSF, DMR-тік не кличемо
+bool ysfModemIsActive(void);     // чип зараз у режимі YSF (кодек і буфер кодера позичено)
+#endif
+
+#endif

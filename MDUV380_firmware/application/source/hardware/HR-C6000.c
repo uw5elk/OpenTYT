@@ -30,6 +30,9 @@
 #if defined(ENABLE_YSF_PROBE)
 #include "functions/ysf_probe.h"
 #endif
+#if defined(YSF_ENABLED)
+#include "functions/ysf_modem.h"
+#endif
 #include "hardware/HR-C6000.h"
 #include "crypto/dmr_aes_hook.h"
 #include "crypto/dmr_aes.h"   // DMR_AES_MAX_KEYS (per-channel key-slot range check)
@@ -1551,6 +1554,12 @@ static inline
 #endif
 void hrc6000SysInterruptHandler(void)
 {
+#if defined(YSF_ENABLED)
+	if (ysfModemIsrSys())   // YSF: канал YSF, чип у прийомі/передачі C4FM
+	{
+		return;
+	}
+#endif
 #if defined(ENABLE_YSF_PROBE)
 	if (ysfProbeIsrSys())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
 	{
@@ -2235,6 +2244,12 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 
 void hrc6000TimeslotInterruptHandler(void)
 {
+#if defined(YSF_ENABLED)
+	if (ysfModemIsrTimeslot())   // YSF: канал YSF, чип у прийомі/передачі C4FM
+	{
+		return;
+	}
+#endif
 #if defined(ENABLE_YSF_PROBE)
 	if (ysfProbeIsrTimeslot())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
 	{
@@ -3026,6 +3041,12 @@ static inline void hrc6000RxInterruptHandler(void)
 
 void hrc6000TxInterruptHandler(void)
 {
+#if defined(YSF_ENABLED)
+	if (ysfModemIsrRfTx())   // YSF: канал YSF, чип у прийомі/передачі C4FM
+	{
+		return;
+	}
+#endif
 #if defined(ENABLE_YSF_PROBE)
 	if (ysfProbeIsrRfTx())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
 	{
@@ -3968,6 +3989,13 @@ static void hrc6000TaskFunction(void *data)
 			// Update our atomic transmission state
 			hrc.transmissionEnabled = trxTransmissionEnabled;
 
+#if defined(YSF_ENABLED)
+			if (ysfModemTaskTick())   // YSF: канал YSF -- DMR-тік не кличемо
+			{
+				vTaskDelay((1U / portTICK_PERIOD_MS));
+				continue;
+			}
+#endif
 #if defined(ENABLE_YSF_PROBE)
 			if (ysfProbeTaskTick())   // YSF етап 0: чип у проби -- DMR-тік не кличемо
 			{

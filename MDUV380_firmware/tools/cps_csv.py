@@ -55,7 +55,7 @@ CHANNEL_HDR = ["Channel Number", "Channel Name", "Channel Type", "Rx Frequency",
                "Rx Only", "Zone Skip", "All Skip", "TOT", "VOX", "No Beep", "No Eco", "APRS", "Latitude", "Longitude", "Use Location"]
 # R59/R60: колонки НАШОГО формату, яких нема в стоковому CPS (йдуть після стокових, перед «Name (readable)»). CSV без такої колонки поле каналу не чіпає.
 # R60: «RoamList» -- номер списку роумінгу 0..10 (0 = жодного). Старий стовпець R59 «Roam» (Yes/No) ЛИШЕ читається (див. LEGACY_ROAM_COL), не пишеться.
-CHANNEL_EXT_HDR = ["RoamList"]
+CHANNEL_EXT_HDR = ["RoamList", "DG-ID TX", "DG-ID RX"]   # форк 2026-12-24: DG-ID -- лише для каналів YSF (у решти порожні)
 LEGACY_ROAM_COL = "Roam"
 APRS_HDR = ["APRS config Name", "SSID", "Via1", "Via1 SSID", "Via2", "Via2 SSID", "Icon table", "Icon", "Comment text", "Ambiguity",
             "Use position", "Latitude", "Longitude", "TX Frequency", "Transmit QSY", "Baud rate setting"]

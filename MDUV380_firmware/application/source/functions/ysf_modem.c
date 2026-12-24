@@ -1,0 +1,1083 @@
+/*
+ * ysf_modem.c -- YSF (C4FM) DN: прийом і передача на HR-C6000 (етап 1, 2026-12-24). Опис -- ysf_modem.h.
+ *
+ * Прийом: HR-C6000 у режимі FM з «копією» дискримінатора (8 кГц, дві половини по 256 відліків у RAM сторінки 2,
+ * переривання SYS біт 1 кожні 32 мс). Переривання лише читає половину в кільце; задача HR-C6000 демодулює
+ * (ysf_demod.c), декодує кадри (ysf_frame.c) і віддає 49 параметрів AMBE+2 у той самий кодек, що й DMR, через
+ * кадр DMR 72 біти (ysfAmbe49To72 -> codecDecode).
+ * Передача: HR-C6000 у physical layer (0x10 = 0x66, своя синхронізація 0x40 = 0xE3); на кожне переривання слота
+ * (30 мс) у половину RAM передачі пишеться 36 байт = 144 символи наступного слота. Голос -- codecEncodeBlock (кадр
+ * DMR) -> ysfAmbe72To49 -> VCH.
+ * Обидва шляхи перевірено на рації в етапі 0 (ysf_probe.c): Pi-Star декодує передачу з BER 0,2 %, запис прийому
+ * декодується повністю.
+ *
+ * Пам'ять: нової RAM майже немає. На прийомі кільце копії, стан демодулятора і робоча пам'ять Viterbi лежать
+ * у буфері кодера AMBE (ambebuffer_encode, 8 КБ, на прийомі не потрібен); на передачі кільце кадрів -- у буфері
+ * декодера (ambebuffer_decode, на передачі не потрібен). Перед кожною зміною напрямку codecInitInternalBuffers()
+ * повертає кодеку його таблиці.
+ */
+#include "functions/ysf_modem.h"
+
+#if defined(YSF_ENABLED)
+#include <string.h>
+#include "main.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "functions/ysf.h"
+#include "functions/ysf_frame.h"
+#include "functions/ysf_demod.h"
+#include "functions/trx.h"
+#include "functions/ticks.h"
+#include "functions/sound.h"
+#include "functions/settings.h"
+#include "functions/rxPowerSaving.h"
+#include "functions/voicePrompts.h"
+#include "hardware/AT1846S.h"
+#include "interfaces/dac.h"
+#include "dmr_codec/codec.h"
+#include "hardware/HR-C6000.h"
+#include "hardware/radioHardwareInterface.h"
+#include "interfaces/interrupts.h"
+#include "io/LEDs.h"
+#include "user_interface/uiGlobals.h"
+
+#if !defined(ENABLE_RODATA_AFTER_CODEC_LD)
+#error "YSF_ENABLED requires ENABLE_RODATA_AFTER_CODEC=1"
+#endif
+
+#define YSF_FAR  __attribute__((section(".sfr_test_text")))
+
+/* HR-C6000, сторінка 4 */
+#define R_MODE      0x10
+#define R_ACCESS0   0x20
+#define R_ACCESS1   0x21
+#define R_CODEC     0x22
+#define R_FM_FILT   0x34
+#define R_FM_AUDIO  0x36
+#define R_L2_CTL    0x40
+#define R_SLOT_CTL  0x41
+#define R_MOD2      0x45
+#define R_MOD1      0x46
+#define R_FM_TX     0x60
+#define R_INT_MASK  0x81
+#define R_INT_FLAGS 0x82
+#define R_INT_CLEAR 0x83
+
+#define PAGE_DATA   0x02
+#define PAGE_SYS    0x04
+
+#define COPY_RAM        0x030u      /* сторінка 2: дві половини по 256 відліків, 16 біт big endian, 8 кГц */
+#define HALF_SAMPLES    256u
+#define HALF_BYTES      512u
+#define TX_HALF0        0x00
+#define TX_HALF1        0x24
+#define TX_HALF_BYTES   36u         /* 144 символи = 30 мс */
+#define IDLE_BYTE       0x77u       /* +3 -3 +3 -3 */
+
+#define RX_HALVES       4u
+#define TXRING_BYTES    480u        /* 4 кадри */
+
+#define CAL_DEV_HZ      1944u
+#define C4FM_SCALE      946u
+#define TX_DEV_HZ       2700u       /* етап 0: найменший BER на Pi-Star */
+
+#define WATCH_MS        250u        /* немає переривань HR-C6000 так довго -- перезапуск / зупинка */
+#define CALL_TIMEOUT_MS 450u        /* без доброго кадру -- виклик скінчився */
+
+enum { M_OFF = 0, M_RX, M_TX, M_TX_DONE };
+enum { PH_START = 0, PH_RUN, PH_LAST, PH_TAIL, PH_DONE };
+
+/* Робоча пам'ять прийому (у ambebuffer_encode) */
+typedef struct
+{
+	uint8_t    ring[RX_HALVES][HALF_BYTES];
+	ysfDemod_t demod;
+	uint16_t   surv[180];
+	uint8_t    csd[20];
+} ysfRxWork_t;
+
+_Static_assert(sizeof(ysfRxWork_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "ysf rx work does not fit ambebuffer_encode");
+_Static_assert(TXRING_BYTES <= CODEC_DECODE_CONFIG_DATA_LENGTH, "ysf tx ring does not fit ambebuffer_decode");
+
+typedef struct
+{
+	volatile uint8_t  mode;
+	uint8_t  inYsf;              /* чип у режимі YSF, s81/s34 збережено (M_OFF при inYsf -- пауза на голосову підказку) */
+	uint32_t magic;              /* стан демодулятора в ambebuffer_encode цілий (codecInit його не затер) */
+	uint8_t  s81, s34, sMod2, sMod1;
+	int8_t   savedEco;
+	uint32_t freqRx;
+	volatile uint32_t lastIrqMs;
+	/* прийом */
+	uint8_t  ramHalf, lastAny;
+	uint16_t lastWord[2];
+	volatile uint8_t rhead, rtail;
+	uint8_t  callOpen;
+	uint8_t  draining;           /* виклик скінчився, буфери звуку ще догравають */
+	uint32_t lastGoodMs;
+	uint32_t drainMs;
+	/* передача */
+	volatile uint8_t phase;
+	volatile uint8_t pa;
+	uint8_t  tail;
+	uint8_t  ending;             /* PTT відпущено: доробити кадр і термінатор */
+	uint8_t  termMade;
+	uint8_t  fn;
+	uint8_t  vchN;               /* скільки VCH уже є в кадрі, що збирається */
+	uint8_t  dgTx;
+	uint16_t framesMade;
+	volatile uint32_t txN, prodBytes, consBytes;
+	char     rid[5];
+	uint8_t  vch[5][7];
+} ysfModem_t;
+
+static ysfModem_t s;
+
+static inline ysfRxWork_t *rxw(void)
+{
+	return (ysfRxWork_t *)(void *)ambebuffer_encode;
+}
+
+static inline uint8_t *txRing(void)
+{
+	return ambebuffer_decode;
+}
+
+/* ---------- Швидкий програмний SPI до HR-C6000 (як у пробі етапу 0) ---------- */
+#define SPI_DELAY() do { __NOP(); __NOP(); __NOP(); __NOP(); __NOP(); __NOP(); __NOP(); __NOP(); } while (0)
+
+static YSF_FAR uint8_t spiByte(uint8_t out)
+{
+	uint8_t in = 0;
+
+	for (int i = 0; i < 8; i++)
+	{
+		GPIOE->BSRR = (out & 0x80u) ? DMR_SPI_MOSI_Pin : ((uint32_t)DMR_SPI_MOSI_Pin << 16);
+		GPIOE->BSRR = (uint32_t)DMR_SPI_CLK_Pin << 16;
+		SPI_DELAY();
+		out <<= 1;
+		in = (uint8_t)((in << 1) | ((GPIOE->IDR & DMR_SPI_MISO_Pin) ? 1u : 0u));
+		GPIOE->BSRR = DMR_SPI_CLK_Pin;
+		SPI_DELAY();
+	}
+	return in;
+}
+
+static inline void csLow(void)
+{
+	GPIOE->BSRR = (uint32_t)DMR_SPI_CS_Pin << 16;
+}
+
+static inline void csHigh(void)
+{
+	GPIOE->BSRR = DMR_SPI_CS_Pin;
+}
+
+static inline uint32_t spiEnter(void)
+{
+	if (__get_IPSR() == 0u)
+	{
+		taskENTER_CRITICAL();
+		return 1u;
+	}
+	return 0u;
+}
+
+static inline void spiLeave(uint32_t t)
+{
+	if (t)
+	{
+		taskEXIT_CRITICAL();
+	}
+}
+
+static YSF_FAR void wr(uint8_t page, uint8_t reg, uint8_t val)
+{
+	uint32_t t = spiEnter();
+
+	csLow();
+	spiByte(page);
+	spiByte(reg);
+	spiByte(val);
+	csHigh();
+	spiLeave(t);
+}
+
+static YSF_FAR uint8_t rd(uint8_t page, uint8_t reg)
+{
+	uint32_t t = spiEnter();
+
+	csLow();
+	spiByte((uint8_t)(0x80u | page));
+	spiByte(reg);
+	uint8_t v = spiByte(0xFF);
+	csHigh();
+	spiLeave(t);
+	return v;
+}
+
+static YSF_FAR void wrBurst(uint8_t page, uint8_t reg, const uint8_t *data, uint16_t len)
+{
+	uint32_t t = spiEnter();
+
+	csLow();
+	spiByte(page);
+	spiByte(reg);
+	for (uint16_t i = 0; i < len; i++)
+	{
+		spiByte(data[i]);
+	}
+	csHigh();
+	spiLeave(t);
+}
+
+/* Лише з переривання. */
+static YSF_FAR void rdRam(uint8_t page, uint16_t addr, uint8_t *buf, uint16_t len)
+{
+	csLow();
+	spiByte((uint8_t)(0x80u | 0x40u | page));
+	spiByte((uint8_t)(addr & 0xFFu));
+	spiByte((uint8_t)((addr >> 8) & 7u));
+	for (uint16_t i = 0; i < len; i++)
+	{
+		buf[i] = spiByte(0xFF);
+	}
+	csHigh();
+}
+
+static inline uint32_t nowMs(void)
+{
+	return ticksGetMillis();
+}
+
+static YSF_FAR void chipQuiet(void)
+{
+	interruptsDisableC6000Interrupts();
+	while (HRC6000IRQHandlerIsRunning())
+	{
+	}
+}
+
+/* Radio ID: 5 символів 0-9/A-Z з 96-бітного UID процесора (як у пробі; RadioFoundry ysf.md 6.3). */
+static YSF_FAR uint32_t ridMix(uint32_t h, uint32_t w)
+{
+	h ^= w;
+	h *= 0x85EBCA6Bu;
+	h ^= h >> 13;
+	h *= 0xC2B2AE35u;
+	h ^= h >> 16;
+	return h;
+}
+
+static YSF_FAR void ridMake(char out[5])
+{
+	const uint32_t *uid = (const uint32_t *)UID_BASE;
+	uint32_t h = 0x9E3779B9u;
+
+	h = ridMix(h, uid[0]);
+	h = ridMix(h, uid[1]);
+	h = ridMix(h, uid[2]);
+	h = ridMix(h, 3u);
+	h %= 60466176u;   /* 36^5 */
+	for (int i = 4; i >= 0; i--)
+	{
+		uint32_t d = h % 36u;
+
+		out[i] = (char)((d < 10u) ? ('0' + d) : ('A' + d - 10u));
+		h /= 36u;
+	}
+}
+
+static YSF_FAR uint8_t scaleMod(uint8_t cal, uint32_t targetHz)
+{
+	uint32_t v = ((uint32_t)cal * targetHz + CAL_DEV_HZ / 2u) / CAL_DEV_HZ;
+
+	return (uint8_t)((v < 1u) ? 1u : ((v > 255u) ? 255u : v));
+}
+
+static YSF_FAR void ecoOff(void)
+{
+	s.savedEco = (int8_t)rxPowerSavingGetLevel();
+	if (s.savedEco != 0)
+	{
+		rxPowerSavingSetLevel(0);   /* еко-режим вимикає приймач -- копія зупинилась би */
+	}
+}
+
+static YSF_FAR void ecoBack(void)
+{
+	if (s.savedEco != 0)
+	{
+		rxPowerSavingSetLevel(s.savedEco);
+		s.savedEco = 0;
+	}
+}
+
+/* ---------- Прийом: копія, виклик, звук ---------- */
+
+static YSF_FAR void copyOn(void)
+{
+	wr(PAGE_SYS, R_SLOT_CTL, 0x00);
+	wr(PAGE_SYS, R_L2_CTL, 0xC3);         /* пасивна синхронізація: своя (0xE3) псує відліки копії */
+	wr(PAGE_SYS, R_FM_AUDIO, 0x00);       /* нічого з приймача на лінійний вихід */
+	wr(PAGE_SYS, R_FM_TX, 0x00);
+	wr(PAGE_SYS, R_FM_FILT, 0x00);        /* усі фільтри прийому вимкнено */
+	wr(PAGE_SYS, R_MODE, 0x80);           /* FM */
+	wr(PAGE_SYS, R_INT_MASK, (uint8_t)(s.s81 | 0x02u));   /* + «половина RAM прийому повна» */
+	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
+	s.lastAny = 0;
+}
+
+/* Половина RAM повна. Яка -- та, чий останній відлік змінився (як у пробі етапу 0). */
+static YSF_FAR void takeHalf(void)
+{
+	uint16_t last[2];
+
+	for (int i = 0; i < 2; i++)
+	{
+		uint8_t b[2];
+
+		rdRam(PAGE_DATA, (uint16_t)(COPY_RAM + i * HALF_BYTES + HALF_BYTES - 2u), b, 2);
+		last[i] = (uint16_t)((b[0] << 8) | b[1]);
+	}
+	uint8_t h = s.ramHalf;
+	bool first = (s.lastAny == 0);
+	if (s.lastAny && (((last[0] != s.lastWord[0]) ? 1 : 0) != ((last[1] != s.lastWord[1]) ? 1 : 0)))
+	{
+		h = (last[1] != s.lastWord[1]) ? 1u : 0u;
+	}
+	s.lastWord[0] = last[0];
+	s.lastWord[1] = last[1];
+	s.lastAny = 1;
+	s.ramHalf = (uint8_t)(h ^ 1u);
+	s.lastIrqMs = nowMs();
+	if (first)
+	{
+		return;   /* перша половина після запуску копії -- неповна */
+	}
+
+	uint8_t hd = s.rhead;
+	if ((uint8_t)(hd - s.rtail) >= RX_HALVES)
+	{
+		return;   /* задача не встигає: половину втрачено, демодулятор знайде наступний sync */
+	}
+	rdRam(PAGE_DATA, (uint16_t)(COPY_RAM + h * HALF_BYTES), rxw()->ring[hd % RX_HALVES], HALF_BYTES);
+	__DMB();
+	s.rhead = (uint8_t)(hd + 1u);
+}
+
+/* Динамік і звук вимкнути зараз (вихід з прийому, передача, голосова підказка). */
+static YSF_FAR void soundOff(void)
+{
+	s.draining = 0;
+	audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
+	LedWrite(LED_GREEN, 0);
+	if ((voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
+	{
+		soundTerminateSound();
+		soundInit();   /* буфери звуку спільні з підказками й мелодіями -- не чіпати, поки вони грають */
+	}
+}
+
+/* Виклик скінчився (terminator або тиша): екран -- одразу, звук догравати, що вже декодовано. */
+static YSF_FAR void callEnd(void)
+{
+	if (s.callOpen)
+	{
+		s.callOpen = 0;
+		ysfRxEndCall();
+		s.draining = 1;
+		s.drainMs = nowMs();
+	}
+}
+
+static YSF_FAR void callClose(void)
+{
+	if (s.callOpen || s.draining)
+	{
+		if (s.callOpen)
+		{
+			s.callOpen = 0;
+			ysfRxEndCall();
+		}
+		soundOff();
+	}
+}
+
+static YSF_FAR void drainTick(void)
+{
+	if (s.draining == 0u)
+	{
+		return;
+	}
+	if (wavbuffer_count > 0)
+	{
+		soundSendData();   /* короткий виклик міг не набрати 12 буферів, з яких звук стартує сам */
+		s.drainMs = nowMs();
+	}
+	else if ((nowMs() - s.drainMs) > 60u)   /* два буфери I2S у дорозі */
+	{
+		soundOff();
+	}
+}
+
+static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt, bool late)
+{
+	const ysfCall_t *c = ysfRxCall();
+
+	/* позивний не затирається порожнім (пізній вхід до FN1) */
+	ysfRxSetCall(((call[0] == 0) && c->active) ? c->call : call, dgid, dt, late);
+	if (s.callOpen == 0)
+	{
+		s.callOpen = 1;
+		if (s.draining == 0u)
+		{
+			soundInit();
+		}
+		s.draining = 0;
+		audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
+		LedWrite(LED_GREEN, 1);
+	}
+}
+
+static YSF_FAR void playVch(const uint8_t *frame)
+{
+	if (voicePromptsIsPlaying() || soundMelodyIsPlaying())
+	{
+		return;   /* як у DMR: підказка й мелодія мають пріоритет над прийомом */
+	}
+	for (int b = 0; b < 5; b++)
+	{
+		uint8_t p[7];
+		uint8_t ambe[9];
+
+		(void)ysfReadVch(frame, b, p);
+		ysfAmbe49To72(p, ambe);
+		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
+		{
+			codecDecode(ambe, 1);
+		}
+	}
+}
+
+static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, void *ctx)
+{
+	ysfFich_t f;
+	int ge;
+	uint8_t dgRx;
+	char call[YSF_CALLSIGN_LEN + 1];
+
+	(void)evm;
+	(void)fromLock;
+	(void)ctx;
+	if (ysfReadFich(frame, &f, &ge) == false)
+	{
+		return;
+	}
+	dgRx = ysfChannelDgRx(currentChannelData);
+	if ((dgRx != 0u) && (f.dgid != dgRx))
+	{
+		return;   /* DG-ID прийому не той: як у Yaesu, шумодав не відкривається */
+	}
+	s.lastGoodMs = nowMs();
+	call[0] = 0;
+
+	switch (f.fi)
+	{
+		case YSF_FI_HEADER:
+			if (ysfReadCsd(frame, 1, rxw()->csd, rxw()->surv))
+			{
+				memcpy(call, &rxw()->csd[10], YSF_CALLSIGN_LEN);
+				call[YSF_CALLSIGN_LEN] = 0;
+			}
+			callOpenOrUpdate(call, f.dgid, f.dt, false);
+			break;
+		case YSF_FI_COMMS:
+			if ((f.dt == YSF_DT_VD2) && (f.fn == 1u))
+			{
+				uint8_t dch[10];
+
+				if (ysfReadDch(frame, dch, rxw()->surv))
+				{
+					memcpy(call, dch, YSF_CALLSIGN_LEN);
+					call[YSF_CALLSIGN_LEN] = 0;
+				}
+			}
+			callOpenOrUpdate(call, f.dgid, f.dt, (ysfRxCall()->active == false));
+			if (f.dt == YSF_DT_VD2)
+			{
+				playVch(frame);
+			}
+			break;
+		case YSF_FI_TERMINATOR:
+			callEnd();
+			break;
+		default:
+			break;
+	}
+}
+
+#define RX_MAGIC 0x59534631u   /* "YSF1" */
+
+static YSF_FAR void rxProcess(void)
+{
+	if (s.magic != RX_MAGIC)
+	{
+		return;
+	}
+	while (s.rtail != s.rhead)
+	{
+		uint8_t *h = rxw()->ring[s.rtail % RX_HALVES];
+		int16_t *x = (int16_t *)(void *)h;
+
+		for (uint32_t i = 0; i < HALF_SAMPLES; i++)   /* big endian -> як є, на місці */
+		{
+			x[i] = (int16_t)((h[2 * i] << 8) | h[2 * i + 1]);
+		}
+		ysfDemodPush(&rxw()->demod, x, HALF_SAMPLES, onFrame, NULL);
+		__DMB();
+		s.rtail = (uint8_t)(s.rtail + 1u);
+	}
+	if (s.callOpen)
+	{
+		if ((nowMs() - s.lastGoodMs) > CALL_TIMEOUT_MS)
+		{
+			callEnd();
+		}
+		else
+		{
+			soundTickRXBuffer();
+		}
+	}
+	drainTick();
+}
+
+static YSF_FAR void enterRx(void)
+{
+	chipQuiet();
+	codecInitInternalBuffers();      /* кодеку -- свіжий стан декодера; таблиці кодера нам більше не потрібні */
+	soundInit();
+	memset(rxw(), 0, sizeof(ysfRxWork_t));
+	ysfDemodInit(&rxw()->demod);
+	s.magic = RX_MAGIC;
+	s.rhead = s.rtail = 0;
+	s.callOpen = 0;
+	s.freqRx = currentRadioDevice->currentRxFrequency;
+	s.lastIrqMs = nowMs();
+	copyOn();
+	s.mode = M_RX;
+	interruptsEnableC6000Interrupts();
+}
+
+/* Повернути чип у звичайний режим каналу (вихід з YSF: інший канал, режим хотспота, FM). */
+static YSF_FAR void finishTx(void);
+
+static YSF_FAR void leaveYsf(void)
+{
+	if ((s.mode == M_TX) || (s.mode == M_TX_DONE))
+	{
+		finishTx();
+	}
+	chipQuiet();
+	callClose();
+	s.magic = 0;
+	s.mode = M_OFF;
+	s.inYsf = 0;
+	wr(PAGE_SYS, R_INT_MASK, s.s81);
+	wr(PAGE_SYS, R_FM_FILT, s.s34);
+	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
+	codecInitInternalBuffers();      /* кодеру -- його таблиці назад */
+	soundInit();
+	if (trxGetMode() == RADIO_MODE_DIGITAL)
+	{
+		HRC6000InitDigital();
+	}
+	else
+	{
+		HRC6000SetFMRx();
+		interruptsEnableC6000Interrupts();
+	}
+	ecoBack();
+}
+
+/* ---------- Передача ---------- */
+
+/* У перериванні -- лише GPIO і ЦАП (AT1846S по I2C перемикає задача). */
+static YSF_FAR void keyPa(void)
+{
+	dacOut(1, txDACDrivePower);
+	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_SET);
+	if (currentRadioDevice->trxCurrentBand[TRX_TX_FREQ_BAND] == RADIO_BAND_VHF)
+	{
+		HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_RESET);
+	}
+	else
+	{
+		HAL_GPIO_WritePin(PA_SEL_SW_GPIO_Port, PA_SEL_SW_Pin, GPIO_PIN_SET);
+	}
+	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_SET);
+	LedWriteDirect(LED_RED, 1);
+	s.pa = 1;
+}
+
+static YSF_FAR void unkeyPa(void)
+{
+	HAL_GPIO_WritePin(PA_EN_1_GPIO_Port, PA_EN_1_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(PA_EN_2_GPIO_Port, PA_EN_2_Pin, GPIO_PIN_RESET);
+	dacOut(1, 0);
+	s.pa = 0;
+	LedWriteDirect(LED_RED, 0);
+}
+
+static YSF_FAR void txStopIsr(void)
+{
+	unkeyPa();
+	wr(PAGE_SYS, R_SLOT_CTL, 0x00);
+	wr(PAGE_SYS, R_L2_CTL, 0xC3);
+	s.phase = PH_DONE;
+	s.mode = M_TX_DONE;
+}
+
+static YSF_FAR void writeTxHalf(uint8_t addr, bool data)
+{
+	uint8_t half[TX_HALF_BYTES];
+
+	memset(half, IDLE_BYTE, sizeof(half));
+	if (data)
+	{
+		uint32_t avail = s.prodBytes - s.consBytes;
+		uint32_t n = (avail > TX_HALF_BYTES) ? TX_HALF_BYTES : avail;
+		const uint8_t *ring = txRing();
+
+		for (uint32_t i = 0; i < n; i++)
+		{
+			half[i] = ring[(s.consBytes + i) % TXRING_BYTES];
+		}
+		s.consBytes += n;
+	}
+	wrBurst(PAGE_DATA, addr, half, sizeof(half));
+}
+
+/* Почався слот n (своя синхронізація): готуємо слот n + 1 у половині, яку він читає. */
+static YSF_FAR void txSlot(void)
+{
+	s.txN++;
+	uint32_t slot = s.txN + 1u;
+	uint8_t addr = ((slot & 1u) == 0u) ? TX_HALF0 : TX_HALF1;
+	bool prodDone = (s.termMade != 0u);
+
+	s.lastIrqMs = nowMs();
+	switch (s.phase)
+	{
+		case PH_TAIL:
+			if (s.tail >= 1u)
+			{
+				txStopIsr();
+				return;
+			}
+			writeTxHalf(addr, false);
+			s.tail++;
+			break;
+		case PH_LAST:
+			writeTxHalf(addr, false);       /* один слот idle, поки в ефірі останній шматок */
+			s.phase = PH_TAIL;
+			s.tail = 0;
+			break;
+		case PH_START:
+			if (s.txN == 1u)
+			{
+				writeTxHalf(addr, false);   /* слот 2 -- idle, PA вмикаємо на його початку, дані -- зі слота 3 */
+				break;
+			}
+			/* fallthrough */
+		default:
+		{
+			uint32_t avail = s.prodBytes - s.consBytes;
+
+			if ((avail >= TX_HALF_BYTES) || (prodDone && (avail > 0u)))
+			{
+				writeTxHalf(addr, true);
+				s.phase = (prodDone && (s.consBytes == s.prodBytes)) ? PH_LAST : PH_RUN;
+			}
+			else if (prodDone)
+			{
+				writeTxHalf(addr, false);
+				s.phase = PH_TAIL;
+				s.tail = 0;
+			}
+			else
+			{
+				writeTxHalf(addr, false);   /* не мало б статись: задача тримає кільце повним (fillSilence) */
+			}
+			break;
+		}
+	}
+	wr(PAGE_SYS, R_SLOT_CTL, 0x80);   /* передати в наступному слоті */
+	if ((s.pa == 0u) && (s.txN >= 2u))
+	{
+		keyPa();
+	}
+}
+
+static YSF_FAR void padCall(uint8_t *d, const char *src)
+{
+	memset(d, ' ', YSF_CALLSIGN_LEN);
+	for (int i = 0; (i < YSF_CALLSIGN_LEN) && src[i]; i++)
+	{
+		d[i] = (uint8_t)src[i];
+	}
+}
+
+static YSF_FAR void fichFor(ysfFich_t *fi, uint8_t fiType, uint8_t fn)
+{
+	memset(fi, 0, sizeof(*fi));
+	fi->fi = fiType;
+	fi->cs = 2;
+	fi->cm = 1;
+	fi->fn = fn;
+	fi->ft = 6;
+	fi->dt = YSF_DT_VD2;
+	fi->dgid = s.dgTx;
+}
+
+static YSF_FAR void destField(uint8_t d[10])
+{
+	memcpy(d, "*****", 5);
+	memcpy(&d[5], s.rid, 5);
+}
+
+static YSF_FAR void pushFrame(const uint8_t f[YSF_FRAME_BYTES])
+{
+	uint8_t *ring = txRing();
+	uint32_t p = s.prodBytes;
+
+	for (uint32_t i = 0; i < YSF_FRAME_BYTES; i++)
+	{
+		ring[(p + i) % TXRING_BYTES] = f[i];
+	}
+	__DMB();
+	s.prodBytes = p + YSF_FRAME_BYTES;
+	s.framesMade++;
+}
+
+static inline bool ringHasRoom(void)
+{
+	return ((s.prodBytes - s.consBytes) <= (TXRING_BYTES - YSF_FRAME_BYTES));
+}
+
+/* Header (0 з idx 1) або терминатор. */
+static YSF_FAR void makeCsdFrame(uint8_t f[YSF_FRAME_BYTES], uint8_t fiType)
+{
+	ysfFich_t fi;
+	uint8_t csd1[20], csd2[20];
+
+	fichFor(&fi, fiType, 0);
+	destField(csd1);
+	padCall(&csd1[10], ysfMyCall());
+	memset(csd2, ' ', sizeof(csd2));
+	ysfWriteSyncFich(f, &fi);
+	ysfWriteCsd(f, csd1, csd2);
+}
+
+static YSF_FAR void makeCommsFrame(uint8_t f[YSF_FRAME_BYTES])
+{
+	ysfFich_t fi;
+	uint8_t dch[10];
+
+	fichFor(&fi, YSF_FI_COMMS, s.fn);
+	ysfWriteSyncFich(f, &fi);
+	switch (s.fn)
+	{
+		case 0:
+			destField(dch);
+			break;
+		case 1:
+			padCall(dch, ysfMyCall());
+			break;
+		case 5:
+			memset(dch, ' ', 5);
+			memcpy(&dch[5], s.rid, 5);
+			break;
+		case 6:
+		{
+			static const uint8_t FN6[10] = { 0x01, 0x22, 0x61, 0x5F, 0x2B, 0x03, 0x11, 0x00, 0x00, 0x00 };
+
+			memcpy(dch, FN6, 10);
+			break;
+		}
+		default:
+			memset(dch, ' ', 10);
+			break;
+	}
+	ysfWriteDch(f, dch);
+	for (int b = 0; b < 5; b++)
+	{
+		ysfWriteVch(f, b, s.vch[b]);
+	}
+	s.fn = (uint8_t)((s.fn + 1u) % 7u);
+	s.vchN = 0;
+}
+
+static YSF_FAR void produce(void)
+{
+	uint8_t f[YSF_FRAME_BYTES];
+
+	if (s.termMade)
+	{
+		return;
+	}
+	/* Преамбула і header -- одразу (поки вони йдуть, мікрофон набирає перші 300 мс) */
+	if (s.framesMade == 0u)
+	{
+		memset(f, IDLE_BYTE, YSF_FRAME_BYTES);
+		pushFrame(f);
+		makeCsdFrame(f, YSF_FI_HEADER);
+		pushFrame(f);
+	}
+	/* Голос: два буфери мікрофона (20 мс) -> один кадр AMBE -> 49 параметрів */
+	while ((s.vchN < 5u) && (s.ending == 0u) && (wavbuffer_count >= 2))
+	{
+		uint8_t ambe[9];
+
+		codecEncodeBlock(ambe);
+		(void)ysfAmbe72To49(ambe, s.vch[s.vchN]);
+		s.vchN++;
+	}
+	/* Кільце майже порожнє, а голосу на кадр нема -- доповнити тишею: інакше переривання вставить idle посеред
+	 * потоку й приймач загубить кадр. PTT відпущено -- доповнити лише почату половину кадру, і далі terminator. */
+	if ((s.vchN < 5u) && ((s.ending && (s.vchN > 0u)) || ((s.ending == 0u) && ((s.prodBytes - s.consBytes) < (uint32_t)(TX_HALF_BYTES * 2u)))))
+	{
+		while (s.vchN < 5u)
+		{
+			memcpy(s.vch[s.vchN], ysfAmbeSilence49, 7);
+			s.vchN++;
+		}
+	}
+	if ((s.vchN == 5u) && ringHasRoom())
+	{
+		makeCommsFrame(f);
+		pushFrame(f);
+	}
+	if (s.ending && (s.vchN == 0u) && ringHasRoom())
+	{
+		makeCsdFrame(f, YSF_FI_TERMINATOR);
+		pushFrame(f);
+		s.termMade = 1;
+	}
+}
+
+static YSF_FAR void startTx(void)
+{
+	chipQuiet();
+	callClose();
+	s.magic = 0;
+	codecInitInternalBuffers();      /* кодеру -- його таблиці (на прийомі там були наші буфери) */
+	soundInit();
+
+	ridMake(s.rid);
+	s.dgTx = ysfChannelDgTx(currentChannelData);
+	s.prodBytes = s.consBytes = 0;
+	s.framesMade = 0;
+	s.txN = 0;
+	s.tail = 0;
+	s.pa = 0;
+	s.phase = PH_START;
+	s.ending = 0;
+	s.termMade = 0;
+	s.fn = 0;
+	s.vchN = 0;
+	produce();
+
+	trxConfigurePA_DAC_ForFrequencyBand();
+	radioSetFrequency(currentRadioDevice->currentTxFrequency, true);
+	/* AT1846S -- на передачу вже тут (PA ще вимкнений): у перериванні лише PA і ЦАП */
+	HAL_GPIO_WritePin(R5_V_SW_GPIO_Port, R5_V_SW_Pin, GPIO_PIN_RESET);
+	HAL_GPIO_WritePin(R5_U_SW_GPIO_Port, R5_U_SW_Pin, GPIO_PIN_RESET);
+	radioWriteReg2byte(0x30, 0x60, 0xC6);
+	trxIsTransmitting = true;
+
+	s.sMod2 = rd(PAGE_SYS, R_MOD2);
+	s.sMod1 = rd(PAGE_SYS, R_MOD1);
+	uint32_t target = ((uint32_t)TX_DEV_HZ * 1000u + C4FM_SCALE / 2u) / C4FM_SCALE;
+	wr(PAGE_SYS, R_MOD2, scaleMod(s.sMod2, target));
+	wr(PAGE_SYS, R_MOD1, scaleMod(s.sMod1, target));
+
+	wr(PAGE_SYS, R_SLOT_CTL, 0x00);
+	wr(PAGE_SYS, R_MODE, 0x66);           /* physical layer, передача */
+	wr(PAGE_SYS, R_ACCESS0, 0x00);
+	wr(PAGE_SYS, R_ACCESS1, 0x02);        /* без очікування вільного каналу */
+	wr(PAGE_SYS, R_CODEC, 0x86);
+	{
+		uint8_t idle[TX_HALF_BYTES];
+
+		memset(idle, IDLE_BYTE, sizeof(idle));
+		wrBurst(PAGE_DATA, TX_HALF0, idle, sizeof(idle));
+		wrBurst(PAGE_DATA, TX_HALF1, idle, sizeof(idle));
+	}
+	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
+	s.lastIrqMs = nowMs();
+	s.mode = M_TX;
+	soundReceiveData();                   /* мікрофон: I2S на прийом у буфери звуку */
+	wr(PAGE_SYS, R_L2_CTL, 0xE3);         /* своя синхронізація: перше переривання слота -- до 30 мс */
+	interruptsEnableC6000Interrupts();
+}
+
+static YSF_FAR void finishTx(void)
+{
+	chipQuiet();
+	if (s.mode == M_TX)
+	{
+		txStopIsr();
+	}
+	soundTerminateSound();
+	wr(PAGE_SYS, R_MOD2, s.sMod2);
+	wr(PAGE_SYS, R_MOD1, s.sMod1);
+	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
+	trxIsTransmitting = false;
+	trxActivateRx(false);                 /* частота прийому, LNA, калібрування HR-C6000 */
+	s.mode = M_OFF;
+	HRC6000InitDigital();                 /* стан DMR, з якого копія стартує так само, як з каналу */
+}
+
+/* ---------- Переривання HR-C6000 ---------- */
+
+YSF_FAR bool ysfModemIsrSys(void)
+{
+	if (s.mode == M_OFF)
+	{
+		return false;
+	}
+	uint8_t flags = rd(PAGE_SYS, R_INT_FLAGS);
+
+	if (flags != 0u)
+	{
+		wr(PAGE_SYS, R_INT_CLEAR, flags);
+	}
+	if ((s.mode == M_RX) && (flags & 0x02u))
+	{
+		takeHalf();
+	}
+	return true;
+}
+
+YSF_FAR bool ysfModemIsrTimeslot(void)
+{
+	if (s.mode == M_OFF)
+	{
+		return false;
+	}
+	if ((s.mode == M_TX) && (s.phase != PH_DONE))
+	{
+		txSlot();
+	}
+	return true;
+}
+
+YSF_FAR bool ysfModemIsrRfTx(void)
+{
+	if (s.mode == M_OFF)
+	{
+		return false;
+	}
+	if ((s.mode == M_TX) && (s.pa == 0u) && (s.txN >= 2u) && (s.phase != PH_DONE))
+	{
+		keyPa();
+	}
+	return true;
+}
+
+/* ---------- Задача HR-C6000 (кожну 1 мс) ---------- */
+
+YSF_FAR bool ysfModemTaskTick(void)
+{
+	bool want = (ysfIsCurrent() && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL));
+
+	if (want == false)
+	{
+		if (s.inYsf)
+		{
+			leaveYsf();
+		}
+		return false;
+	}
+
+	if (s.inYsf == 0u)
+	{
+		chipQuiet();
+		s.s81 = rd(PAGE_SYS, R_INT_MASK);
+		s.s34 = rd(PAGE_SYS, R_FM_FILT);
+		ecoOff();
+		s.inYsf = 1;
+		s.mode = M_OFF;
+	}
+
+	/* Голосова підказка бере кодек і буфери звуку собі (і перезапускає кодек): прийом на цей час стоїть */
+	if (((s.mode == M_OFF) || (s.mode == M_RX)) && voicePromptsIsPlaying() && (trxTransmissionEnabled == false))
+	{
+		if (s.mode == M_RX)
+		{
+			chipQuiet();
+			callClose();
+			s.magic = 0;
+			s.mode = M_OFF;
+		}
+		return true;
+	}
+
+	switch (s.mode)
+	{
+		case M_OFF:
+			if (trxTransmissionEnabled)
+			{
+				startTx();
+			}
+			else
+			{
+				enterRx();
+			}
+			break;
+		case M_RX:
+			if (trxTransmissionEnabled)
+			{
+				startTx();
+				break;
+			}
+			if ((currentRadioDevice->currentRxFrequency != s.freqRx) || (s.magic != RX_MAGIC))
+			{
+				enterRx();   /* інший канал / частота або стан затерто: копію й демодулятор -- з нуля */
+				break;
+			}
+			rxProcess();
+			if ((nowMs() - s.lastIrqMs) > WATCH_MS)
+			{
+				chipQuiet();     /* копія зупинилась: запустити знову (RadioFoundry: AIR_COPY_STALL_US) */
+				copyOn();
+				s.lastIrqMs = nowMs();
+				interruptsEnableC6000Interrupts();
+			}
+			break;
+		case M_TX:
+			if (trxTransmissionEnabled == false)
+			{
+				s.ending = 1;
+			}
+			produce();
+			if ((nowMs() - s.lastIrqMs) > WATCH_MS)
+			{
+				finishTx();   /* немає переривань слота -- зупинитись, а не тримати несучу */
+			}
+			break;
+		case M_TX_DONE:
+			finishTx();   /* далі -- знову прийом */
+			break;
+		default:
+			break;
+	}
+	return true;
+}
+
+bool ysfModemIsActive(void)
+{
+	return (s.inYsf != 0u);
+}
+#endif

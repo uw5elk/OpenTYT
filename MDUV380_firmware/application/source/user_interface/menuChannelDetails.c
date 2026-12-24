@@ -102,10 +102,14 @@ static menuStatus_t menuChannelDetailsExitCode = MENU_STATUS_SUCCESS;
 #include "functions/ysf.h"
 #include "user_interface/languages/ysf_ua.h"
 #define CH_IS_YSF(c)   ysfChannelIs(c)
-#else
-#define CH_IS_YSF(c)   false
-#endif
 #define CH_IS_DMR(c)   (((c)->chMode == RADIO_MODE_DIGITAL) && (CH_IS_YSF(c) == false))   // цифровий канал, але не YSF
+#define CH_NOT_DMR(c)  (CH_IS_DMR(c) == false)                                            // FM або YSF
+#else
+// Без YSF -- рівно ті самі вирази, що були (типова збірка байт-у-байт)
+#define CH_IS_YSF(c)   false
+#define CH_IS_DMR(c)   ((c)->chMode == RADIO_MODE_DIGITAL)
+#define CH_NOT_DMR(c)  ((c)->chMode == RADIO_MODE_ANALOG)
+#endif
 
 typedef enum
 {
@@ -566,7 +570,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_DMRID:
 						leftSide = currentLanguage->dmr_id;
-						if ((CH_IS_DMR(&tmpChannel) == false))
+						if (CH_NOT_DMR(&tmpChannel))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -882,7 +886,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						leftSide = currentLanguage->encrypt_tx;
 						// Канал із власним DMR ID більше не виняток: слот ключа там лежить
 						// в іншому байті, див. codeplugChannelGetAesKeySlot() у codeplug.h.
-						if (rootMenuIsVFO || ((CH_IS_DMR(&tmpChannel) == false)))
+						if (rootMenuIsVFO || (CH_NOT_DMR(&tmpChannel)))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -940,7 +944,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 #endif
 					case CH_DETAILS_DMR_FORCE_DMO:
 						leftSide = currentLanguage->dmr_force_dmo;
-						if ((CH_IS_DMR(&tmpChannel) == false))
+						if (CH_NOT_DMR(&tmpChannel))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -980,7 +984,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 					}
 					else if ((mNum == CH_DETAILS_RXCSS) || (mNum == CH_DETAILS_TXCSS))
 					{
-						if ((CH_IS_DMR(&tmpChannel) == false))
+						if (CH_NOT_DMR(&tmpChannel))
 						{
 							switch (mNum)
 							{

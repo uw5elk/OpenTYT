@@ -19,20 +19,18 @@
 #define YSF_DGID_MAX        99
 #define YSF_CALL_LEN        10
 
-typedef enum
-{
-	YSF_DT_VD1 = 0,     // V/D mode 1 (голос + дані, половинна швидкість)
-	YSF_DT_DATA = 1,    // Data FR
-	YSF_DT_VD2 = 2,     // V/D mode 2 = DN
-	YSF_DT_VW = 3       // Voice FR = VW
-} ysfDt_t;
+// Тип даних із FICH (ті самі значення, що й у ysf_frame.h; однакові макроси можна визначати двічі)
+#define YSF_DT_VD1          0           // V/D mode 1 (голос + дані, половинна швидкість)
+#define YSF_DT_DATA         1           // Data FR
+#define YSF_DT_VD2          2           // V/D mode 2 = DN
+#define YSF_DT_VW           3           // Voice FR = VW
 
 typedef struct
 {
 	bool     active;                    // зараз чути виклик YSF
 	char     call[YSF_CALL_LEN + 1];    // позивний абонента (з заголовка або DCH), без пробілів у кінці
 	uint8_t  dgid;                      // DG-ID із FICH
-	uint8_t  dt;                        // ysfDt_t
+	uint8_t  dt;                        // YSF_DT_*
 	bool     lateEntry;                 // заголовок пропущено, позивний -- з DCH
 	uint32_t startMs;
 } ysfCall_t;

@@ -26,6 +26,7 @@
  *
  */
 
+#include "functions/ysf_modem.h"
 #include "dmr_codec/codec.h"
 #include "functions/voicePrompts.h"
 #include <string.h>
@@ -1317,6 +1318,13 @@ void codecInit(bool fromVoicePrompts)
 	{
 		return;
 	}
+#if defined(YSF_ENABLED)
+	// YSF: буфер кодера позичено під прийом C4FM; DMR-код тут не має його затирати (ysf_modem.c сам повертає таблиці)
+	if ((fromVoicePrompts == false) && ysfModemIsActive())
+	{
+		return;
+	}
+#endif
 	codecInitInternalBuffers();
 	soundInit();
 }

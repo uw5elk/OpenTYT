@@ -1323,7 +1323,15 @@ void efirFinish(bool qso)
 		printLeft(0, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
 		printHero((c->call[0] ? c->call : "?"), false);
-		snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
+		// Режим підписуємо лише тоді, коли його не чути (VW тощо): «DN» без VW нічого не каже (його рішення, 2026-12-24)
+		if (c->dt == YSF_DT_VD2)
+		{
+			snprintf(info, sizeof(info), "DG-ID %u", (unsigned)c->dgid);
+		}
+		else
+		{
+			snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
+		}
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
 		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
 		goto lower;
@@ -1448,7 +1456,7 @@ void efirFinish(bool qso)
 #if defined(YSF_ENABLED)
 		else if (ysfIsCurrent() && (s_screen == EFIR_SCREEN_CHANNEL))
 		{
-			// YSF: герой -- DG-ID передачі (як TG на DMR); інфо -- «DN» і частота RX, на передачі -- «DN» і свій позивний
+			// YSF: герой -- DG-ID передачі (як TG на DMR); інфо -- частота RX, на передачі -- свій позивний
 			char f[16];
 
 			snprintf(hero, sizeof(hero), "DG-ID %u", (unsigned)ysfChannelDgTx(currentChannelData));
@@ -1456,19 +1464,19 @@ void efirFinish(bool qso)
 			printHero(hero, false);
 			if (s_txSecs >= 0)
 			{
-				snprintf(info, sizeof(info), "DN %s", ysfMyCall());
+				copyText(info, ysfMyCall());
 			}
 			else
 			{
 				fmtFreq(f, sizeof(f), rx, 5);
-				snprintf(info, sizeof(info), "DN %s", f);
+				copyText(info, f);
 				if ((s_screen == EFIR_SCREEN_CHANNEL) && (tx != rx))
 				{
 					char t[16];
 
 					fmtFreq(t, sizeof(t), tx, 4);
 					fmtFreq(f, sizeof(f), rx, 4);
-					snprintf(info, sizeof(info), "%s TX%s", f, t);   // з розносом «DN» не влазить (режим -- у шапці)
+					snprintf(info, sizeof(info), "%s TX%s", f, t);
 				}
 			}
 			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
@@ -1528,7 +1536,7 @@ void efirFinish(bool qso)
 #if defined(YSF_ENABLED)
 			if (ysfIsCurrent())
 			{
-				snprintf(info, sizeof(info), "DN DG-ID %u", (unsigned)ysfChannelDgTx(currentChannelData));
+				snprintf(info, sizeof(info), "DG-ID %u", (unsigned)ysfChannelDgTx(currentChannelData));
 			}
 			else
 #endif

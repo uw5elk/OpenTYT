@@ -68,6 +68,24 @@ void ysfWriteVch(uint8_t frame[YSF_FRAME_BYTES], int block, const uint8_t params
 /* DN: 49 параметрів з VCH блоку (голосування трьох копій). Повертає кількість виправлених трійок (0..27). */
 int ysfReadVch(const uint8_t frame[YSF_FRAME_BYTES], int block, uint8_t params49[7]);
 
+/* ---- Прийом (етап 1) ---- */
+
+/* Golay(24,12): виправляє до 3 помилок у перших 23 бітах; повертає кількість виправлених (біт парності не перевіряється). */
+int ysfGolay24Decode(uint32_t cw24, uint16_t *data12);
+
+/* FICH з кадру (жорсткі рішення): Viterbi, Golay, CRC. false -- CRC не зійшовся. */
+bool ysfReadFich(const uint8_t frame[YSF_FRAME_BYTES], ysfFich_t *f, int *golayErrs);
+
+/* CSD1 (which = 1) або CSD2 (which = 2) з header/terminator; DCH (DN) з кадру communications.
+ * surv -- робоча пам'ять Viterbi на 180 слів (у прошивці -- позичена, не стек). false -- CRC не зійшовся. */
+bool ysfReadCsd(const uint8_t frame[YSF_FRAME_BYTES], int which, uint8_t csd[20], uint16_t surv[180]);
+bool ysfReadDch(const uint8_t frame[YSF_FRAME_BYTES], uint8_t dch[10], uint16_t surv[180]);
+
+/* AMBE+2: 49 параметрів (YSF DN) <-> кадр 72 біти, як у DMR (9 байт, ті самі, що йдуть у codecDecode / з codecEncodeBlock).
+ * ysfAmbe72To49 повертає кількість виправлених біт у C0 і C1. */
+void ysfAmbe49To72(const uint8_t params49[7], uint8_t frame9[9]);
+int  ysfAmbe72To49(const uint8_t frame9[9], uint8_t params49[7]);
+
 /* 49 параметрів тиші AMBE+2 (виведено з кадру тиші DN; хост-тест звіряє з еталоном). */
 extern const uint8_t ysfAmbeSilence49[7];
 
