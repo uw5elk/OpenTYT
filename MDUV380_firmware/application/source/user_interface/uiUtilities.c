@@ -2550,19 +2550,16 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 #if defined(YSF_ENABLED)
 	else if (ysfIsCurrent())
 	{
-		// YSF: одна фішка DG-ID передачі; якщо прийом слухає інший DG-ID -- «DG передача/прийом»
+		// YSF: DG-ID передачі вже великим на екрані (як TG на DMR), тож у заголовку його не дублюємо. Фішка -- лише
+		// коли прийом слухає інший DG-ID, ніж передача: «RX 5» (0 на прийомі -- усі, тоді фішки немає).
 		uint8_t dgTx = ysfChannelDgTx(currentChannelData);
 		uint8_t dgRx = ysfChannelDgRx(currentChannelData);
 
 		if ((dgRx != 0U) && (dgRx != dgTx))
 		{
-			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "DG%u/%u", dgTx, dgRx);
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "RX%u", dgRx);
+			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
 		}
-		else
-		{
-			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "DG%u", dgTx);
-		}
-		x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
 	}
 #endif
 	else if (radioMode == RADIO_MODE_DIGITAL)
