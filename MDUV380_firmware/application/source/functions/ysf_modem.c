@@ -41,6 +41,9 @@
 #include "interfaces/interrupts.h"
 #include "io/LEDs.h"
 #include "user_interface/uiGlobals.h"
+#if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
+#include "functions/callReplay.h"
+#endif
 
 #if !defined(ENABLE_RODATA_AFTER_CODEC_LD)
 #error "YSF_ENABLED requires ENABLE_RODATA_AFTER_CODEC=1"
@@ -160,7 +163,8 @@ static ysfModem_t s;
  * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено),
  * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4,
  * 5 -- тон у 32 рази тихіше, 6 -- голос у 4 рази голосніше, 7 -- голос у зсунутому коді, 8 -- знак і модуль.
- * 5, 7 і 8 перевіряють, як чип розуміє відліки: тихий тон має бути ледь чутним, а не гучним хрипом. */
+ * 5, 7 і 8 перевіряють, як чип розуміє відліки: тихий тон має бути ледь чутним, а не гучним хрипом.
+ * 9 -- голос, але декодування без переривань (як у DMR). У будь-якому режимі кадри йдуть і в «Переслухати». */
 static struct
 {
 	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
@@ -787,13 +791,40 @@ static YSF_FAR void playVch(const uint8_t *frame)
 
 		(void)ysfReadVch(frame, b, p);
 		ysfAmbe49To72(p, ambe);
+#if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
+		{
+			/* Ті самі кадри AMBE -- у кільце «Переслухати» (по 3 = 27 байт, як у DMR), щоб відтворити їх звичайним
+			 * DMR-шляхом і почути, чи рипіння вже в кадрах, чи виникає лише тут. */
+			static uint8_t grp[CALL_REPLAY_GROUP_BYTES];
+			static uint8_t grpN;
+
+			memcpy(&grp[9u * grpN], ambe, 9u);
+			if (++grpN >= 3u)
+			{
+				grpN = 0;
+				callReplayCaptureTick(grp, false, ticksGetMillis());
+			}
+		}
+#endif
 		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
 		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
 		{
 #if defined(YSF_DIAG)
 			uint32_t c0 = DWT->CYCCNT;
+			bool crit = (d.mode == 9u);
+
+			if (crit)
+			{
+				taskENTER_CRITICAL();   /* режим 9: декодувати без переривань, як DMR */
+			}
 #endif
 			codecDecode(ambe, 1);
+#if defined(YSF_DIAG)
+			if (crit)
+			{
+				taskEXIT_CRITICAL();
+			}
+#endif
 			DIAG(if ((DWT->CYCCNT - c0) > d.decMaxCyc) { d.decMaxCyc = DWT->CYCCNT - c0; });
 			DIAG(if (wavbuffer_count > d.maxBufs) { d.maxBufs = (uint8_t)wavbuffer_count; });
 		}
@@ -1427,7 +1458,7 @@ YSF_FAR bool ysfModemTaskTick(void)
 /* «U0 K0 B14 R8000»: скільки разів у чипа було місце, а голосу в запасі не було; скільки кадрів AMBE викинуто,
  * бо всі буфери звуку зайняті; найбільше зайнятих буферів (з 30); з яким темпом чип забирав звук (відліків на
  * секунду, за тактами процесора). Попереду -- режим,
- * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F, Q -- тихий тон, L -- голосніше,
+ * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F, Q -- тихий тон, L -- голосніше, C -- без переривань,
  * O -- зсунутий код, S -- знак і модуль). false -- ще не було виклику. */
 bool ysfModemDiagText(char *buf, int len)
 {
@@ -1438,7 +1469,7 @@ bool ysfModemDiagText(char *buf, int len)
 	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
 	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k;
 	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
-	static const char pre[9][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S" };
+	static const char pre[10][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S", "C" };
 
 	(void)span;
 	if ((d.cycN > 50u) && (d.cycSum > 0u))
@@ -1454,7 +1485,7 @@ bool ysfModemDiagText(char *buf, int len)
 	{
 		(void)dc;
 		(void)g;
-		snprintf(buf, (size_t)len, "%sU%u K%u B%u R%lu", pre[(d.mode < 9u) ? d.mode : 0u], (unsigned)d.underruns,
+		snprintf(buf, (size_t)len, "%sU%u K%u B%u R%lu", pre[(d.mode < 10u) ? d.mode : 0u], (unsigned)d.underruns,
 				(unsigned)d.dropped, (unsigned)d.maxBufs, (unsigned long)rate);
 	}
 	return true;
