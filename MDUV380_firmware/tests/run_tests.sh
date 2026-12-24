@@ -33,6 +33,7 @@ FILTER="${1:-}"
 # назва -> додаткові файли для лінкування (крім самого тесту)
 declare -A SRCS=(
 	[test_numparse]="$APP/source/functions/numparse.c"
+	[test_ysf_frame]="$APP/source/functions/ysf_frame.c"   # YSF етап 0: кодер кадрів DN проти перевірених еталонів
 	[test_dmr_aes]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"
 	[test_dmr_rctl_pdu]="$APP/source/crypto/dmr_rctl_pdu.c"
 	[test_dmr_rctl_frame]="$APP/source/crypto/dmr_rctl_frame.c $APP/source/crypto/dmr_rctl_pdu.c $APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c $APP/source/functions/dmr_sms_pdu.c"   # CLEAN-3: CRC спільні з SMS

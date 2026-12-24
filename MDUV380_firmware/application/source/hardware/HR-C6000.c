@@ -27,6 +27,9 @@
  *
  */
 
+#if defined(ENABLE_YSF_PROBE)
+#include "functions/ysf_probe.h"
+#endif
 #include "hardware/HR-C6000.h"
 #include "crypto/dmr_aes_hook.h"
 #include "crypto/dmr_aes.h"   // DMR_AES_MAX_KEYS (per-channel key-slot range check)
@@ -894,6 +897,9 @@ void PORTC_IRQHandler(void)
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_SYS, Pin_INT_C6000_SYS))
 	{
+#if defined(ENABLE_YSF_PROBE)
+		if (ysfProbeIsrSys() == false)   // YSF етап 0: поки чип у проби, DMR-обробники не кличемо
+#endif
 		if (rxPowerSavingIsRxOn())
 		{
 			hrc6000SysInterruptHandler();
@@ -903,18 +909,27 @@ void PORTC_IRQHandler(void)
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_RX, Pin_INT_C6000_TS))
 	{
+#if defined(ENABLE_YSF_PROBE)
+		if (ysfProbeIsrTimeslot() == false)
+#endif
 		hrc6000TimeslotInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_RX, Pin_INT_C6000_TS);
 	}
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_RX, Pin_INT_C6000_RF_RX))
 	{
+#if defined(ENABLE_YSF_PROBE)
+		if (ysfProbeIsrRfRx() == false)
+#endif
 		hrc6000RxInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_RX, Pin_INT_C6000_RF_RX);
 	}
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_TX, Pin_INT_C6000_RF_TX))
 	{
+#if defined(ENABLE_YSF_PROBE)
+		if (ysfProbeIsrRfTx() == false)
+#endif
 		hrc6000TxInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_TX, Pin_INT_C6000_RF_TX);
 	}
@@ -3947,6 +3962,13 @@ static void hrc6000TaskFunction(void *data)
 			// Update our atomic transmission state
 			hrc.transmissionEnabled = trxTransmissionEnabled;
 
+#if defined(ENABLE_YSF_PROBE)
+			if (ysfProbeTaskTick())   // YSF етап 0: чип у проби -- DMR-тік не кличемо
+			{
+				vTaskDelay((1U / portTICK_PERIOD_MS));
+				continue;
+			}
+#endif
 			// If DIGITAL mode is active, we must handle it ;-)
 			if (trxGetMode() == RADIO_MODE_DIGITAL)
 			{

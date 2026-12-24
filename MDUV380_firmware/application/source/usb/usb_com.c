@@ -26,6 +26,9 @@
  * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  */
+#if defined(ENABLE_YSF_PROBE)
+#include "functions/ysf_probe.h"
+#endif
 #include <stdarg.h>
 #include "functions/hotspot.h"
 #include "functions/settings.h"
@@ -1059,6 +1062,18 @@ static void cpsHandleCommand(void)
 				return; // bypass the trailing generic '-' reply
 			}
 #endif
+#endif
+#if defined(ENABLE_YSF_PROBE)
+		case YSF_PROBE_OPCODE: // YSF етап 0 (tools/ysf_probe.py): запис FM-копії HR-C6000 і тестова передача DN. Формат -- ysf_probe.c
+			{
+				int n = ysfProbeUsb(com_requestbuffer, COM_REQUESTBUFFER_SIZE, (volatile uint8_t *)&usbComSendBuf[3], COM_BUFFER_SIZE - 3);
+				usbComSendBuf[0] = com_requestbuffer[0];
+				usbComSendBuf[1] = (uint8_t)((n >> 8) & 0xFF);
+				usbComSendBuf[2] = (uint8_t)(n & 0xFF);
+				hasToReply = true;
+				replyLength = n + 3;
+				return; // bypass the trailing generic '-' reply
+			}
 #endif
 #if defined(ENABLE_APRS_RX_PROBE) && defined(LANGUAGE_BUILD_UKRAINIAN)
 		case 0xB5: // R4, ТИМЧАСОВО: запис сирих відліків I2S RX з екрана «APRS проба» на ПК

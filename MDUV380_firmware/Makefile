@@ -121,6 +121,15 @@ endif
 # Без прапорця збірка байт-у-байт як була. НЕ для ефіру й НЕ для користувачів.
 # CLEAN-7: SFR_TEST=1 -- стенд (усі проби, лічильники, USB 0xB8): -DSFR_ENABLED -DSFR_BENCH.
 # ENABLE_SFR=1 -- лише робочий SFR-ретранслятор (плитка «Ретрансляція», REPEAT + COPY), без стенда: -DSFR_ENABLED.
+# YSF етап 0 (2026-12-24), лише стенд: запис «FM-копії» HR-C6000 на ПК і тестова передача YSF DN (USB 0xB9,
+# tools/ysf_probe.py). Код за кодеком (.sfr_test_text), тож потрібен ENABLE_RODATA_AFTER_CODEC=1. Без прапорця -- без змін.
+ifeq ($(ENABLE_YSF_PROBE),1)
+ifneq ($(ENABLE_RODATA_AFTER_CODEC),1)
+$(error ENABLE_YSF_PROBE=1 потребує ENABLE_RODATA_AFTER_CODEC=1)
+endif
+DEFS += -DENABLE_YSF_PROBE -DENABLE_RODATA_AFTER_CODEC_LD
+endif
+
 ifeq ($(SFR_TEST),1)
 DEFS += -DSFR_ENABLED -DSFR_BENCH
 else ifeq ($(ENABLE_SFR),1)
