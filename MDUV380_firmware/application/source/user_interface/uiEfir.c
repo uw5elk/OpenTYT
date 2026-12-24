@@ -44,6 +44,10 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "interfaces/batteryAndPowerManagement.h"   // заряд у рядку зони
 #include "interfaces/gps.h"
 #include "functions/aprs.h"   // маяк APRS -- червона фішка в шапці
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#include "user_interface/languages/ysf_ua.h"
+#endif
 
 #define EFIR_Y_A          20
 #define EFIR_Y_HERO       36
@@ -821,6 +825,26 @@ static void drawState(void)
 	}
 	else if (s_details)
 	{
+#if defined(YSF_ENABLED)
+		if (ysfIsCurrent())
+		{
+			// YSF: DG-ID передачі й прийому (0 на прийомі -- усі)
+			uint8_t dgRx = ysfChannelDgRx(currentChannelData);
+			char r[8];
+
+			if (dgRx == 0U)
+			{
+				copyText(r, YSF_DGID_ALL);
+			}
+			else
+			{
+				snprintf(r, sizeof(r), "%u", (unsigned)dgRx);
+			}
+			snprintf(line, sizeof(line), "DG-ID %u  RX %s", (unsigned)ysfChannelDgTx(currentChannelData), r);
+			colour = THEME_ITEM_FG_CSS_SQL_VALUES;
+		}
+		else
+#endif
 		if (trxGetMode() == RADIO_MODE_DIGITAL)
 		{
 			uint32_t id = ((nonVolatileSettings.overrideTG != 0) ? nonVolatileSettings.overrideTG : codeplugContactGetPackedId(&currentContactData));
@@ -1287,6 +1311,25 @@ void efirFinish(bool qso)
 	info[0] = 0;
 	hero[0] = 0;
 
+#if defined(YSF_ENABLED)
+	if (ysfIsCurrent() && ysfRxCall()->active && (s_txSecs < 0) && (s_details == false))
+	{
+		// YSF, чути абонента: рядок A -- назва каналу, герой -- позивний, інфо -- режим і DG-ID абонента
+		// (інверсно, якщо DG-ID не наш, як чужа TG на DMR)
+		const ysfCall_t *c = ysfRxCall();
+		uint8_t dgTx = ysfChannelDgTx(currentChannelData);
+
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		printLeft(0, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
+		printHero((c->call[0] ? c->call : "?"), false);
+		snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
+		goto lower;
+	}
+#endif
+
 	if (qso)
 	{
 		bool pc = ((LinkHead->talkGroupOrPcId >> 24) == PC_CALL_FLAG);
@@ -1356,7 +1399,16 @@ void efirFinish(bool qso)
 				goto lower;
 			}
 			displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
-			printLeft(18, aRight, EFIR_Y_A, (digital ? s_contact : "VFO"), FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+			{
+				const char *a = (digital ? s_contact : "VFO");
+#if defined(YSF_ENABLED)
+				if (ysfIsCurrent())
+				{
+					a = "YSF";
+				}
+#endif
+				printLeft(18, aRight, EFIR_Y_A, a, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+			}
 		}
 		else
 		{
@@ -1393,6 +1445,35 @@ void efirFinish(bool qso)
 			snprintf(info, sizeof(info), "TX %s", t);
 			displayThemeApply(THEME_ITEM_FG_TX_FREQ, THEME_ITEM_BG);
 		}
+#if defined(YSF_ENABLED)
+		else if (ysfIsCurrent() && (s_screen == EFIR_SCREEN_CHANNEL))
+		{
+			// YSF: герой -- DG-ID передачі (як TG на DMR); інфо -- «DN» і частота RX, на передачі -- «DN» і свій позивний
+			char f[16];
+
+			snprintf(hero, sizeof(hero), "DG-ID %u", (unsigned)ysfChannelDgTx(currentChannelData));
+			displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
+			printHero(hero, false);
+			if (s_txSecs >= 0)
+			{
+				snprintf(info, sizeof(info), "DN %s", ysfMyCall());
+			}
+			else
+			{
+				fmtFreq(f, sizeof(f), rx, 5);
+				snprintf(info, sizeof(info), "DN %s", f);
+				if ((s_screen == EFIR_SCREEN_CHANNEL) && (tx != rx))
+				{
+					char t[16];
+
+					fmtFreq(t, sizeof(t), tx, 4);
+					fmtFreq(f, sizeof(f), rx, 4);
+					snprintf(info, sizeof(info), "%s TX%s", f, t);   // з розносом «DN» не влазить (режим -- у шапці)
+				}
+			}
+			displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+		}
+#endif
 		else if (digital && (s_screen == EFIR_SCREEN_CHANNEL))
 		{
 			// Герой: TG/контакт (рамка -- тимчасовий TG); інфо: номер TG/PC і частота RX (TS, CC, потужність -- у шапці)
@@ -1444,6 +1525,13 @@ void efirFinish(bool qso)
 			displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
 			printHero(hero, false);
 
+#if defined(YSF_ENABLED)
+			if (ysfIsCurrent())
+			{
+				snprintf(info, sizeof(info), "DN DG-ID %u", (unsigned)ysfChannelDgTx(currentChannelData));
+			}
+			else
+#endif
 			if (digital)
 			{
 				// VFO DMR: номер TG/PC (назва -- у рядку A)

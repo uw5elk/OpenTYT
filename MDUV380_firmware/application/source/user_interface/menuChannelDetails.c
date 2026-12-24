@@ -98,6 +98,15 @@ static bool rootMenuIsVFO = false;
 
 static menuStatus_t menuChannelDetailsExitCode = MENU_STATUS_SUCCESS;
 
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#include "user_interface/languages/ysf_ua.h"
+#define CH_IS_YSF(c)   ysfChannelIs(c)
+#else
+#define CH_IS_YSF(c)   false
+#endif
+#define CH_IS_DMR(c)   (((c)->chMode == RADIO_MODE_DIGITAL) && (CH_IS_YSF(c) == false))   // цифровий канал, але не YSF
+
 typedef enum
 {
 	COORDINATE_CHANNEL_LAT         = (1 << 0),
@@ -522,7 +531,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 					break;
 					case CH_DETAILS_MODE:
 						leftSide = currentLanguage->mode;
-						strcpy(rightSideVar, (tmpChannel.chMode == RADIO_MODE_ANALOG) ? "FM" : "DMR");
+						strcpy(rightSideVar, (tmpChannel.chMode == RADIO_MODE_ANALOG) ? "FM" : (CH_IS_YSF(&tmpChannel) ? "YSF" : "DMR"));
 						break;
 					break;
 					case CH_DETAILS_USE_LOCATION:
@@ -557,7 +566,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_DMRID:
 						leftSide = currentLanguage->dmr_id;
-						if (tmpChannel.chMode == RADIO_MODE_ANALOG)
+						if ((CH_IS_DMR(&tmpChannel) == false))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -577,6 +586,14 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 					case CH_DETAILS_DMR_CC:
 						leftSide = currentLanguage->colour_code;
 						rightSideConst = currentLanguage->n_a;
+#if defined(YSF_ENABLED)
+						if (CH_IS_YSF(&tmpChannel))
+						{
+							leftSide = "DG-ID TX";   // YSF: на місці колірного коду -- DG-ID передачі
+							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u", ysfChannelDgTx(&tmpChannel));
+						}
+						else
+#endif
 						if (tmpChannel.chMode == RADIO_MODE_ANALOG)
 						{
 							rightSideConst = currentLanguage->n_a;
@@ -588,6 +605,21 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_DMR_TS:
 						leftSide = currentLanguage->timeSlot;
+#if defined(YSF_ENABLED)
+						if (CH_IS_YSF(&tmpChannel))
+						{
+							leftSide = "DG-ID RX";   // YSF: на місці таймслота -- DG-ID прийому (0 -- усі)
+							if (ysfChannelDgRx(&tmpChannel) == 0U)
+							{
+								rightSideConst = YSF_DGID_ALL;
+							}
+							else
+							{
+								snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u", ysfChannelDgRx(&tmpChannel));
+							}
+						}
+						else
+#endif
 						if (tmpChannel.chMode == RADIO_MODE_ANALOG)
 						{
 							rightSideConst = currentLanguage->n_a;
@@ -599,7 +631,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_RXGROUP:
 						leftSide = currentLanguage->tg_list;
-						if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+						if (CH_IS_DMR(&tmpChannel))
 						{
 							if (tmpChannel.rxGroupList == 0)
 							{
@@ -619,7 +651,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_CONTACT:
 						leftSide = currentLanguage->contact;
-						if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+						if (CH_IS_DMR(&tmpChannel))
 						{
 							if (tmpChannel.contact == 0)
 							{
@@ -810,7 +842,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 							bool isTS1 = (mNum == CH_DETAILS_TA_TX_TS1);
 
 							leftSide = (isTS1 ? currentLanguage->transmitTalkerAliasTS1 : currentLanguage->transmitTalkerAliasTS2);
-							if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+							if (CH_IS_DMR(&tmpChannel))
 							{
 								switch(codeplugGetTATxForTS(&tmpChannel, (isTS1 ? 0 : 1)))
 								{
@@ -850,7 +882,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						leftSide = currentLanguage->encrypt_tx;
 						// Канал із власним DMR ID більше не виняток: слот ключа там лежить
 						// в іншому байті, див. codeplugChannelGetAesKeySlot() у codeplug.h.
-						if (rootMenuIsVFO || (tmpChannel.chMode == RADIO_MODE_ANALOG))
+						if (rootMenuIsVFO || ((CH_IS_DMR(&tmpChannel) == false)))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -908,7 +940,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 #endif
 					case CH_DETAILS_DMR_FORCE_DMO:
 						leftSide = currentLanguage->dmr_force_dmo;
-						if (tmpChannel.chMode == RADIO_MODE_ANALOG)
+						if ((CH_IS_DMR(&tmpChannel) == false))
 						{
 							rightSideConst = currentLanguage->n_a;
 						}
@@ -948,7 +980,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 					}
 					else if ((mNum == CH_DETAILS_RXCSS) || (mNum == CH_DETAILS_TXCSS))
 					{
-						if (tmpChannel.chMode == RADIO_MODE_ANALOG)
+						if ((CH_IS_DMR(&tmpChannel) == false))
 						{
 							switch (mNum)
 							{
@@ -1447,6 +1479,13 @@ static void handleEvent(uiEvent_t *ev)
 					applyShiftOffset(true);
 					break;
 				case CH_DETAILS_MODE:
+#if defined(YSF_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))   // YSF -> DMR -> FM
+					{
+						ysfChannelSet(&tmpChannel, false);
+					}
+					else
+#endif
 					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
 					{
 						tmpChannel.chMode = RADIO_MODE_ANALOG;
@@ -1462,6 +1501,16 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_LOCATION_LON:
 					break;
 				case CH_DETAILS_DMR_CC:
+#if defined(YSF_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						if (ysfChannelDgTx(&tmpChannel) < YSF_DGID_MAX)
+						{
+							ysfChannelSetDgTx(&tmpChannel, (uint8_t)(ysfChannelDgTx(&tmpChannel) + 1U));
+						}
+					}
+					else
+#endif
 					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
 					{
 						if (tmpChannel.txColor < 15)
@@ -1472,6 +1521,16 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_DMR_TS:
+#if defined(YSF_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						if (ysfChannelDgRx(&tmpChannel) < YSF_DGID_MAX)
+						{
+							ysfChannelSetDgRx(&tmpChannel, (uint8_t)(ysfChannelDgRx(&tmpChannel) + 1U));
+						}
+					}
+					else
+#endif
 					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_TIMESLOT_TWO, 1);
@@ -1535,7 +1594,7 @@ static void handleEvent(uiEvent_t *ev)
 					codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_ALL_SKIP, 1);// set Channel All Skip bit (was Lone Worker)
 					break;
 				case CH_DETAILS_RXGROUP:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = SAFE_MIN((tmpChannel.rxGroupList + 1), CODEPLUG_RX_GROUPLIST_MAX);
 
@@ -1557,7 +1616,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_CONTACT:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = SAFE_MIN((tmpChannel.contact + 1), CODEPLUG_CONTACTS_MAX);
 
@@ -1610,7 +1669,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 				case CH_DETAILS_TA_TX_TS1:
 				case CH_DETAILS_TA_TX_TS2:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						bool isTS1 = (menuDataGlobal.currentItemIndex == CH_DETAILS_TA_TX_TS1);
 						CodeplugTATxDestination_t v = codeplugGetTATxForTS(&tmpChannel, (isTS1 ? 0 : 1));
@@ -1631,7 +1690,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #if defined(ENABLE_AES)
 				case CH_DETAILS_ENCRYPT:
-					if ((rootMenuIsVFO == false) && (tmpChannel.chMode == RADIO_MODE_DIGITAL))
+					if ((rootMenuIsVFO == false) && (CH_IS_DMR(&tmpChannel)))
 					{
 						// Порядок: Off, Key 1 ... Key 15 (без Inherit). 0 = Off.
 						uint8_t slot = codeplugChannelGetAesKeySlot(&tmpChannel);
@@ -1650,7 +1709,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #endif
 				case CH_DETAILS_DMR_FORCE_DMO:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_FORCE_DMO, 1);// Set Channel DMR Force DMO Bit
 					}
@@ -1706,11 +1765,17 @@ static void handleEvent(uiEvent_t *ev)
 					applyShiftOffset(false);
 					break;
 				case CH_DETAILS_MODE:
-					if (tmpChannel.chMode == RADIO_MODE_ANALOG)
+					if (tmpChannel.chMode == RADIO_MODE_ANALOG)   // FM -> DMR -> YSF
 					{
 						tmpChannel.chMode = RADIO_MODE_DIGITAL;
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_BW_25K, 0);// clear 25kHz bit
 					}
+#if defined(YSF_ENABLED)
+					else if (CH_IS_YSF(&tmpChannel) == false)
+					{
+						ysfChannelSet(&tmpChannel, true);
+					}
+#endif
 					break;
 				case CH_DETAILS_USE_LOCATION:
 					if (rootMenuIsVFO == false)
@@ -1722,6 +1787,16 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_LOCATION_LON:
 					break;
 				case CH_DETAILS_DMR_CC:
+#if defined(YSF_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						if (ysfChannelDgTx(&tmpChannel) > 0U)
+						{
+							ysfChannelSetDgTx(&tmpChannel, (uint8_t)(ysfChannelDgTx(&tmpChannel) - 1U));
+						}
+					}
+					else
+#endif
 					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
 					{
 						if (tmpChannel.txColor > 0)
@@ -1732,6 +1807,16 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_DMR_TS:
+#if defined(YSF_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						if (ysfChannelDgRx(&tmpChannel) > 0U)
+						{
+							ysfChannelSetDgRx(&tmpChannel, (uint8_t)(ysfChannelDgRx(&tmpChannel) - 1U));
+						}
+					}
+					else
+#endif
 					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_TIMESLOT_TWO, 0);
@@ -1795,7 +1880,7 @@ static void handleEvent(uiEvent_t *ev)
 					codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_ALL_SKIP, 0);// clear Channel All Skip Bit (was Lone Worker bit)
 					break;
 				case CH_DETAILS_RXGROUP:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = tmpChannel.rxGroupList;
 
@@ -1826,7 +1911,7 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_CONTACT:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = tmpChannel.contact;
 
@@ -1886,7 +1971,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 				case CH_DETAILS_TA_TX_TS1:
 				case CH_DETAILS_TA_TX_TS2:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						bool isTS1 = (menuDataGlobal.currentItemIndex == CH_DETAILS_TA_TX_TS1);
 						CodeplugTATxDestination_t v = codeplugGetTATxForTS(&tmpChannel, (isTS1 ? 0 : 1));
@@ -1907,7 +1992,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #if defined(ENABLE_AES)
 				case CH_DETAILS_ENCRYPT:
-					if ((rootMenuIsVFO == false) && (tmpChannel.chMode == RADIO_MODE_DIGITAL))
+					if ((rootMenuIsVFO == false) && (CH_IS_DMR(&tmpChannel)))
 					{
 						// Порядок: Off, Key 1 ... Key 15 (без Inherit). 0 = Off.
 						uint8_t slot = codeplugChannelGetAesKeySlot(&tmpChannel);
@@ -1926,7 +2011,7 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #endif
 				case CH_DETAILS_DMR_FORCE_DMO:
-					if (tmpChannel.chMode == RADIO_MODE_DIGITAL)
+					if (CH_IS_DMR(&tmpChannel))
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_FORCE_DMO, 0);// Clear Channel DMR Force DMO Bit
 					}

@@ -1,0 +1,57 @@
+/*
+ * YSF (C4FM, Yaesu System Fusion), режим DN -- етап 1 (форк, 2026-12-24).
+ *
+ * Канал YSF -- це цифровий канал кодплага (chMode -- RADIO_MODE_DIGITAL) з прапорцем CHANNEL_FLAG_YSF
+ * (LibreDMR_flag1, біт 0x02). Поля DMR на такому каналі не діють; DG-ID лежать у полі contact:
+ * молодший байт -- DG-ID передачі, старший -- DG-ID прийому (0 -- приймати всі). Старі прошивки бачать такий канал як DMR.
+ *
+ * Тут -- лише те, що потрібно інтерфейсу: чи канал YSF, DG-ID і стан прийому (хто зараз говорить).
+ */
+#ifndef _OPENTYT_YSF_H_
+#define _OPENTYT_YSF_H_
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "functions/codeplug.h"
+
+#if defined(YSF_ENABLED)
+
+#define YSF_DGID_MAX        99
+#define YSF_CALL_LEN        10
+
+typedef enum
+{
+	YSF_DT_VD1 = 0,     // V/D mode 1 (голос + дані, половинна швидкість)
+	YSF_DT_DATA = 1,    // Data FR
+	YSF_DT_VD2 = 2,     // V/D mode 2 = DN
+	YSF_DT_VW = 3       // Voice FR = VW
+} ysfDt_t;
+
+typedef struct
+{
+	bool     active;                    // зараз чути виклик YSF
+	char     call[YSF_CALL_LEN + 1];    // позивний абонента (з заголовка або DCH), без пробілів у кінці
+	uint8_t  dgid;                      // DG-ID із FICH
+	uint8_t  dt;                        // ysfDt_t
+	bool     lateEntry;                 // заголовок пропущено, позивний -- з DCH
+	uint32_t startMs;
+} ysfCall_t;
+
+bool        ysfChannelIs(const CodeplugChannel_t *ch);
+void        ysfChannelSet(CodeplugChannel_t *ch, bool on);
+uint8_t     ysfChannelDgTx(const CodeplugChannel_t *ch);
+uint8_t     ysfChannelDgRx(const CodeplugChannel_t *ch);
+void        ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg);
+void        ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg);
+
+bool        ysfIsCurrent(void);         // поточний канал / VFO -- YSF
+const ysfCall_t *ysfRxCall(void);       // стан прийому (active == false -- тиша)
+const char *ysfDtName(uint8_t dt);      // «DN», «VW», «V/D1», «Data»
+const char *ysfMyCall(void);            // свій позивний (назва рації в кодплагу, як для APRS); "" -- не задано
+void        ysfMyCallReload(void);
+
+void        ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry);   // рушій прийому (і віртуальна рація)
+void        ysfRxEndCall(void);
+
+#endif
+#endif

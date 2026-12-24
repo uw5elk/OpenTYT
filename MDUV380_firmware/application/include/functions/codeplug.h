@@ -133,6 +133,8 @@ typedef enum
 	CHANNEL_FLAG_RX_ONLY,
 	CHANNEL_FLAG_BW_25K,
 	CHANNEL_FLAG_SQUELCH,
+	// LibreDMR_flag1, вільний біт 0x02 (форк, 2026-12-24): цифровий канал у режимі YSF (C4FM) замість DMR
+	CHANNEL_FLAG_YSF,
 } ChannelFlag_t;
 
 // LibreDMR_flag1
@@ -143,6 +145,7 @@ typedef enum
 #define CODEPLUG_CHANNEL_LIBREDMR_FLAG1_USE_LOCATION             0x08
 #define CODEPLUG_CHANNEL_LIBREDMR_FLAG1_FORCE_DMO                0x04
 #define CODEPLUG_CHANNEL_LIBREDMR_FLAG1_ROAMING                  0x01
+#define CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF                      0x02 // форк: YSF-канал (chMode -- цифровий; DG-ID -- у полі contact)
 // flag2
 #define CODEPLUG_CHANNEL_FLAG2_TIMESLOT_TWO                      0x40
 // flag3

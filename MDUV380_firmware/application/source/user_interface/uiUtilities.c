@@ -38,6 +38,9 @@
 #include "functions/roaming_gate.h"   /* R74: ROAMING_EFFECTIVE() */
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#endif
 #include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #if defined(EFIR_ENABLED)
 #include "user_interface/languages/efir_ua.h"   /* «Ефір»: фішки шапки спектра (cp1251) */
@@ -2492,6 +2495,13 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		modeText = (trxGetBandwidthIs25kHz() ? "FM" : "FMN");
 		modeKey = THEME_ITEM_FG_CHANNEL_CONTACT;   // у тиші -- синій і на FM, і на DMR (зелений -- лише прийом)
 	}
+#if defined(YSF_ENABLED)
+	else if (ysfIsCurrent())
+	{
+		modeText = "YSF";   // YSF етап 1: фільтрів призначення DMR, SFR і Parrot на YSF-каналі нема
+		modeKey = THEME_ITEM_FG_CHANNEL_CONTACT;
+	}
+#endif
 	else
 	{
 		modeText = "DMR";
@@ -2537,6 +2547,24 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 	{
 		x = efirHeaderChip(x, "APRS", THEME_ITEM_FG_TX_COUNTER, true, false);
 	}
+#if defined(YSF_ENABLED)
+	else if (ysfIsCurrent())
+	{
+		// YSF: одна фішка DG-ID передачі; якщо прийом слухає інший DG-ID -- «DG передача/прийом»
+		uint8_t dgTx = ysfChannelDgTx(currentChannelData);
+		uint8_t dgRx = ysfChannelDgRx(currentChannelData);
+
+		if ((dgRx != 0U) && (dgRx != dgTx))
+		{
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "DG%u/%u", dgTx, dgRx);
+		}
+		else
+		{
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "DG%u", dgTx);
+		}
+		x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
+	}
+#endif
 	else if (radioMode == RADIO_MODE_DIGITAL)
 	{
 		if (settingsUsbMode != USB_MODE_HOTSPOT)

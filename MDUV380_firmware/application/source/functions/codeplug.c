@@ -1174,7 +1174,10 @@ struct
 		// Talkaround is unused (bit #3)
 		{ _getFlag4,     CODEPLUG_CHANNEL_FLAG4_RX_ONLY,                      2 }, // CHANNEL_FLAG_RX_ONLY,
 		{ _getFlag4,     CODEPLUG_CHANNEL_FLAG4_BW_25K,                       1 }, // CHANNEL_FLAG_BW_25K,
-		{ _getFlag4,     CODEPLUG_CHANNEL_FLAG4_SQUELCH,                      0 }  // CHANNEL_FLAG_SQUELCH,
+		{ _getFlag4,     CODEPLUG_CHANNEL_FLAG4_SQUELCH,                      0 }, // CHANNEL_FLAG_SQUELCH,
+#if defined(YSF_ENABLED)
+		{ _getLDMRFlag1, CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF,                 1 }  // CHANNEL_FLAG_YSF (лише збірка з YSF)
+#endif
 };
 
 //

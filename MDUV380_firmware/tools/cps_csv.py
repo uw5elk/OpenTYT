@@ -385,6 +385,7 @@ O_FLAG1, O_FLAG2, O_FLAG3, O_FLAG4, O_SQL = 48, 49, 50, 51, 55
 
 F4_SQL, F4_BW25, F4_RXONLY, F4_ALLSKIP, F4_ZONESKIP, F4_VOX, F4_POWER = 0x01, 0x02, 0x04, 0x10, 0x20, 0x40, 0x80
 FL_DMRID, FL_NOBEEP, FL_NOECO, FL_USELOC = 0x80, 0x40, 0x20, 0x08
+FL_YSF = 0x02       # форк, 2026-12-24: YSF-канал (цифровий; DG-ID TX/RX -- молодший/старший байт поля contact)
 FL_ROAM = 0x01      # R59: СТАРИЙ CHANNEL_FLAG_ROAMING у LibreDMR_flag1 (codeplug.h); R60-прошивка його не читає -- лише для одноразового перенесення в список 1
 # R60: номер списку роумінгу -- байт 37 запису з міткою 0xC0|N (дзеркалить roam_cfg.h і tools/roam_cfg.py; збіг стережуть тести)
 O_ROAMLIST, ROAM_TAG, ROAM_TAG_MASK, ROAM_LISTS = 37, 0xC0, 0xF0, 10
@@ -530,18 +531,53 @@ def _ref_text(n, namefn):
 
 
 # Опис колонок каналу: (назва, застосовність 'A' аналог / 'D' цифра / 'B' обидва, м'яка?, decode(rec, ctx), encode(rec, text, ctx))
+def is_ysf(r):
+    return r[O_MODE] != 0 and (r[O_FLAG1L] & FL_YSF) != 0
+
+
 def _c_type_dec(r, c):
+    if is_ysf(r):
+        return "YSF"
     return "Digital" if r[O_MODE] != 0 else "Analogue"
 
 
 def _c_type_enc(r, t, c):
     tl = t.strip().casefold()
-    if tl.startswith("dig"):
+    if tl == "ysf":
+        if not is_ysf(r):
+            r[O_CONTACT] = r[O_CONTACT + 1] = 0     # DG-ID 0/0, а не колишній контакт DMR
+            r[O_GROUP] = 0
         r[O_MODE] = 1
+        r[O_FLAG1L] |= FL_YSF
+    elif tl.startswith("dig"):
+        if is_ysf(r):
+            r[O_CONTACT] = r[O_CONTACT + 1] = 0     # DG-ID не має стати контактом DMR
+        r[O_MODE] = 1
+        r[O_FLAG1L] &= ~FL_YSF & 0xFF
     elif tl.startswith("ana"):
         r[O_MODE] = 0
+        r[O_FLAG1L] &= ~FL_YSF & 0xFF
     else:
-        raise ValueError("Channel Type: Analogue або Digital, а не %r" % t)
+        raise ValueError("Channel Type: Analogue, Digital або YSF, а не %r" % t)
+
+
+def _dgid_dec(off):
+    def f(r, c):
+        v = r[off]
+        return str(v if v <= 99 else 0)
+    return f
+
+
+def _dgid_enc(off):
+    def f(r, t, c):
+        try:
+            v = parse_scaled(t.strip(), 0)
+        except ValueError:
+            raise ValueError("DG-ID: число 0..99, а не %r" % t)
+        if not 0 <= v <= 99:
+            raise ValueError("DG-ID: число 0..99, а не %r" % t)
+        r[off] = v
+    return f
 
 
 def _freq_dec(off):
@@ -768,7 +804,9 @@ def _build_columns():
         r.__setitem__(slice(O_LON2, O_LON2 + 1), parse_latlon(t, 180)[2:3]))
     d, e = _flag(O_FLAG1L, FL_USELOC)
     add("Use Location", "B", True, d, e)
-    add("RoamList", "B", True, _roamlist_dec, _roamlist_enc)    # R60: м'яка колонка -- порожня комірка або відсутня колонка лишає список як був
+    add("RoamList", "B", True, _roamlist_dec, _roamlist_enc)
+    add("DG-ID TX", "Y", True, _dgid_dec(O_CONTACT), _dgid_enc(O_CONTACT))          # YSF: DG-ID передачі
+    add("DG-ID RX", "Y", True, _dgid_dec(O_CONTACT + 1), _dgid_enc(O_CONTACT + 1))  # YSF: DG-ID прийому (0 -- усі)    # R60: м'яка колонка -- порожня комірка або відсутня колонка лишає список як був
     return cols
 
 
@@ -777,8 +815,13 @@ CH_COLUMN_BY_NAME = {c["name"]: c for c in CH_COLUMNS}
 
 
 def applies(col, rec):
+    """'A' -- аналог, 'D' -- DMR, 'Y' -- YSF, 'B' -- усі канали."""
+    if col["app"] == "B":
+        return True
+    if is_ysf(rec):
+        return col["app"] == "Y"
     digital = rec[O_MODE] != 0
-    return col["app"] == "B" or (col["app"] == "D") == digital
+    return col["app"] != "Y" and (col["app"] == "D") == digital
 
 
 # =========================================================================================

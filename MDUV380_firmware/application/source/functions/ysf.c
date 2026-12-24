@@ -1,0 +1,141 @@
+/*
+ * YSF етап 1: канал YSF у кодплагу, DG-ID і стан прийому для інтерфейсу. Опис -- у ysf.h.
+ */
+#include "functions/ysf.h"
+
+#if defined(YSF_ENABLED)
+#include <string.h>
+#include "functions/ticks.h"
+#include "functions/settings.h"
+#include "functions/trx.h"
+#include "user_interface/uiGlobals.h"
+
+static ysfCall_t s_call;
+static char      s_myCall[YSF_CALL_LEN + 1];
+static bool      s_myCallRead;
+
+void ysfMyCallReload(void)
+{
+	char buf[17];
+	int n = 0;
+
+	memset(buf, 0, sizeof(buf));
+	codeplugGetRadioName(buf);
+	while ((n < YSF_CALL_LEN) && buf[n] && (buf[n] != ' ') && (buf[n] != (char)0xFF))
+	{
+		s_myCall[n] = buf[n];
+		n++;
+	}
+	s_myCall[n] = 0;
+	s_myCallRead = true;
+}
+
+const char *ysfMyCall(void)
+{
+	if (s_myCallRead == false)
+	{
+		ysfMyCallReload();
+	}
+	return s_myCall;
+}
+
+bool ysfChannelIs(const CodeplugChannel_t *ch)
+{
+	return ((ch != NULL) && (ch->chMode == RADIO_MODE_DIGITAL) && ((ch->LibreDMR_flag1 & CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF) != 0));
+}
+
+void ysfChannelSet(CodeplugChannel_t *ch, bool on)
+{
+	if (on)
+	{
+		ch->chMode = RADIO_MODE_DIGITAL;
+		ch->LibreDMR_flag1 |= CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF;
+		ch->contact = 0;          // DG-ID 0/0
+		ch->rxGroupList = 0;
+	}
+	else if (ch->LibreDMR_flag1 & CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF)
+	{
+		ch->LibreDMR_flag1 &= (uint8_t)~CODEPLUG_CHANNEL_LIBREDMR_FLAG1_YSF;
+		ch->contact = 0;          // DG-ID не має стати контактом DMR
+	}
+}
+
+uint8_t ysfChannelDgTx(const CodeplugChannel_t *ch)
+{
+	uint8_t v = (uint8_t)(ch->contact & 0xFFU);
+
+	return ((v <= YSF_DGID_MAX) ? v : 0U);
+}
+
+uint8_t ysfChannelDgRx(const CodeplugChannel_t *ch)
+{
+	uint8_t v = (uint8_t)(ch->contact >> 8);
+
+	return ((v <= YSF_DGID_MAX) ? v : 0U);
+}
+
+void ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg)
+{
+	ch->contact = (uint16_t)((ch->contact & 0xFF00U) | ((dg <= YSF_DGID_MAX) ? dg : 0U));
+}
+
+void ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg)
+{
+	ch->contact = (uint16_t)((ch->contact & 0x00FFU) | ((uint16_t)((dg <= YSF_DGID_MAX) ? dg : 0U) << 8));
+}
+
+bool ysfIsCurrent(void)
+{
+	return ysfChannelIs(currentChannelData);
+}
+
+const ysfCall_t *ysfRxCall(void)
+{
+	return &s_call;
+}
+
+const char *ysfDtName(uint8_t dt)
+{
+	switch (dt)
+	{
+		case YSF_DT_VD2:
+			return "DN";
+		case YSF_DT_VW:
+			return "VW";
+		case YSF_DT_VD1:
+			return "V/D1";
+		default:
+			return "Data";
+	}
+}
+
+void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
+{
+	int n = 0;
+
+	while ((n < YSF_CALL_LEN) && call[n] && (call[n] != ' '))
+	{
+		s_call.call[n] = call[n];
+		n++;
+	}
+	s_call.call[n] = 0;
+	s_call.dgid = dgid;
+	s_call.dt = dt;
+	s_call.lateEntry = lateEntry;
+	if (s_call.active == false)
+	{
+		s_call.startMs = ticksGetMillis();
+	}
+	s_call.active = true;
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   // екран «Ефір» перемалює рядки абонента
+}
+
+void ysfRxEndCall(void)
+{
+	if (s_call.active)
+	{
+		s_call.active = false;
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	}
+}
+#endif

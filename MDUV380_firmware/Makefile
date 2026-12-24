@@ -130,6 +130,19 @@ endif
 DEFS += -DENABLE_YSF_PROBE -DENABLE_RODATA_AFTER_CODEC_LD
 endif
 
+# YSF етап 1 (2026-12-24): режим каналу YSF (C4FM DN), DG-ID, прийом через FM-копію HR-C6000, передача physical layer.
+# Код -- після кодека (секція .sfr_test_text), тож потрібен ENABLE_RODATA_AFTER_CODEC=1. Без прапорця -- байт-у-байт як було.
+ifeq ($(ENABLE_YSF),1)
+ifneq ($(ENABLE_RODATA_AFTER_CODEC),1)
+$(error ENABLE_YSF=1 потребує ENABLE_RODATA_AFTER_CODEC=1)
+endif
+ifeq ($(ENABLE_EFIR),1)
+DEFS += -DYSF_ENABLED -DENABLE_RODATA_AFTER_CODEC_LD
+else
+$(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
+endif
+endif
+
 ifeq ($(SFR_TEST),1)
 DEFS += -DSFR_ENABLED -DSFR_BENCH
 else ifeq ($(ENABLE_SFR),1)
