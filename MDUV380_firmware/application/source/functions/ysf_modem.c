@@ -107,6 +107,7 @@ typedef struct
 	ysfDemod_t demod;
 	uint16_t   surv[180];
 	uint8_t    csd[20];
+	uint8_t    pcm[8][64];       /* кільце звуку для FIFO: шматки по 32 відліки big endian (32 мс) */
 } ysfRxWork_t;
 
 _Static_assert(sizeof(ysfRxWork_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "ysf rx work does not fit ambebuffer_encode");
@@ -135,8 +136,8 @@ typedef struct
 	uint8_t  fifoLvl;            /* оцінка: скільки відліків зараз у FIFO чипа (0..64) */
 	uint32_t fifoCyc;            /* DWT->CYCCNT останньої оцінки */
 	uint32_t fifoAcc;            /* такти, ще не зараховані як відіграні відліки */
-	volatile uint8_t stageReady; /* наступні 32 відліки вже готові в stage (переривання копії може їх дописати) */
-	uint8_t  stage[64];          /* 32 відліки big endian -- наступні по черзі після записаних у FIFO */
+	volatile uint8_t pcmHead;    /* кільце rxw()->pcm: задача кладе шматки */
+	volatile uint8_t pcmTail;    /* переривання бере шматки у FIFO */
 	/* передача */
 	volatile uint8_t phase;
 	volatile uint8_t pa;
@@ -407,36 +408,48 @@ static YSF_FAR void takeHalf(void)
 	s.rhead = (uint8_t)(hd + 1u);
 }
 
+#define PCM_CHUNKS      8u
+
+/* Звук у FIFO пише лише переривання: тік FreeRTOS кожну 1 мс (vApplicationTickHook) і переривання копії перед
+ * читанням половини RAM. Задача тільки перекладає декодований голос у кільце rxw()->pcm на 32 мс. Діагностика
+ * ysf1-diag на рації (24.12): коли FIFO підживлювала задача, паузи доходили до 9-10 мс (розбирання кадру голосу до
+ * 6,8 мс, читання копії 2,3 мс), а FIFO тримає 8 мс -- звук рвався, це й було рипіння. */
 static YSF_FAR void fifoEnable(bool on)
 {
 	uint8_t v = rd(PAGE_SYS, R_PROMPT_CTL);
 
-	wr(PAGE_SYS, R_PROMPT_CTL, on ? (uint8_t)(v | 0x02u) : (uint8_t)(v & ~0x02u));
-	s.fifoOn = on ? 1u : 0u;
-	s.fifoPrimed = 0;
-	s.fifoPos = 0;
-	s.fifoLvl = 0;
-	s.fifoAcc = 0;
-	s.stageReady = 0;
 	if (on)
 	{
 		CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
 		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-		s.fifoCyc = DWT->CYCCNT;
+	}
+	taskENTER_CRITICAL();   /* тік і переривання копії не бачать стану наполовину */
+	s.fifoOn = 0;
+	s.fifoPrimed = 0;
+	s.fifoPos = 0;
+	s.fifoLvl = 0;
+	s.fifoAcc = 0;
+	s.pcmHead = 0;
+	s.pcmTail = 0;
+	s.fifoCyc = DWT->CYCCNT;
 #if defined(YSF_DIAG)
+	if (on)
+	{
 		memset(&d, 0, sizeof(d));
 		d.valid = 1;
 		d.lastFeedCyc = s.fifoCyc;
 		d.mode = ysfChannelDgTx(currentChannelData);
-		if (d.mode == 2u)
-		{
-			wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 2: FIFO не вмикати */
-		}
-#endif
 	}
-	/* Поки грає голос, задача HR-C6000 вище за інтерфейс: FIFO на 8 мс не має лишитись без підживлення, поки
-	 * малюється екран (так само робить RadioFoundry, gotchas 1.14). Між кроками задача віддає процесор (vTaskDelay). */
-	vTaskPrioritySet(NULL, on ? (UBaseType_t)osPriorityAboveNormal : (UBaseType_t)osPriorityNormal);
+#endif
+	taskEXIT_CRITICAL();
+	wr(PAGE_SYS, R_PROMPT_CTL, on ? (uint8_t)(v | 0x02u) : (uint8_t)(v & ~0x02u));
+#if defined(YSF_DIAG)
+	if (on && (d.mode == 2u))
+	{
+		wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 2: FIFO не вмикати */
+	}
+#endif
+	s.fifoOn = on ? 1u : 0u;
 }
 
 /* Скільки відліків у FIFO зараз: FIFO спорожнюється 8000 відліків на секунду, рахуємо за тактами процесора. */
@@ -496,14 +509,41 @@ static inline int pcmAvail(void)
 	return ((int)wavbuffer_count * (int)PCM_PER_BUF) - (int)s.fifoPos;
 }
 
-/* Дописати у FIFO, скільки влазить. Кличеться з тіку задачі і між важкими кроками прийому (FIFO тримає лише 8 мс).
- * Пишемо 32 відліки лише туди, де вони точно влізуть: біт «повний» (0x88 біт 0) каже лише, що FIFO не повний, а не
- * що є місце на 32 -- запис у майже повний FIFO губив відліки (тест ysf1-fix1). Рівень рахується за тактами.
- * Переривання копії читає половину RAM 2,3 мс; щоб FIFO за цей час не спорожнів (рипіння раз на 32 мс, тест
- * ysf1-fix2), наступні 32 відліки завжди лежать готові в stage, і переривання дописує їх перед читанням. */
+/* Задача: перекласти декодований голос у кільце для переривання. Кличеться часто, коштує мало. */
 static YSF_FAR void fifoFeed(void)
 {
 	if (s.fifoOn == 0u)
+	{
+		return;
+	}
+	if (s.fifoPrimed == 0u)
+	{
+		if ((wavbuffer_count < FIFO_PRIME_BUFS) && ((s.draining == 0u) || (wavbuffer_count == 0)))
+		{
+			return;
+		}
+	}
+	while ((uint8_t)(s.pcmHead - s.pcmTail) < PCM_CHUNKS)
+	{
+		if ((pcmAvail() < (int)FIFO_CHUNK) && ((s.draining == 0u) || (wavbuffer_count == 0)))
+		{
+			break;
+		}
+		pcmTake(rxw()->pcm[s.pcmHead % PCM_CHUNKS]);
+		__DMB();
+		s.pcmHead = (uint8_t)(s.pcmHead + 1u);
+	}
+	if ((s.fifoPrimed == 0u) && (s.pcmHead != s.pcmTail))
+	{
+		__DMB();
+		s.fifoPrimed = 1;
+	}
+}
+
+/* Лише з переривань (тік з маскою або переривання копії): дописати з кільця у FIFO, скільки точно влазить. */
+static YSF_FAR void fifoPush(void)
+{
+	if ((s.fifoOn == 0u) || (s.fifoPrimed == 0u))
 	{
 		return;
 	}
@@ -511,7 +551,7 @@ static YSF_FAR void fifoFeed(void)
 	{
 		uint32_t now = DWT->CYCCNT, g = now - d.lastFeedCyc;
 
-		if (s.fifoPrimed && (g > d.gapMaxCyc))
+		if (g > d.gapMaxCyc)
 		{
 			d.gapMaxCyc = g;
 		}
@@ -522,67 +562,42 @@ static YSF_FAR void fifoFeed(void)
 		}
 	}
 #endif
-	if (s.fifoPrimed == 0u)
-	{
-		if ((wavbuffer_count < FIFO_PRIME_BUFS) && ((s.draining == 0u) || (wavbuffer_count == 0)))
-		{
-			return;
-		}
-		s.fifoPrimed = 1;
-	}
-	taskENTER_CRITICAL();   /* рівень і stage спільні з перериванням копії */
 	fifoLevelUpdate();
 	while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
 	{
+		if (s.pcmTail == s.pcmHead)
+		{
+			if ((s.draining == 0u) && (s.fifoLvl == 0u))
+			{
+				s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
+			}
+			return;
+		}
 		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
 		{
 			DIAG(d.fullHits++);
 			s.fifoLvl = FIFO_DEPTH;   /* чип каже «повний» -- оцінка відстала, вирівняти */
 			s.fifoAcc = 0;
-			break;
+			return;
 		}
-		if (s.stageReady == 0u)
-		{
-			if ((pcmAvail() < (int)FIFO_CHUNK) && ((s.draining == 0u) || (wavbuffer_count == 0)))
-			{
-				break;
-			}
-			pcmTake(s.stage);
-			s.stageReady = 1;
-		}
-		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
+		wrBurst(PAGE_VOCODER, 0x00, rxw()->pcm[s.pcmTail % PCM_CHUNKS], FIFO_CHUNK * 2u);
 		DIAG(d.writes++);
-		s.stageReady = 0;
+		s.pcmTail = (uint8_t)(s.pcmTail + 1u);
 		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 	}
-	/* запас для переривання: наступні 32 відліки -- наперед */
-	if ((s.stageReady == 0u) && ((pcmAvail() >= (int)FIFO_CHUNK) || (s.draining && (wavbuffer_count > 0))))
-	{
-		pcmTake(s.stage);
-		s.stageReady = 1;
-	}
-	if ((s.stageReady == 0u) && (s.fifoLvl == 0u) && (s.draining == 0u))
-	{
-		s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
-	}
-	taskEXIT_CRITICAL();
 }
 
-/* З переривання копії, перед читанням половини RAM (2,3 мс без задачі): дописати готові 32 відліки, якщо влазять. */
-static YSF_FAR void fifoIsrTopUp(void)
+/* Тік FreeRTOS (1 мс, найнижчий пріоритет переривань). Маска -- як у критичній секції: переривання HR-C6000 не
+ * вклиниться посеред обміну по SPI, а задачі й так не можуть (їхні обміни -- у критичних секціях). */
+void vApplicationTickHook(void)
 {
-	if ((s.fifoOn == 0u) || (s.fifoPrimed == 0u) || (s.stageReady == 0u))
+	if (s.fifoOn == 0u)
 	{
 		return;
 	}
-	fifoLevelUpdate();
-	if (((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH) && ((rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u) == 0u))
-	{
-		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
-		DIAG(d.writes++);
-		s.stageReady = 0;
-		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
-	}
+	UBaseType_t m = portSET_INTERRUPT_MASK_FROM_ISR();
+	fifoPush();
+	portCLEAR_INTERRUPT_MASK_FROM_ISR(m);
 }
 
 /* Динамік і звук вимкнути зараз (вихід з прийому, передача, голосова підказка). */
@@ -632,11 +647,12 @@ static YSF_FAR void drainTick(void)
 	{
 		return;
 	}
-	if (wavbuffer_count > 0)
+	if ((wavbuffer_count > 0) || (s.pcmHead != s.pcmTail))
 	{
+		fifoFeed();
 		s.drainMs = nowMs();
 	}
-	else if ((nowMs() - s.drainMs) > 20u)   /* FIFO чипа (8 мс) догрався */
+	else if ((nowMs() - s.drainMs) > 20u)   /* кільце порожнє, FIFO чипа (8 мс) догрався */
 	{
 		soundOff();
 	}
@@ -1189,7 +1205,7 @@ YSF_FAR bool ysfModemIsrSys(void)
 #if defined(YSF_DIAG)
 		uint32_t c0 = DWT->CYCCNT;
 #endif
-		fifoIsrTopUp();   /* спершу звук: читання половини триває 2,3 мс */
+		fifoPush();   /* спершу звук: читання половини триває 2,3 мс, тік на цей час стоїть */
 		takeHalf();
 		DIAG(if (s.fifoOn && ((DWT->CYCCNT - c0) > d.isrMaxCyc)) { d.isrMaxCyc = DWT->CYCCNT - c0; });
 	}

@@ -63,7 +63,11 @@
 #define configSUPPORT_STATIC_ALLOCATION          1
 #define configSUPPORT_DYNAMIC_ALLOCATION         1
 #define configUSE_IDLE_HOOK                      0
+#if defined(YSF_ENABLED)
+#define configUSE_TICK_HOOK                      1   /* YSF: звук прийому у FIFO HR-C6000 пише тік (ysf_modem.c) */
+#else
 #define configUSE_TICK_HOOK                      0
+#endif
 #define configCPU_CLOCK_HZ                       ( SystemCoreClock )
 #define configTICK_RATE_HZ                       ((TickType_t)1000)
 #define configMAX_PRIORITIES                     ( 56 )
