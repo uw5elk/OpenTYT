@@ -158,7 +158,9 @@ static ysfModem_t s;
 #if defined(YSF_DIAG)
 /* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
  * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено),
- * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4. */
+ * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4,
+ * 5 -- тон у 32 рази тихіше, 6 -- голос у 4 рази голосніше, 7 -- голос у зсунутому коді, 8 -- знак і модуль.
+ * 5, 7 і 8 перевіряють, як чип розуміє відліки: тихий тон має бути ледь чутним, а не гучним хрипом. */
 static struct
 {
 	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
@@ -168,7 +170,8 @@ static struct
 	uint32_t decMaxCyc;      /* найдовший codecDecode одного кадру AMBE */
 	uint32_t isrMaxCyc;      /* найдовше переривання копії */
 	uint32_t lastFeedCyc;
-	uint32_t firstWrMs, lastWrMs;   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
+	uint32_t firstWrMs, lastWrMs;
+	uint16_t peak;           /* найбільший |відлік| голосу з декодера за виклик */   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
 	uint8_t  mode;
 	uint8_t  valid;
 } d;
@@ -498,16 +501,42 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 			}
 		}
 #if defined(YSF_DIAG)
+		{
+			uint16_t a = (uint16_t)((v < 0) ? -(int32_t)v : v);
+
+			if (a > d.peak)
+			{
+				d.peak = a;
+			}
+		}
 		if (d.mode == 1u)
 		{
 			v = 0;   /* режим 1: той самий ритм, але тиша */
 		}
-		else if (d.mode == 3u)
+		else if ((d.mode == 3u) || (d.mode == 5u))
 		{
 			static const int16_t tone1k[8] = { 0, 5657, 8000, 5657, 0, -5657, -8000, -5657 };
 			static uint8_t ph;
 
 			v = tone1k[ph++ & 7u];   /* режим 3: тон 1 кГц тим самим шляхом */
+			if (d.mode == 5u)
+			{
+				v = (int16_t)(v / 32);   /* режим 5: той самий тон у 32 рази тихіше (+-250) */
+			}
+		}
+		else if (d.mode == 6u)
+		{
+			int32_t x = (int32_t)v * 4;   /* режим 6: голос голосніше в 4 рази, як підсилює DMR */
+
+			v = (int16_t)((x > 32767) ? 32767 : ((x < -32768) ? -32768 : x));
+		}
+		else if (d.mode == 7u)
+		{
+			v = (int16_t)((uint16_t)v ^ 0x8000u);   /* режим 7: голос у зсунутому коді (без знаку) */
+		}
+		else if (d.mode == 8u)
+		{
+			v = (int16_t)((v < 0) ? (0x8000u | (uint16_t)(-v)) : (uint16_t)v);   /* режим 8: знак і модуль */
 		}
 #endif
 		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
@@ -1379,9 +1408,10 @@ YSF_FAR bool ysfModemTaskTick(void)
 }
 
 #if defined(YSF_DIAG)
-/* «U0 G4.2 R8000 D12»: скільки разів у чипа було місце, а голосу в запасі не було; найдовша пауза між записами
- * (мс); з яким темпом чип забирав звук за виклик (відліків на секунду); найдовший codecDecode (мс). Попереду -- режим,
- * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F). false -- ще не було виклику. */
+/* «U0 G4.2 R8000 P1234»: скільки разів у чипа було місце, а голосу в запасі не було; найдовша пауза між записами
+ * (мс); з яким темпом чип забирав звук за виклик (відліків на секунду); найбільший |відлік| голосу з декодера. Попереду -- режим,
+ * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F, Q -- тихий тон, L -- голосніше,
+ * O -- зсунутий код, S -- знак і модуль). false -- ще не було виклику. */
 bool ysfModemDiagText(char *buf, int len)
 {
 	if (d.valid == 0u)
@@ -1391,7 +1421,7 @@ bool ysfModemDiagText(char *buf, int len)
 	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
 	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k;
 	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
-	static const char pre[5][2] = { "", "Z", "X", "T", "E" };
+	static const char pre[9][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S" };
 
 	if ((d.writes > 2u) && (span >= 1000u))
 	{
@@ -1404,8 +1434,9 @@ bool ysfModemDiagText(char *buf, int len)
 	}
 	else
 	{
-		snprintf(buf, (size_t)len, "%sU%u G%lu.%lu R%lu D%lu", pre[(d.mode < 5u) ? d.mode : 0u], (unsigned)d.underruns,
-				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate, (unsigned long)((dc + 5u) / 10u));
+		(void)dc;
+		snprintf(buf, (size_t)len, "%sU%u G%lu.%lu R%lu P%u", pre[(d.mode < 9u) ? d.mode : 0u], (unsigned)d.underruns,
+				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate, (unsigned)d.peak);
 	}
 	return true;
 }
