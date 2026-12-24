@@ -134,6 +134,8 @@ typedef struct
 	uint8_t  fifoLvl;            /* оцінка: скільки відліків зараз у FIFO чипа (0..64) */
 	uint32_t fifoCyc;            /* DWT->CYCCNT останньої оцінки */
 	uint32_t fifoAcc;            /* такти, ще не зараховані як відіграні відліки */
+	volatile uint8_t stageReady; /* наступні 32 відліки вже готові в stage (переривання копії може їх дописати) */
+	uint8_t  stage[64];          /* 32 відліки big endian -- наступні по черзі після записаних у FIFO */
 	/* передача */
 	volatile uint8_t phase;
 	volatile uint8_t pa;
@@ -394,6 +396,7 @@ static YSF_FAR void fifoEnable(bool on)
 	s.fifoPos = 0;
 	s.fifoLvl = 0;
 	s.fifoAcc = 0;
+	s.stageReady = 0;
 	if (on)
 	{
 		CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -426,10 +429,40 @@ static YSF_FAR void fifoLevelUpdate(void)
 	}
 }
 
+/* Наступні 32 відліки з буферів codecDecode (80 відліків, little endian) у b, big endian; буфер звільняється,
+ * коли прочитано весь. Лише задача. */
+static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
+{
+	for (uint32_t i = 0; i < FIFO_CHUNK; i++)
+	{
+		int16_t v = 0;
+
+		if (wavbuffer_count > 0)
+		{
+			const volatile uint8_t *w = audioAndHotspotDataBuffer.wavbuffer[wavbuffer_read_idx];
+
+			v = (int16_t)(w[2 * s.fifoPos] | (w[2 * s.fifoPos + 1] << 8));
+			if (++s.fifoPos >= PCM_PER_BUF)
+			{
+				s.fifoPos = 0;
+				soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
+			}
+		}
+		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
+		b[2 * i + 1] = (uint8_t)v;
+	}
+}
+
+static inline int pcmAvail(void)
+{
+	return ((int)wavbuffer_count * (int)PCM_PER_BUF) - (int)s.fifoPos;
+}
+
 /* Дописати у FIFO, скільки влазить. Кличеться з тіку задачі і між важкими кроками прийому (FIFO тримає лише 8 мс).
- * Звук -- з буферів, які заповнює codecDecode (80 відліків, little endian); буфер звільняється, коли прочитано весь.
  * Пишемо 32 відліки лише туди, де вони точно влізуть: біт «повний» (0x88 біт 0) каже лише, що FIFO не повний, а не
- * що є місце на 32 -- запис у майже повний FIFO губив відліки, і це чути як тріск (тест ysf1-fix1). */
+ * що є місце на 32 -- запис у майже повний FIFO губив відліки (тест ysf1-fix1). Рівень рахується за тактами.
+ * Переривання копії читає половину RAM 2,3 мс; щоб FIFO за цей час не спорожнів (рипіння раз на 32 мс, тест
+ * ysf1-fix2), наступні 32 відліки завжди лежать готові в stage, і переривання дописує їх перед читанням. */
 static YSF_FAR void fifoFeed(void)
 {
 	if (s.fifoOn == 0u)
@@ -444,48 +477,54 @@ static YSF_FAR void fifoFeed(void)
 		}
 		s.fifoPrimed = 1;
 	}
+	taskENTER_CRITICAL();   /* рівень і stage спільні з перериванням копії */
 	fifoLevelUpdate();
 	while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
 	{
-		uint8_t b[FIFO_CHUNK * 2];
-
 		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
 		{
 			s.fifoLvl = FIFO_DEPTH;   /* чип каже «повний» -- оцінка відстала, вирівняти */
 			s.fifoAcc = 0;
-			return;
+			break;
 		}
-		if ((wavbuffer_count * PCM_PER_BUF - s.fifoPos) < FIFO_CHUNK)
+		if (s.stageReady == 0u)
 		{
-			if (s.draining == 0u)
+			if ((pcmAvail() < (int)FIFO_CHUNK) && ((s.draining == 0u) || (wavbuffer_count == 0)))
 			{
-				s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
-				return;
+				break;
 			}
-			if (wavbuffer_count == 0)
-			{
-				return;
-			}
+			pcmTake(s.stage);
+			s.stageReady = 1;
 		}
-		for (uint32_t i = 0; i < FIFO_CHUNK; i++)
-		{
-			int16_t v = 0;
+		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
+		s.stageReady = 0;
+		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
+	}
+	/* запас для переривання: наступні 32 відліки -- наперед */
+	if ((s.stageReady == 0u) && ((pcmAvail() >= (int)FIFO_CHUNK) || (s.draining && (wavbuffer_count > 0))))
+	{
+		pcmTake(s.stage);
+		s.stageReady = 1;
+	}
+	if ((s.stageReady == 0u) && (s.fifoLvl == 0u) && (s.draining == 0u))
+	{
+		s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
+	}
+	taskEXIT_CRITICAL();
+}
 
-			if (wavbuffer_count > 0)
-			{
-				const volatile uint8_t *w = audioAndHotspotDataBuffer.wavbuffer[wavbuffer_read_idx];
-
-				v = (int16_t)(w[2 * s.fifoPos] | (w[2 * s.fifoPos + 1] << 8));
-				if (++s.fifoPos >= PCM_PER_BUF)
-				{
-					s.fifoPos = 0;
-					soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
-				}
-			}
-			b[2 * i] = (uint8_t)((uint16_t)v >> 8);
-			b[2 * i + 1] = (uint8_t)v;
-		}
-		wrBurst(PAGE_VOCODER, 0x00, b, sizeof(b));
+/* З переривання копії, перед читанням половини RAM (2,3 мс без задачі): дописати готові 32 відліки, якщо влазять. */
+static YSF_FAR void fifoIsrTopUp(void)
+{
+	if ((s.fifoOn == 0u) || (s.fifoPrimed == 0u) || (s.stageReady == 0u))
+	{
+		return;
+	}
+	fifoLevelUpdate();
+	if (((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH) && ((rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u) == 0u))
+	{
+		wrBurst(PAGE_VOCODER, 0x00, s.stage, sizeof(s.stage));
+		s.stageReady = 0;
 		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 	}
 }
@@ -1087,6 +1126,7 @@ YSF_FAR bool ysfModemIsrSys(void)
 	}
 	if ((s.mode == M_RX) && (flags & 0x02u))
 	{
+		fifoIsrTopUp();   /* спершу звук: читання половини триває 2,3 мс */
 		takeHalf();
 	}
 	return true;
