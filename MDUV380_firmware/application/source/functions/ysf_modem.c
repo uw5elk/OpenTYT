@@ -44,6 +44,9 @@
 #if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
 #include "functions/callReplay.h"
 #endif
+#if defined(YSF_DIAG)
+#include "ysf_testvoice.h"
+#endif
 
 #if !defined(ENABLE_RODATA_AFTER_CODEC_LD)
 #error "YSF_ENABLED requires ENABLE_RODATA_AFTER_CODEC=1"
@@ -164,7 +167,8 @@ static ysfModem_t s;
  * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4,
  * 5 -- тон у 32 рази тихіше, 6 -- голос у 4 рази голосніше, 7 -- голос у зсунутому коді, 8 -- знак і модуль.
  * 5, 7 і 8 перевіряють, як чип розуміє відліки: тихий тон має бути ледь чутним, а не гучним хрипом.
- * 9 -- голос, але декодування без переривань (як у DMR). У будь-якому режимі кадри йдуть і в «Переслухати». */
+ * 9 -- голос, але декодування без переривань (як у DMR). У будь-якому режимі кадри йдуть і в «Переслухати».
+ * 10 -- замість прийнятого голосу по колу 4 с чистого голосу із запису етапу 0 (ysf_testvoice.h). */
 static struct
 {
 	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
@@ -179,7 +183,13 @@ static struct
 	uint64_t cycSum;         /* такти між записами (без довгих пауз) */
 	uint32_t cycN;           /* скільки таких проміжків */
 	uint16_t dropped;        /* кадрів AMBE не декодовано: усі буфери звуку зайняті */
-	uint8_t  maxBufs;        /* найбільше зайнятих буферів звуку (з 30) */   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
+	uint8_t  maxBufs;        /* найбільше зайнятих буферів звуку (з 30) */
+	uint32_t vch;            /* блоків голосу (VCH) за виклик */
+	uint32_t vote;           /* з них трійок біт, виправлених голосуванням */
+	uint16_t lost;           /* пропущених кадрів за номером FN */
+	uint8_t  lastFn, haveFn;
+	float    evmSum;         /* сума EVM кадрів голосу */
+	uint32_t evmN;   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
 	uint8_t  mode;
 	uint8_t  valid;
 } d;
@@ -789,7 +799,24 @@ static YSF_FAR void playVch(const uint8_t *frame)
 		uint8_t p[7];
 		uint8_t ambe[9];
 
+#if defined(YSF_DIAG)
+		{
+			int fx = ysfReadVch(frame, b, p);
+
+			d.vch++;
+			d.vote += (uint32_t)fx;
+			if (d.mode == 10u)
+			{
+				/* режим 10: замість прийнятого -- чистий голос із запису етапу 0, тим самим ритмом */
+				static uint16_t tv;
+
+				memcpy(p, ysfTestVoice[tv], 7);
+				tv = (uint16_t)((tv + 1u) % YSF_TEST_VOICE_N);
+			}
+		}
+#else
 		(void)ysfReadVch(frame, b, p);
+#endif
 		ysfAmbe49To72(p, ambe);
 #if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
 		{
@@ -878,6 +905,24 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 			callOpenOrUpdate(call, f.dgid, f.dt, (ysfRxCall()->active == false));
 			if (f.dt == YSF_DT_VD2)
 			{
+#if defined(YSF_DIAG)
+				if (d.valid)
+				{
+					if (d.haveFn && (f.ft > 0u))
+					{
+						uint8_t exp = (uint8_t)((d.lastFn + 1u) % (f.ft + 1u));
+
+						if (f.fn != exp)
+						{
+							d.lost += (uint16_t)((f.fn + (f.ft + 1u) - exp) % (f.ft + 1u));
+						}
+					}
+					d.lastFn = f.fn;
+					d.haveFn = 1;
+					d.evmSum += evm;
+					d.evmN++;
+				}
+#endif
 				playVch(frame);
 			}
 			break;
@@ -1469,7 +1514,7 @@ bool ysfModemDiagText(char *buf, int len)
 	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
 	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k;
 	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
-	static const char pre[10][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S", "C" };
+	static const char pre[11][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S", "C", "V" };
 
 	(void)span;
 	if ((d.cycN > 50u) && (d.cycSum > 0u))
@@ -1485,8 +1530,13 @@ bool ysfModemDiagText(char *buf, int len)
 	{
 		(void)dc;
 		(void)g;
-		snprintf(buf, (size_t)len, "%sU%u K%u B%u R%lu", pre[(d.mode < 10u) ? d.mode : 0u], (unsigned)d.underruns,
-				(unsigned)d.dropped, (unsigned)d.maxBufs, (unsigned long)rate);
+		/* E -- виправлені трійки на 1000 (0,1 ‰), L -- пропущені кадри, M -- середній EVM, % */
+		uint32_t e = (d.vch > 0u) ? (uint32_t)(((uint64_t)d.vote * 10000u) / ((uint64_t)d.vch * 27u)) : 0u;
+		uint32_t m = (d.evmN > 0u) ? (uint32_t)((d.evmSum * 100.0f) / (float)d.evmN + 0.5f) : 0u;
+
+		(void)rate;
+		snprintf(buf, (size_t)len, "%sU%u E%lu.%lu L%u M%lu", pre[(d.mode < 11u) ? d.mode : 0u], (unsigned)d.underruns,
+				(unsigned long)(e / 10u), (unsigned long)(e % 10u), (unsigned)d.lost, (unsigned long)m);
 	}
 	return true;
 }
