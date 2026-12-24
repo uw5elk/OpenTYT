@@ -84,6 +84,17 @@
 #define WATCH_MS        250u        /* немає переривань HR-C6000 так довго -- перезапуск / зупинка */
 #define CALL_TIMEOUT_MS 450u        /* без доброго кадру -- виклик скінчився */
 
+/* Звук прийому. У режимі FM (0x10 = 0x80), потрібному для копії, PCM з I2S до динаміка не доходить (тест на рації
+ * 24.12: позивний є, звуку нема; так само описано в RadioFoundry modem-hrc6000.md 8.1 і gotchas 1.14). Доходить
+ * FIFO «prompt tone»: 0x06 біт 1, відліки 16 біт big endian записом на сторінку 3 з адреси 0, по 32 за раз,
+ * 0x88 біт 0 = FIFO повний; FIFO на 64 відліки (8 мс) спорожнюється на 8 кГц від годинника чипа. */
+#define R_PROMPT_CTL    0x06
+#define R_PROMPT_STAT   0x88
+#define PAGE_VOCODER    0x03
+#define FIFO_CHUNK      32u
+#define FIFO_PRIME_BUFS 12          /* 120 мс до першого запису (тобто 2 кадри): кадри приходять раз на 100 мс +- 32 мс */
+#define PCM_PER_BUF     (WAV_BUFFER_SIZE / 2)
+
 enum { M_OFF = 0, M_RX, M_TX, M_TX_DONE };
 enum { PH_START = 0, PH_RUN, PH_LAST, PH_TAIL, PH_DONE };
 
@@ -116,6 +127,9 @@ typedef struct
 	uint8_t  draining;           /* виклик скінчився, буфери звуку ще догравають */
 	uint32_t lastGoodMs;
 	uint32_t drainMs;
+	uint8_t  fifoOn;             /* звук іде у FIFO «prompt tone» HR-C6000 */
+	uint8_t  fifoPrimed;
+	uint8_t  fifoPos;            /* відлік у поточному буфері звуку (0..79) */
 	/* передача */
 	volatile uint8_t phase;
 	volatile uint8_t pa;
@@ -366,16 +380,87 @@ static YSF_FAR void takeHalf(void)
 	s.rhead = (uint8_t)(hd + 1u);
 }
 
+static YSF_FAR void fifoEnable(bool on)
+{
+	uint8_t v = rd(PAGE_SYS, R_PROMPT_CTL);
+
+	wr(PAGE_SYS, R_PROMPT_CTL, on ? (uint8_t)(v | 0x02u) : (uint8_t)(v & ~0x02u));
+	s.fifoOn = on ? 1u : 0u;
+	s.fifoPrimed = 0;
+	s.fifoPos = 0;
+}
+
+/* Дописати у FIFO, скільки влазить. Кличеться з тіку задачі і між важкими кроками прийому (FIFO тримає лише 8 мс).
+ * Звук -- з буферів, які заповнює codecDecode (80 відліків, little endian); буфер звільняється, коли прочитано весь. */
+static YSF_FAR void fifoFeed(void)
+{
+	if (s.fifoOn == 0u)
+	{
+		return;
+	}
+	if (s.fifoPrimed == 0u)
+	{
+		if ((wavbuffer_count < FIFO_PRIME_BUFS) && ((s.draining == 0u) || (wavbuffer_count == 0)))
+		{
+			return;
+		}
+		s.fifoPrimed = 1;
+	}
+	for (int n = 0; n < 3; n++)
+	{
+		uint8_t b[FIFO_CHUNK * 2];
+
+		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
+		{
+			return;   /* FIFO повний */
+		}
+		if ((wavbuffer_count * PCM_PER_BUF - s.fifoPos) < FIFO_CHUNK)
+		{
+			if (s.draining == 0u)
+			{
+				s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
+				return;
+			}
+			if (wavbuffer_count == 0)
+			{
+				return;
+			}
+		}
+		for (uint32_t i = 0; i < FIFO_CHUNK; i++)
+		{
+			int16_t v = 0;
+
+			if (wavbuffer_count > 0)
+			{
+				const volatile uint8_t *w = audioAndHotspotDataBuffer.wavbuffer[wavbuffer_read_idx];
+
+				v = (int16_t)(w[2 * s.fifoPos] | (w[2 * s.fifoPos + 1] << 8));
+				if (++s.fifoPos >= PCM_PER_BUF)
+				{
+					s.fifoPos = 0;
+					soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
+				}
+			}
+			b[2 * i] = (uint8_t)((uint16_t)v >> 8);
+			b[2 * i + 1] = (uint8_t)v;
+		}
+		wrBurst(PAGE_VOCODER, 0x00, b, sizeof(b));
+	}
+}
+
 /* Динамік і звук вимкнути зараз (вихід з прийому, передача, голосова підказка). */
 static YSF_FAR void soundOff(void)
 {
 	s.draining = 0;
+	if (s.fifoOn)
+	{
+		fifoEnable(false);
+	}
 	audioAmpDisable(AUDIO_AMP_CHANNEL_RF);
 	LedWrite(LED_GREEN, 0);
 	if ((voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
 	{
-		soundTerminateSound();
-		soundInit();   /* буфери звуку спільні з підказками й мелодіями -- не чіпати, поки вони грають */
+		soundInit();   /* буфери звуку спільні з підказками -- не чіпати, поки вони грають */
 	}
 }
 
@@ -412,10 +497,9 @@ static YSF_FAR void drainTick(void)
 	}
 	if (wavbuffer_count > 0)
 	{
-		soundSendData();   /* короткий виклик міг не набрати 12 буферів, з яких звук стартує сам */
 		s.drainMs = nowMs();
 	}
-	else if ((nowMs() - s.drainMs) > 60u)   /* два буфери I2S у дорозі */
+	else if ((nowMs() - s.drainMs) > 20u)   /* FIFO чипа (8 мс) догрався */
 	{
 		soundOff();
 	}
@@ -435,6 +519,10 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 			soundInit();
 		}
 		s.draining = 0;
+		if (s.fifoOn == 0u)
+		{
+			fifoEnable(true);
+		}
 		audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
 		LedWrite(LED_GREEN, 1);
 	}
@@ -457,6 +545,7 @@ static YSF_FAR void playVch(const uint8_t *frame)
 		{
 			codecDecode(ambe, 1);
 		}
+		fifoFeed();
 	}
 }
 
@@ -525,6 +614,7 @@ static YSF_FAR void rxProcess(void)
 	{
 		return;
 	}
+	fifoFeed();
 	while (s.rtail != s.rhead)
 	{
 		uint8_t *h = rxw()->ring[s.rtail % RX_HALVES];
@@ -534,7 +624,10 @@ static YSF_FAR void rxProcess(void)
 		{
 			x[i] = (int16_t)((h[2 * i] << 8) | h[2 * i + 1]);
 		}
-		ysfDemodPush(&rxw()->demod, x, HALF_SAMPLES, onFrame, NULL);
+		fifoFeed();
+		ysfDemodPush(&rxw()->demod, x, HALF_SAMPLES / 2u, onFrame, NULL);
+		fifoFeed();
+		ysfDemodPush(&rxw()->demod, &x[HALF_SAMPLES / 2u], HALF_SAMPLES / 2u, onFrame, NULL);
 		__DMB();
 		s.rtail = (uint8_t)(s.rtail + 1u);
 	}
@@ -543,10 +636,6 @@ static YSF_FAR void rxProcess(void)
 		if ((nowMs() - s.lastGoodMs) > CALL_TIMEOUT_MS)
 		{
 			callEnd();
-		}
-		else
-		{
-			soundTickRXBuffer();
 		}
 	}
 	drainTick();
