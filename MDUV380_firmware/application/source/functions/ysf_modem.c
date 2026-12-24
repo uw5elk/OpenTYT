@@ -92,6 +92,7 @@
 #define R_PROMPT_STAT   0x88
 #define PAGE_VOCODER    0x03
 #define FIFO_CHUNK      32u
+#define FIFO_DEPTH      64u
 #define FIFO_PRIME_BUFS 12          /* 120 мс до першого запису (тобто 2 кадри): кадри приходять раз на 100 мс +- 32 мс */
 #define PCM_PER_BUF     (WAV_BUFFER_SIZE / 2)
 
@@ -130,6 +131,9 @@ typedef struct
 	uint8_t  fifoOn;             /* звук іде у FIFO «prompt tone» HR-C6000 */
 	uint8_t  fifoPrimed;
 	uint8_t  fifoPos;            /* відлік у поточному буфері звуку (0..79) */
+	uint8_t  fifoLvl;            /* оцінка: скільки відліків зараз у FIFO чипа (0..64) */
+	uint32_t fifoCyc;            /* DWT->CYCCNT останньої оцінки */
+	uint32_t fifoAcc;            /* такти, ще не зараховані як відіграні відліки */
 	/* передача */
 	volatile uint8_t phase;
 	volatile uint8_t pa;
@@ -388,10 +392,44 @@ static YSF_FAR void fifoEnable(bool on)
 	s.fifoOn = on ? 1u : 0u;
 	s.fifoPrimed = 0;
 	s.fifoPos = 0;
+	s.fifoLvl = 0;
+	s.fifoAcc = 0;
+	if (on)
+	{
+		CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+		s.fifoCyc = DWT->CYCCNT;
+	}
+	/* Поки грає голос, задача HR-C6000 вище за інтерфейс: FIFO на 8 мс не має лишитись без підживлення, поки
+	 * малюється екран (так само робить RadioFoundry, gotchas 1.14). Між кроками задача віддає процесор (vTaskDelay). */
+	vTaskPrioritySet(NULL, on ? (UBaseType_t)osPriorityAboveNormal : (UBaseType_t)osPriorityNormal);
+}
+
+/* Скільки відліків у FIFO зараз: FIFO спорожнюється 8000 відліків на секунду, рахуємо за тактами процесора. */
+static YSF_FAR void fifoLevelUpdate(void)
+{
+	const uint32_t cycPerSample = SystemCoreClock / 8000u;
+	uint32_t now = DWT->CYCCNT;
+
+	s.fifoAcc += now - s.fifoCyc;
+	s.fifoCyc = now;
+	uint32_t n = s.fifoAcc / cycPerSample;
+	s.fifoAcc -= n * cycPerSample;
+	if (n >= s.fifoLvl)
+	{
+		s.fifoLvl = 0;
+		s.fifoAcc = 0;     /* порожній -- далі рахувати від нуля */
+	}
+	else
+	{
+		s.fifoLvl = (uint8_t)(s.fifoLvl - n);
+	}
 }
 
 /* Дописати у FIFO, скільки влазить. Кличеться з тіку задачі і між важкими кроками прийому (FIFO тримає лише 8 мс).
- * Звук -- з буферів, які заповнює codecDecode (80 відліків, little endian); буфер звільняється, коли прочитано весь. */
+ * Звук -- з буферів, які заповнює codecDecode (80 відліків, little endian); буфер звільняється, коли прочитано весь.
+ * Пишемо 32 відліки лише туди, де вони точно влізуть: біт «повний» (0x88 біт 0) каже лише, що FIFO не повний, а не
+ * що є місце на 32 -- запис у майже повний FIFO губив відліки, і це чути як тріск (тест ysf1-fix1). */
 static YSF_FAR void fifoFeed(void)
 {
 	if (s.fifoOn == 0u)
@@ -406,13 +444,16 @@ static YSF_FAR void fifoFeed(void)
 		}
 		s.fifoPrimed = 1;
 	}
-	for (int n = 0; n < 3; n++)
+	fifoLevelUpdate();
+	while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
 	{
 		uint8_t b[FIFO_CHUNK * 2];
 
 		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
 		{
-			return;   /* FIFO повний */
+			s.fifoLvl = FIFO_DEPTH;   /* чип каже «повний» -- оцінка відстала, вирівняти */
+			s.fifoAcc = 0;
+			return;
 		}
 		if ((wavbuffer_count * PCM_PER_BUF - s.fifoPos) < FIFO_CHUNK)
 		{
@@ -445,6 +486,7 @@ static YSF_FAR void fifoFeed(void)
 			b[2 * i + 1] = (uint8_t)v;
 		}
 		wrBurst(PAGE_VOCODER, 0x00, b, sizeof(b));
+		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 	}
 }
 
@@ -624,10 +666,11 @@ static YSF_FAR void rxProcess(void)
 		{
 			x[i] = (int16_t)((h[2 * i] << 8) | h[2 * i + 1]);
 		}
-		fifoFeed();
-		ysfDemodPush(&rxw()->demod, x, HALF_SAMPLES / 2u, onFrame, NULL);
-		fifoFeed();
-		ysfDemodPush(&rxw()->demod, &x[HALF_SAMPLES / 2u], HALF_SAMPLES / 2u, onFrame, NULL);
+		for (uint32_t q = 0; q < HALF_SAMPLES; q += 64u)   /* по 8 мс: між шматками -- підживити FIFO */
+		{
+			fifoFeed();
+			ysfDemodPush(&rxw()->demod, &x[q], 64, onFrame, NULL);
+		}
 		__DMB();
 		s.rtail = (uint8_t)(s.rtail + 1u);
 	}
