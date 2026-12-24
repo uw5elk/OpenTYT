@@ -37,6 +37,7 @@
 #endif
 #if defined(YSF_ENABLED)
 #include "functions/ysf.h"
+#include "functions/ysf_modem.h"
 #endif
 
 typedef enum
@@ -150,21 +151,11 @@ PARROT_FAR bool parrotSave(bool enabled, uint8_t delayS)
 	return true;
 }
 
-/* Канал дозволяє повтор: як для PTT («лише прийом», «Заборона TX», межі, блокування RCTL) + лише цифровий симплекс (RX = TX),
- * не в Hotspot, не під час сканування, не з «Подвійним прийомом», не на AES-каналі, «Запис RX» увімкнено й кільце не позичене. */
-PARROT_FAR static bool parrotChannelOk(void)
+/* Спільні для DMR і YSF умови повтору: як для PTT («лише прийом», «Заборона TX», межі, блокування RCTL) + лише симплекс (RX = TX),
+ * не в Hotspot, не під час сканування, не з «Подвійним прийомом», «Запис RX» увімкнено й кільце не позичене. */
+PARROT_FAR static bool parrotCommonOk(void)
 {
-	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (currentChannelData == NULL) || (currentChannelData->chMode != RADIO_MODE_DIGITAL))
-	{
-		return false;
-	}
-#if defined(YSF_ENABLED)
-	if (ysfIsCurrent())
-	{
-		return false;   /* канал YSF теж цифровий, але Parrot повторює DMR: на YSF ключування запустило б передачу YSF з мікрофона */
-	}
-#endif
-	if ((currentChannelData->txFreq == 0U) || (currentChannelData->rxFreq != currentChannelData->txFreq))
+	if ((currentChannelData == NULL) || (currentChannelData->txFreq == 0U) || (currentChannelData->rxFreq != currentChannelData->txFreq))
 	{
 		return false;
 	}
@@ -192,14 +183,6 @@ PARROT_FAR static bool parrotChannelOk(void)
 		return false;
 	}
 #endif
-#if defined(ENABLE_AES)
-	/* AES-канал (є TX-ключ, замок у шапці): повтор подає записані блоки повз шифрування, а заголовок оголосив би шифрований виклик --
-	 * не повторюємо (dmrAesTxActive() тут не годиться: він стає 1 лише під час передачі). */
-	if (uiChannelHasAesEnabled() != 0)
-	{
-		return false;
-	}
-#endif
 	if (callReplayIsRecordingEnabled() == false)
 	{
 		return false;
@@ -212,6 +195,51 @@ PARROT_FAR static bool parrotChannelOk(void)
 #endif
 	return true;
 }
+
+/* Канал дозволяє повтор DMR: цифровий канал DMR (не YSF -- там свій повтор у ysf_modem.c) + спільні умови + не AES. */
+PARROT_FAR static bool parrotChannelOk(void)
+{
+	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (currentChannelData == NULL) || (currentChannelData->chMode != RADIO_MODE_DIGITAL))
+	{
+		return false;
+	}
+#if defined(YSF_ENABLED)
+	if (ysfIsCurrent())
+	{
+		return false;   /* канал YSF теж цифровий, але DMR-повтор ключував би DMR; YSF повторює ysf_modem.c */
+	}
+#endif
+#if defined(ENABLE_AES)
+	/* AES-канал (є TX-ключ, замок у шапці): повтор подає записані блоки повз шифрування, а заголовок оголосив би шифрований виклик --
+	 * не повторюємо (dmrAesTxActive() тут не годиться: він стає 1 лише під час передачі). */
+	if (uiChannelHasAesEnabled() != 0)
+	{
+		return false;
+	}
+#endif
+	return parrotCommonOk();
+}
+
+#if defined(YSF_ENABLED)
+/* YSF: канал YSF і спільні умови (рахує головний цикл, ysf_modem.c лише читає готове) */
+static volatile bool s_ysfGateOk;
+static volatile bool s_ysfTxNow;
+
+PARROT_FAR static bool parrotYsfChannelOk(void)
+{
+	return (trxGetMode() == RADIO_MODE_DIGITAL) && ysfIsCurrent() && parrotCommonOk();
+}
+
+bool parrotYsfGateOk(void)
+{
+	return s_enabled && s_ysfGateOk;
+}
+
+bool parrotYsfTxAllowedNow(void)
+{
+	return s_enabled && s_ysfGateOk && s_ysfTxNow;
+}
+#endif
 
 /* Можна ключуватись саме зараз: канал, екран каналу/VFO, ефір вільний, ніхто інший не передає, «Переслухати» не грає. */
 PARROT_FAR static bool parrotTxAllowedNow(void)
@@ -312,6 +340,9 @@ PARROT_FAR static void parrotTxStop(bool hard)
 
 PARROT_FAR void parrotAbort(void)
 {
+#if defined(YSF_ENABLED)
+	ysfModemParrotAbort();
+#endif
 	if ((s_state == PARROT_ST_TX) || (s_state == PARROT_ST_DRAIN))
 	{
 		parrotTxStop(true);
@@ -324,11 +355,23 @@ PARROT_FAR void parrotAbort(void)
 
 PARROT_FAR bool parrotShowLabel(void)
 {
+#if defined(YSF_ENABLED)
+	if (s_enabled && s_ysfGateOk)
+	{
+		return true;
+	}
+#endif
 	return s_enabled && s_gateOk;
 }
 
 PARROT_FAR bool parrotIsTransmitting(void)
 {
+#if defined(YSF_ENABLED)
+	if (ysfModemParrotIsTransmitting())
+	{
+		return true;
+	}
+#endif
 	return (s_state == PARROT_ST_TX) || (s_state == PARROT_ST_DRAIN);
 }
 
@@ -369,6 +412,18 @@ PARROT_FAR void parrotTick(const void *evp)
 	bool key = (ev->hasEvent && ((ev->events & (KEY_EVENT | BUTTON_EVENT)) != 0));
 
 	s_gateOk = parrotChannelOk();
+#if defined(YSF_ENABLED)
+	{
+		int m = menuSystemGetCurrentMenuNumber();
+
+		s_ysfGateOk = parrotYsfChannelOk();
+		s_ysfTxNow = (((m == UI_CHANNEL_MODE) || (m == UI_VFO_MODE)) && (aprsBeaconingIsTransmitting() == false) && (callReplayIsPlaying() == false)
+#if defined(ENABLE_DMR_DATA)
+				&& (dmrDataTxActive() == false)
+#endif
+				);
+	}
+#endif
 
 	if (s_enabled == false)
 	{

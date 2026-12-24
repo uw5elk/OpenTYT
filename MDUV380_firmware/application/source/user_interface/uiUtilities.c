@@ -2560,6 +2560,13 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "RX%u", dgRx);
 			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
 		}
+#if defined(PARROT_ENABLED)
+		if (parrotShowLabel())
+		{
+			// Parrot YSF: окрема фішка (YSF лишається видно); поки повторює -- інверсна, як «PRT» на DMR
+			x = efirHeaderChip(x, "PRT", THEME_ITEM_FG_CHANNEL_CONTACT, (parrotIsTransmitting() == false), false);
+		}
+#endif
 	}
 #endif
 	else if (radioMode == RADIO_MODE_DIGITAL)

@@ -53,6 +53,10 @@ bool     parrotIsTransmitting(void);             /* іде передача по
 
 /* Задача HR-C6000 (hrc6000Tick): поки іде повтор -- замість codecEncodeBlock() взяти наступний 9-байтовий блок AMBE з кільця. */
 bool     parrotTxFeedActive(void);
+#if defined(YSF_ENABLED)
+bool     parrotYsfGateOk(void);                  /* YSF: увімкнено й на цьому каналі YSF повтор дозволено (рахує головний цикл) */
+bool     parrotYsfTxAllowedNow(void);            /* YSF: можна ключуватись зараз (екран каналу/VFO, не грає «Переслухати», не APRS) */
+#endif
 void     parrotTxNextBlock(uint8_t *out9);
 
 #endif // PARROT_ENABLED

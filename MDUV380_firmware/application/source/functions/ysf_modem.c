@@ -41,9 +41,10 @@
 #include "interfaces/interrupts.h"
 #include "io/LEDs.h"
 #include "user_interface/uiGlobals.h"
-#if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
+#if defined(ENABLE_CALL_REPLAY)
 #include "functions/callReplay.h"
 #endif
+#include "functions/parrot.h"
 #if defined(YSF_DIAG)
 #include "ysf_testvoice.h"
 #endif
@@ -160,6 +161,34 @@ typedef struct
 } ysfModem_t;
 
 static ysfModem_t s;
+
+#if defined(ENABLE_CALL_REPLAY)
+/* Прийнятий голос -- у кільце «Переслухати» тими самими кадрами AMBE, що й DMR (по 3 в групі, 27 Б): звідти його бере
+ * «Переслухати» і Parrot. */
+static uint8_t capGrp[CALL_REPLAY_GROUP_BYTES];
+static uint8_t capN;
+#endif
+
+#if defined(PARROT_ENABLED)
+/* Parrot YSF: виклик записано (HEAR) -> кінець виклику, чекаємо затримку (WAIT) -> передача з кільця (TX). Налаштування
+ * (увімкнено, затримка) і умови каналу -- спільні з DMR Parrot (parrot.c). Позивний -- свій, DG-ID -- як у виклику. */
+enum { PR_IDLE = 0, PR_HEAR, PR_WAIT, PR_TX };
+static struct
+{
+	uint8_t  st;
+	uint8_t  dg;
+	uint8_t  sub;        /* 0..2 -- кадр AMBE у групі */
+	uint16_t start;      /* фізичний індекс першої групи виклику в кільці */
+	uint16_t n;          /* груп у виклику */
+	uint16_t pos;        /* скільки груп уже віддано в передачу */
+	uint32_t t;          /* кінець виклику */
+} pr;
+
+static inline uint16_t replayWriteIdx(void)
+{
+	return (uint16_t)((callReplayOldestPhysIndex() + callReplayGroupCount()) % CALL_REPLAY_GROUPS);
+}
+#endif
 
 #if defined(YSF_DIAG)
 /* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
@@ -732,6 +761,14 @@ static YSF_FAR void callEnd(void)
 		ysfRxEndCall();
 		s.draining = 1;
 		s.drainMs = nowMs();
+#if defined(PARROT_ENABLED)
+		if (pr.st == PR_HEAR)
+		{
+			pr.n = (uint16_t)((replayWriteIdx() + CALL_REPLAY_GROUPS - pr.start) % CALL_REPLAY_GROUPS);
+			pr.st = ((pr.n > 0u) && parrotYsfGateOk()) ? PR_WAIT : PR_IDLE;
+			pr.t = nowMs();
+		}
+#endif
 	}
 }
 
@@ -774,6 +811,15 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 	if (s.callOpen == 0)
 	{
 		s.callOpen = 1;
+#if defined(ENABLE_CALL_REPLAY)
+		capN = 0;
+#endif
+#if defined(PARROT_ENABLED)
+		if (pr.st == PR_WAIT)
+		{
+			pr.st = PR_IDLE;   /* новий виклик, поки чекали затримку: повторимо вже його */
+		}
+#endif
 		if (s.draining == 0u)
 		{
 			soundInit();
@@ -818,19 +864,20 @@ static YSF_FAR void playVch(const uint8_t *frame)
 		(void)ysfReadVch(frame, b, p);
 #endif
 		ysfAmbe49To72(p, ambe);
-#if defined(YSF_DIAG) && defined(ENABLE_CALL_REPLAY)
+#if defined(ENABLE_CALL_REPLAY)
+		memcpy(&capGrp[9u * capN], ambe, 9u);
+		if (++capN >= 3u)
 		{
-			/* Ті самі кадри AMBE -- у кільце «Переслухати» (по 3 = 27 байт, як у DMR), щоб відтворити їх звичайним
-			 * DMR-шляхом і почути, чи рипіння вже в кадрах, чи виникає лише тут. */
-			static uint8_t grp[CALL_REPLAY_GROUP_BYTES];
-			static uint8_t grpN;
-
-			memcpy(&grp[9u * grpN], ambe, 9u);
-			if (++grpN >= 3u)
+			capN = 0;
+#if defined(PARROT_ENABLED)
+			if (pr.st != PR_HEAR)
 			{
-				grpN = 0;
-				callReplayCaptureTick(grp, false, ticksGetMillis());
+				pr.st = PR_HEAR;
+				pr.start = replayWriteIdx();
+				pr.dg = ysfRxCall()->dgid;
 			}
+#endif
+			callReplayCaptureTick(capGrp, false, ticksGetMillis());
 		}
 #endif
 		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
@@ -978,6 +1025,9 @@ static YSF_FAR void enterRx(void)
 	memset(rxw(), 0, sizeof(ysfRxWork_t));
 	ysfDemodInit(&rxw()->demod);
 	s.magic = RX_MAGIC;
+#if defined(PARROT_ENABLED)
+	pr.st = PR_IDLE;   /* інший канал, підказка, кінець повтору -- записане не повторюємо */
+#endif
 	s.rhead = s.rtail = 0;
 	s.callOpen = 0;
 	s.freqRx = currentRadioDevice->currentRxFrequency;
@@ -1252,8 +1302,34 @@ static YSF_FAR void produce(void)
 		makeCsdFrame(f, YSF_FI_HEADER);
 		pushFrame(f);
 	}
-	/* Голос: два буфери мікрофона (20 мс) -> один кадр AMBE -> 49 параметрів */
-	while ((s.vchN < 5u) && (s.ending == 0u) && (wavbuffer_count >= 2))
+#if defined(PARROT_ENABLED)
+	/* Parrot: голос -- з кільця «Переслухати», темп задає кільце передачі (кадр лише коли в ньому є місце) */
+	while ((pr.st == PR_TX) && (s.vchN < 5u) && (s.ending == 0u))
+	{
+		const uint8_t *g = NULL;
+		bool over;
+
+		if (pr.pos >= pr.n)
+		{
+			s.ending = 1;   /* усе віддано: доповнити почату половину кадру тишею, далі термінатор */
+			break;
+		}
+		callReplayRawGroupAt((uint16_t)((pr.start + pr.pos) % CALL_REPLAY_GROUPS), &g, &over);
+		(void)ysfAmbe72To49(&g[9u * pr.sub], s.vch[s.vchN]);
+		s.vchN++;
+		if (++pr.sub >= 3u)
+		{
+			pr.sub = 0;
+			pr.pos++;
+		}
+	}
+#endif
+	/* Голос: два буфери мікрофона (20 мс) -> один кадр AMBE -> 49 параметрів (на повторі Parrot мікрофон не читаємо) */
+	while ((s.vchN < 5u) && (s.ending == 0u) && (wavbuffer_count >= 2)
+#if defined(PARROT_ENABLED)
+			&& (pr.st != PR_TX)
+#endif
+			)
 	{
 		uint8_t ambe[9];
 
@@ -1294,6 +1370,12 @@ static YSF_FAR void startTx(void)
 
 	ridMake(s.rid);
 	s.dgTx = ysfChannelDgTx(currentChannelData);
+#if defined(PARROT_ENABLED)
+	if (pr.st == PR_TX)
+	{
+		s.dgTx = pr.dg;   /* Parrot відповідає в ту саму групу DG-ID, з якої прийшов виклик */
+	}
+#endif
 	s.prodBytes = s.consBytes = 0;
 	s.framesMade = 0;
 	s.txN = 0;
@@ -1335,7 +1417,12 @@ static YSF_FAR void startTx(void)
 	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
 	s.lastIrqMs = nowMs();
 	s.mode = M_TX;
-	soundReceiveData();                   /* мікрофон: I2S на прийом у буфери звуку */
+#if defined(PARROT_ENABLED)
+	if (pr.st != PR_TX)
+#endif
+	{
+		soundReceiveData();               /* мікрофон: I2S на прийом у буфери звуку */
+	}
 	wr(PAGE_SYS, R_L2_CTL, 0xE3);         /* своя синхронізація: перше переривання слота -- до 30 мс */
 	interruptsEnableC6000Interrupts();
 }
@@ -1354,6 +1441,9 @@ static YSF_FAR void finishTx(void)
 	trxIsTransmitting = false;
 	trxActivateRx(false);                 /* частота прийому, LNA, калібрування HR-C6000 */
 	s.mode = M_OFF;
+#if defined(PARROT_ENABLED)
+	pr.st = PR_IDLE;
+#endif
 	HRC6000InitDigital();                 /* стан DMR, з якого копія стартує так само, як з каналу */
 }
 
@@ -1434,8 +1524,9 @@ YSF_FAR bool ysfModemTaskTick(void)
 		s.mode = M_OFF;
 	}
 
-	/* Голосова підказка бере кодек і буфери звуку собі (і перезапускає кодек): прийом на цей час стоїть */
-	if (((s.mode == M_OFF) || (s.mode == M_RX)) && voicePromptsIsPlaying() && (trxTransmissionEnabled == false))
+	/* Голосова підказка й «Переслухати» беруть кодек і буфери звуку собі (і перезапускають кодек), а звук іде DMR-шляхом:
+	 * прийом на цей час стоїть */
+	if (((s.mode == M_OFF) || (s.mode == M_RX)) && (voicePromptsIsPlaying() || callReplayIsPlaying()) && (trxTransmissionEnabled == false))
 	{
 		if (s.mode == M_RX)
 		{
@@ -1471,6 +1562,29 @@ YSF_FAR bool ysfModemTaskTick(void)
 				break;
 			}
 			rxProcess();
+#if defined(PARROT_ENABLED)
+			if ((pr.st == PR_WAIT) && (s.callOpen == 0u) && (s.draining == 0u) &&
+					((nowMs() - pr.t) >= ((uint32_t)parrotDelayS() * 1000u + PARROT_OVER_GAP_MS)))
+			{
+				if (parrotYsfGateOk() == false)
+				{
+					pr.st = PR_IDLE;
+				}
+				else if (parrotYsfTxAllowedNow() && (ysfMyCall()[0] != 0) && (trxCarrierDetected(RADIO_DEVICE_PRIMARY) == false))
+				{
+					/* межа тривалості -- TOT каналу (tot x 15 с), як у DMR Parrot; група -- 60 мс */
+					if ((currentChannelData->tot != 0u) && (pr.n > (uint16_t)(((uint32_t)currentChannelData->tot * 15000u) / 60u)))
+					{
+						pr.n = (uint16_t)(((uint32_t)currentChannelData->tot * 15000u) / 60u);
+					}
+					pr.pos = 0;
+					pr.sub = 0;
+					pr.st = PR_TX;
+					startTx();
+					break;
+				}
+			}
+#endif
 			if ((nowMs() - s.lastIrqMs) > WATCH_MS)
 			{
 				chipQuiet();     /* копія зупинилась: запустити знову (RadioFoundry: AIR_COPY_STALL_US) */
@@ -1480,7 +1594,11 @@ YSF_FAR bool ysfModemTaskTick(void)
 			}
 			break;
 		case M_TX:
-			if (trxTransmissionEnabled == false)
+			if ((trxTransmissionEnabled == false)
+#if defined(PARROT_ENABLED)
+					&& (pr.st != PR_TX)
+#endif
+					)
 			{
 				s.ending = 1;
 			}
@@ -1545,5 +1663,28 @@ bool ysfModemDiagText(char *buf, int len)
 bool ysfModemIsActive(void)
 {
 	return (s.inYsf != 0u);
+}
+
+void ysfModemParrotAbort(void)
+{
+#if defined(PARROT_ENABLED)
+	if (pr.st == PR_TX)
+	{
+		s.ending = 1;      /* задача доробить кадр і термінатор, далі -- передача оператора */
+	}
+	else
+	{
+		pr.st = PR_IDLE;
+	}
+#endif
+}
+
+bool ysfModemParrotIsTransmitting(void)
+{
+#if defined(PARROT_ENABLED)
+	return (pr.st == PR_TX);
+#else
+	return false;
+#endif
 }
 #endif
