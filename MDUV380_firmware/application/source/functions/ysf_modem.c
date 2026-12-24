@@ -157,7 +157,8 @@ static ysfModem_t s;
 
 #if defined(YSF_DIAG)
 /* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
- * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено). */
+ * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено),
+ * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4. */
 static struct
 {
 	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
@@ -167,6 +168,7 @@ static struct
 	uint32_t decMaxCyc;      /* найдовший codecDecode одного кадру AMBE */
 	uint32_t isrMaxCyc;      /* найдовше переривання копії */
 	uint32_t lastFeedCyc;
+	uint32_t firstWrMs, lastWrMs;   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
 	uint8_t  mode;
 	uint8_t  valid;
 } d;
@@ -452,6 +454,7 @@ static YSF_FAR void fifoEnable(bool on)
 	s.fifoOn = on ? 1u : 0u;
 }
 
+#if defined(YSF_DIAG)
 /* Скільки відліків у FIFO зараз: FIFO спорожнюється 8000 відліків на секунду, рахуємо за тактами процесора. */
 static YSF_FAR void fifoLevelUpdate(void)
 {
@@ -473,6 +476,7 @@ static YSF_FAR void fifoLevelUpdate(void)
 		s.fifoLvl = (uint8_t)(s.fifoLvl - n);
 	}
 }
+#endif
 
 /* Наступні 32 відліки з буферів codecDecode (80 відліків, little endian) у b, big endian; буфер звільняється,
  * коли прочитано весь. Лише задача. */
@@ -497,6 +501,13 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 		if (d.mode == 1u)
 		{
 			v = 0;   /* режим 1: той самий ритм, але тиша */
+		}
+		else if (d.mode == 3u)
+		{
+			static const int16_t tone1k[8] = { 0, 5657, 8000, 5657, 0, -5657, -8000, -5657 };
+			static uint8_t ph;
+
+			v = tone1k[ph++ & 7u];   /* режим 3: тон 1 кГц тим самим шляхом */
 		}
 #endif
 		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
@@ -540,7 +551,35 @@ static YSF_FAR void fifoFeed(void)
 	}
 }
 
-/* Лише з переривань (тік з маскою або переривання копії): дописати з кільця у FIFO, скільки точно влазить. */
+/* Записати наступні 32 відліки з кільця у FIFO чипа. Лише з переривань. */
+static YSF_FAR void fifoWriteChunk(void)
+{
+#if defined(YSF_DIAG)
+	uint32_t now = DWT->CYCCNT;
+	TickType_t ms = xTaskGetTickCountFromISR();
+
+	if (d.writes == 0u)
+	{
+		d.firstWrMs = ms;
+	}
+	else if ((now - d.lastFeedCyc) > d.gapMaxCyc)
+	{
+		d.gapMaxCyc = now - d.lastFeedCyc;   /* пауза між записами, без очікування запасу на старті */
+	}
+	d.lastFeedCyc = now;
+	d.lastWrMs = ms;
+	if (d.writes < 0xFFFFu)
+	{
+		d.writes++;
+	}
+#endif
+	wrBurst(PAGE_VOCODER, 0x00, rxw()->pcm[s.pcmTail % PCM_CHUNKS], FIFO_CHUNK * 2u);
+	s.pcmTail = (uint8_t)(s.pcmTail + 1u);
+}
+
+/* Лише з переривань (тік з маскою або переривання копії): дописати з кільця у FIFO, поки чип каже, що місце є
+ * (0x88 біт 0 = повний), не більше двох шматків за раз -- FIFO тримає 64 відліки. Своєї оцінки рівня не ведемо:
+ * чип рахує точніше, і його темп (8000 відліків на секунду за його кварцом) може трохи відрізнятися від нашого. */
 static YSF_FAR void fifoPush(void)
 {
 	if ((s.fifoOn == 0u) || (s.fifoPrimed == 0u))
@@ -548,42 +587,53 @@ static YSF_FAR void fifoPush(void)
 		return;
 	}
 #if defined(YSF_DIAG)
+	if (d.mode == 2u)
 	{
-		uint32_t now = DWT->CYCCNT, g = now - d.lastFeedCyc;
-
-		if (g > d.gapMaxCyc)
+		return;
+	}
+	if (d.mode == 4u)
+	{
+		/* режим 4: стара подача ysf1-fix4 -- за нашою оцінкою рівня FIFO */
+		fifoLevelUpdate();
+		while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
 		{
-			d.gapMaxCyc = g;
+			if (s.pcmTail == s.pcmHead)
+			{
+				if ((s.draining == 0u) && (s.fifoLvl == 0u))
+				{
+					s.fifoPrimed = 0;
+				}
+				return;
+			}
+			if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
+			{
+				d.fullHits++;
+				s.fifoLvl = FIFO_DEPTH;
+				s.fifoAcc = 0;
+				return;
+			}
+			fifoWriteChunk();
+			s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
 		}
-		d.lastFeedCyc = now;
-		if (d.mode == 2u)
-		{
-			return;
-		}
+		return;
 	}
 #endif
-	fifoLevelUpdate();
-	while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
+	for (uint32_t k = 0; k < (FIFO_DEPTH / FIFO_CHUNK); k++)
 	{
+		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
+		{
+			return;   /* повний */
+		}
 		if (s.pcmTail == s.pcmHead)
 		{
-			if ((s.draining == 0u) && (s.fifoLvl == 0u))
+			if (s.draining == 0u)
 			{
-				s.fifoPrimed = 0;   /* голос не встигає: знову набрати запас, а не рвати звук щоразу */
+				DIAG(d.underruns++);   /* у чипа є місце, а голосу в запасі нема */
+				s.fifoPrimed = 0;      /* знову набрати запас, а не рвати звук щоразу */
 			}
 			return;
 		}
-		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
-		{
-			DIAG(d.fullHits++);
-			s.fifoLvl = FIFO_DEPTH;   /* чип каже «повний» -- оцінка відстала, вирівняти */
-			s.fifoAcc = 0;
-			return;
-		}
-		wrBurst(PAGE_VOCODER, 0x00, rxw()->pcm[s.pcmTail % PCM_CHUNKS], FIFO_CHUNK * 2u);
-		DIAG(d.writes++);
-		s.pcmTail = (uint8_t)(s.pcmTail + 1u);
-		s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
+		fifoWriteChunk();
 	}
 }
 
@@ -1329,8 +1379,9 @@ YSF_FAR bool ysfModemTaskTick(void)
 }
 
 #if defined(YSF_DIAG)
-/* «U3 F0 G4.2 D1.1»: спорожнінь FIFO, «повний» не за оцінкою, найдовша пауза підживлення і codecDecode (мс);
- * попереду -- режим, якщо не звичайний (Z -- нулі, X -- FIFO вимкнено). false -- ще не було виклику. */
+/* «U0 G4.2 R8000 D12»: скільки разів у чипа було місце, а голосу в запасі не було; найдовша пауза між записами
+ * (мс); з яким темпом чип забирав звук за виклик (відліків на секунду); найдовший codecDecode (мс). Попереду -- режим,
+ * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F). false -- ще не було виклику. */
 bool ysfModemDiagText(char *buf, int len)
 {
 	if (d.valid == 0u)
@@ -1338,13 +1389,24 @@ bool ysfModemDiagText(char *buf, int len)
 		return false;
 	}
 	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
-	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k, is = d.isrMaxCyc / k;
+	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k;
+	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
+	static const char pre[5][2] = { "", "Z", "X", "T", "E" };
 
-	(void)is;   /* переривання копії відоме (2,3 мс), на екран не влазить */
-	snprintf(buf, (size_t)len, "%sU%u F%u G%lu.%lu D%lu.%lu",
-			(d.mode == 1u) ? "Z" : ((d.mode == 2u) ? "X" : ""),
-			(unsigned)d.underruns, (unsigned)d.fullHits,
-			(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)(dc / 10u), (unsigned long)(dc % 10u));
+	if ((d.writes > 2u) && (span >= 1000u))
+	{
+		rate = (((uint32_t)d.writes - 2u) * FIFO_CHUNK * 1000u) / span;   /* перші два шматки лише наповнили FIFO */
+	}
+	if (d.mode == 4u)
+	{
+		snprintf(buf, (size_t)len, "EU%u F%u G%lu.%lu R%lu", (unsigned)d.underruns, (unsigned)d.fullHits,
+				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate);
+	}
+	else
+	{
+		snprintf(buf, (size_t)len, "%sU%u G%lu.%lu R%lu D%lu", pre[(d.mode < 5u) ? d.mode : 0u], (unsigned)d.underruns,
+				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate, (unsigned long)((dc + 5u) / 10u));
+	}
 	return true;
 }
 #endif
