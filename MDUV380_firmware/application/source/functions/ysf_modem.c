@@ -171,7 +171,11 @@ static struct
 	uint32_t isrMaxCyc;      /* найдовше переривання копії */
 	uint32_t lastFeedCyc;
 	uint32_t firstWrMs, lastWrMs;
-	uint16_t peak;           /* найбільший |відлік| голосу з декодера за виклик */   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
+	uint16_t peak;           /* найбільший |відлік| голосу з декодера за виклик */
+	uint64_t cycSum;         /* такти між записами (без довгих пауз) */
+	uint32_t cycN;           /* скільки таких проміжків */
+	uint16_t dropped;        /* кадрів AMBE не декодовано: усі буфери звуку зайняті */
+	uint8_t  maxBufs;        /* найбільше зайнятих буферів звуку (з 30) */   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
 	uint8_t  mode;
 	uint8_t  valid;
 } d;
@@ -591,9 +595,19 @@ static YSF_FAR void fifoWriteChunk(void)
 	{
 		d.firstWrMs = ms;
 	}
-	else if ((now - d.lastFeedCyc) > d.gapMaxCyc)
+	else
 	{
-		d.gapMaxCyc = now - d.lastFeedCyc;   /* пауза між записами, без очікування запасу на старті */
+		uint32_t dt = now - d.lastFeedCyc;
+
+		if (dt > d.gapMaxCyc)
+		{
+			d.gapMaxCyc = dt;   /* пауза між записами, без очікування запасу на старті */
+		}
+		if (dt < (SystemCoreClock / 20u))
+		{
+			d.cycSum += dt;     /* темп чипа за тактами процесора: тік FreeRTOS губить такти, поки йде читання копії */
+			d.cycN++;
+		}
 	}
 	d.lastFeedCyc = now;
 	d.lastWrMs = ms;
@@ -773,6 +787,7 @@ static YSF_FAR void playVch(const uint8_t *frame)
 
 		(void)ysfReadVch(frame, b, p);
 		ysfAmbe49To72(p, ambe);
+		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
 		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
 		{
 #if defined(YSF_DIAG)
@@ -780,6 +795,7 @@ static YSF_FAR void playVch(const uint8_t *frame)
 #endif
 			codecDecode(ambe, 1);
 			DIAG(if ((DWT->CYCCNT - c0) > d.decMaxCyc) { d.decMaxCyc = DWT->CYCCNT - c0; });
+			DIAG(if (wavbuffer_count > d.maxBufs) { d.maxBufs = (uint8_t)wavbuffer_count; });
 		}
 		fifoFeed();
 	}
@@ -1408,8 +1424,9 @@ YSF_FAR bool ysfModemTaskTick(void)
 }
 
 #if defined(YSF_DIAG)
-/* «U0 G4.2 R8000 P1234»: скільки разів у чипа було місце, а голосу в запасі не було; найдовша пауза між записами
- * (мс); з яким темпом чип забирав звук за виклик (відліків на секунду); найбільший |відлік| голосу з декодера. Попереду -- режим,
+/* «U0 K0 B14 R8000»: скільки разів у чипа було місце, а голосу в запасі не було; скільки кадрів AMBE викинуто,
+ * бо всі буфери звуку зайняті; найбільше зайнятих буферів (з 30); з яким темпом чип забирав звук (відліків на
+ * секунду, за тактами процесора). Попереду -- режим,
  * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F, Q -- тихий тон, L -- голосніше,
  * O -- зсунутий код, S -- знак і модуль). false -- ще не було виклику. */
 bool ysfModemDiagText(char *buf, int len)
@@ -1423,9 +1440,10 @@ bool ysfModemDiagText(char *buf, int len)
 	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
 	static const char pre[9][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S" };
 
-	if ((d.writes > 2u) && (span >= 1000u))
+	(void)span;
+	if ((d.cycN > 50u) && (d.cycSum > 0u))
 	{
-		rate = (((uint32_t)d.writes - 2u) * FIFO_CHUNK * 1000u) / span;   /* перші два шматки лише наповнили FIFO */
+		rate = (uint32_t)(((uint64_t)d.cycN * FIFO_CHUNK * SystemCoreClock) / d.cycSum);
 	}
 	if (d.mode == 4u)
 	{
@@ -1435,8 +1453,9 @@ bool ysfModemDiagText(char *buf, int len)
 	else
 	{
 		(void)dc;
-		snprintf(buf, (size_t)len, "%sU%u G%lu.%lu R%lu P%u", pre[(d.mode < 9u) ? d.mode : 0u], (unsigned)d.underruns,
-				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate, (unsigned)d.peak);
+		(void)g;
+		snprintf(buf, (size_t)len, "%sU%u K%u B%u R%lu", pre[(d.mode < 9u) ? d.mode : 0u], (unsigned)d.underruns,
+				(unsigned)d.dropped, (unsigned)d.maxBufs, (unsigned long)rate);
 	}
 	return true;
 }
