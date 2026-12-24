@@ -897,9 +897,6 @@ void PORTC_IRQHandler(void)
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_SYS, Pin_INT_C6000_SYS))
 	{
-#if defined(ENABLE_YSF_PROBE)
-		if (ysfProbeIsrSys() == false)   // YSF етап 0: поки чип у проби, DMR-обробники не кличемо
-#endif
 		if (rxPowerSavingIsRxOn())
 		{
 			hrc6000SysInterruptHandler();
@@ -909,27 +906,18 @@ void PORTC_IRQHandler(void)
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_RX, Pin_INT_C6000_TS))
 	{
-#if defined(ENABLE_YSF_PROBE)
-		if (ysfProbeIsrTimeslot() == false)
-#endif
 		hrc6000TimeslotInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_RX, Pin_INT_C6000_TS);
 	}
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_RX, Pin_INT_C6000_RF_RX))
 	{
-#if defined(ENABLE_YSF_PROBE)
-		if (ysfProbeIsrRfRx() == false)
-#endif
 		hrc6000RxInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_RX, Pin_INT_C6000_RF_RX);
 	}
 
 	if (interruptsWasPinTriggered(Port_INT_C6000_RF_TX, Pin_INT_C6000_RF_TX))
 	{
-#if defined(ENABLE_YSF_PROBE)
-		if (ysfProbeIsrRfTx() == false)
-#endif
 		hrc6000TxInterruptHandler();
 		interruptsClearPinFlags(Port_INT_C6000_RF_TX, Pin_INT_C6000_RF_TX);
 	}
@@ -1563,6 +1551,12 @@ static inline
 #endif
 void hrc6000SysInterruptHandler(void)
 {
+#if defined(ENABLE_YSF_PROBE)
+	if (ysfProbeIsrSys())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
+	{
+		return;
+	}
+#endif
 	uint8_t reg0x52;
 	bool reg82Result = (SPI0ReadPageRegByte(0x04, 0x82, &reg_0x82) == kStatus_Success); // Read Interrupt Flag Register1
 	bool reg52Result = (SPI0ReadPageRegByte(0x04, 0x52, &reg0x52) == kStatus_Success);  // Read Received CC and CACH
@@ -2241,6 +2235,12 @@ static SFR_TEST_FAR void hrc6000SfrRptSchedule(void)
 
 void hrc6000TimeslotInterruptHandler(void)
 {
+#if defined(ENABLE_YSF_PROBE)
+	if (ysfProbeIsrTimeslot())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
+	{
+		return;
+	}
+#endif
 #if defined(SFR_ENABLED)
 	sfrTestSlotTopCyc = DWT->CYCCNT;
 #endif
@@ -3026,6 +3026,12 @@ static inline void hrc6000RxInterruptHandler(void)
 
 void hrc6000TxInterruptHandler(void)
 {
+#if defined(ENABLE_YSF_PROBE)
+	if (ysfProbeIsrRfTx())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
+	{
+		return;
+	}
+#endif
 #if defined(SFR_ENABLED)
 	uint32_t sfrA0 = 0;
 	bool sfrStart = false;

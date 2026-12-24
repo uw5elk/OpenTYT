@@ -108,6 +108,7 @@ typedef struct
 	char rid[5];
 	uint32_t freqRx;
 	uint32_t startMs;
+	uint32_t lastDurMs;          /* скільки тривав останній запуск (показуємо в стані «чекає») */
 	volatile uint32_t lastEventMs;
 	/* прийом */
 	volatile uint16_t rhead, rtail;
@@ -684,6 +685,7 @@ static YSF_FAR void startRx(void)
 
 static YSF_FAR void restoreChip(bool fromRx)
 {
+	s.lastDurMs = nowMs() - s.startMs;
 	chipQuiet();
 	if (fromRx)
 	{
@@ -922,7 +924,7 @@ static YSF_FAR void hdrFill(volatile uint8_t *o, uint8_t sub, uint8_t res, uint8
 	o[54] = s.pa;
 	o[55] = (uint8_t)(s.rhead - s.rtail);
 	put32(&o[56], currentRadioDevice->currentRxFrequency);
-	put32(&o[60], (s.state != ST_IDLE) ? (nowMs() - s.startMs) : 0u);
+	put32(&o[60], (s.state != ST_IDLE) ? (nowMs() - s.startMs) : s.lastDurMs);
 }
 
 YSF_FAR int ysfProbeUsb(const volatile uint8_t *req, int reqLen, volatile uint8_t *out, int outMax)
