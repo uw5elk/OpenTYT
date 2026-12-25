@@ -1555,6 +1555,10 @@ void efirFinish(bool qso)
 		printNameRow(0, aRight, s_channel, false);
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
 		printHero((c->call[0] ? c->call : "?"), false);
+#if defined(YSF_VW_ENABLED)
+		// Є і DN, і VW -- режим виклику підписуємо завжди (його рішення, 2026-12-24)
+		snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
+#else
 		// Режим підписуємо лише тоді, коли його не чути (VW тощо): «DN» без VW нічого не каже (його рішення, 2026-12-24)
 		if (c->dt == YSF_DT_VD2)
 		{
@@ -1564,6 +1568,7 @@ void efirFinish(bool qso)
 		{
 			snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
 		}
+#endif
 #if defined(LC_DISTANCE)
 		if (c->posValid)
 		{

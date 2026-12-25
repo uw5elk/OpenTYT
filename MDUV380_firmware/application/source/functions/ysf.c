@@ -61,9 +61,29 @@ void ysfChannelSet(CodeplugChannel_t *ch, bool on)
 	}
 }
 
+#if defined(YSF_VW_ENABLED)
+/* VW: голос передачі -- біт 7 молодшого байта contact (DG-ID передачі 0..99 займає біти 0..6). Стара прошивка бачить
+ * такий байт як DG-ID > 99 і бере 0 -- канал там просто передає DN з DG-ID 0. */
+#define YSF_CH_VW_BIT 0x0080U
+#define YSF_CH_DG_TX_MASK 0x007FU
+#else
+#define YSF_CH_VW_BIT 0x0000U
+#define YSF_CH_DG_TX_MASK 0x00FFU
+#endif
+
+bool ysfChannelVw(const CodeplugChannel_t *ch)
+{
+	return ((ch != NULL) && ((ch->contact & YSF_CH_VW_BIT) != 0U));
+}
+
+void ysfChannelSetVw(CodeplugChannel_t *ch, bool vw)
+{
+	ch->contact = (uint16_t)(vw ? (ch->contact | YSF_CH_VW_BIT) : (ch->contact & (uint16_t)~YSF_CH_VW_BIT));
+}
+
 uint8_t ysfChannelDgTx(const CodeplugChannel_t *ch)
 {
-	uint8_t v = (uint8_t)(ch->contact & 0xFFU);
+	uint8_t v = (uint8_t)(ch->contact & YSF_CH_DG_TX_MASK);
 
 	return ((v <= YSF_DGID_MAX) ? v : 0U);
 }
@@ -77,7 +97,7 @@ uint8_t ysfChannelDgRx(const CodeplugChannel_t *ch)
 
 void ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg)
 {
-	ch->contact = (uint16_t)((ch->contact & 0xFF00U) | ((dg <= YSF_DGID_MAX) ? dg : 0U));
+	ch->contact = (uint16_t)((ch->contact & (0xFF00U | YSF_CH_VW_BIT)) | ((dg <= YSF_DGID_MAX) ? dg : 0U));
 }
 
 void ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg)

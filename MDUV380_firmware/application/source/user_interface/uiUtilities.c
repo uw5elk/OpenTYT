@@ -2644,6 +2644,11 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "RX%u", dgRx);
 			x = efirHeaderChip(x, buffer, THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
 		}
+#if defined(YSF_VW_ENABLED)
+		// Голос передачі: тепер, коли є обидва, підписуємо обидва (його рішення 2026-12-24: «будемо підписувати, коли
+		// буде реалізовано обидва режими»). Контуром -- це налаштування, а не стан.
+		x = efirHeaderChip(x, (ysfChannelVw(currentChannelData) ? "VW" : "DN"), THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
+#endif
 #if defined(PARROT_ENABLED)
 		if (parrotShowLabel())
 		{

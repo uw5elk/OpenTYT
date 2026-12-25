@@ -44,6 +44,8 @@ uint8_t     ysfChannelDgTx(const CodeplugChannel_t *ch);
 uint8_t     ysfChannelDgRx(const CodeplugChannel_t *ch);
 void        ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg);
 void        ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg);
+bool        ysfChannelVw(const CodeplugChannel_t *ch);         /* передача VW (повна швидкість), інакше DN; без YSF_VW_ENABLED -- завжди false */
+void        ysfChannelSetVw(CodeplugChannel_t *ch, bool vw);
 
 bool        ysfIsCurrent(void);         // поточний канал / VFO -- YSF
 const ysfCall_t *ysfRxCall(void);       // стан прийому (active == false -- тиша)

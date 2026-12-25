@@ -58,6 +58,7 @@
 #if defined(YSF_VW_ENABLED)
 #include "../imbe/imbe.h"          /* VW: повношвидкісний кодек (RadioFoundry, MIT/ISC) */
 #include "../imbe/imbe_frame.h"
+#include "../imbe/mbe_est.h"
 #endif
 
 #if !defined(ENABLE_RODATA_AFTER_CODEC_LD)
@@ -211,7 +212,17 @@ typedef struct
 	uint16_t framesMade;
 	volatile uint32_t txN, prodBytes, consBytes;
 	char     rid[5];
+#if defined(YSF_VW_ENABLED)
+	uint8_t  vw;                 /* ця передача -- VW (повна швидкість) */
+	uint8_t  vwFrame;            /* VW: 0 -- перший кадр (CSD3 + 2 голосових), 1 -- другий (FN 1), 2 -- решта */
+	union
+	{
+		uint8_t vch[5][7];       /* DN: 49 параметрів AMBE */
+		uint8_t vwq[5][11];      /* VW: 88 біт кадру повної швидкості */
+	};
+#else
 	uint8_t  vch[5][7];
+#endif
 } ysfModem_t;
 
 static ysfModem_t s;
@@ -1611,6 +1622,14 @@ static YSF_FAR void fichFor(ysfFich_t *fi, uint8_t fiType, uint8_t fn)
 	fi->ft = 6;
 	fi->dt = YSF_DT_VD2;
 	fi->dgid = s.dgTx;
+#if defined(YSF_VW_ENABLED)
+	if (s.vw)
+	{
+		/* VW: header і термінатор -- DT 3, FN 0, FT 0; кадри COMMS: 0/1 (CSD3), 1/1, далі 0/0 */
+		fi->dt = YSF_DT_VOICE_FR;
+		fi->ft = (uint8_t)(((fiType == YSF_FI_COMMS) && (s.vwFrame < 2u)) ? 1u : 0u);
+	}
+#endif
 }
 
 static YSF_FAR void destField(uint8_t d[10])
@@ -1698,6 +1717,97 @@ static YSF_FAR void makeCommsFrame(uint8_t f[YSF_FRAME_BYTES])
 	s.vchN = 0;
 }
 
+#if defined(YSF_VW_ENABLED)
+/* VW, передача: кодер повної швидкості в ambebuffer_encode (кодер AMBE на передачі VW не працює; перед прийомом
+ * codecInitInternalBuffers() поверне йому таблиці). */
+typedef struct
+{
+	imbe_state_t     es;
+	mbe_est_state_t  est;
+	mbe_params_t     p;
+	int32_t          buf[MBE_BUF_WORDS];
+	imbe_enc_mem_t   m;
+} vwEnc_t;
+_Static_assert(sizeof(vwEnc_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "vw encoder does not fit ambebuffer_encode");
+
+static inline vwEnc_t *vwe(void)
+{
+	return (vwEnc_t *)(void *)ambebuffer_encode;
+}
+
+static YSF_FAR void vwEncInit(void)
+{
+	vwEnc_t *e = vwe();
+
+	memset(e, 0, sizeof(*e));
+	e->m.s = &e->es;
+	e->m.est = (struct mbe_est_state *)&e->est;
+	e->m.p = &e->p;
+	e->m.buf = e->buf;
+	imbe_enc_init(&e->m);
+}
+
+static YSF_FAR void makeVwFrame(uint8_t f[YSF_FRAME_BYTES])
+{
+	ysfFich_t fi;
+	int first = (s.vwFrame == 0u) ? 3 : 0;
+
+	fichFor(&fi, YSF_FI_COMMS, (uint8_t)((s.vwFrame == 1u) ? 1u : 0u));
+	memset(&f[30], 0, YSF_FRAME_BYTES - 30);
+	ysfWriteSyncFich(f, &fi);
+	if (s.vwFrame == 0u)
+	{
+		uint8_t csd3[20];
+
+		memset(csd3, ' ', sizeof(csd3));
+		memcpy(&csd3[15], s.rid, 5);   /* чотири примітки -- пробіли, в кінці radio ID */
+		ysfWriteCsd3(f, csd3);
+	}
+	for (int n = first; n < 5; n++)
+	{
+		fec_imbe_put(&f[30 + (18 * n)], s.vwq[n - first]);
+	}
+	if (s.vwFrame < 2u)
+	{
+		s.vwFrame++;
+	}
+	s.vchN = 0;
+}
+
+/* Голос VW: два буфери мікрофона (20 мс) -> кадр повної швидкості; кадр COMMS -- коли набралось 5 (у першому 2) */
+static YSF_FAR void vwProduce(uint8_t f[YSF_FRAME_BYTES])
+{
+	uint8_t need = (s.vwFrame == 0u) ? 2u : 5u;
+
+	while ((s.vchN < need) && (s.ending == 0u) && (wavbuffer_count >= 2))
+	{
+		int16_t pcm[MBE_FRAME_LEN];
+
+		for (int h = 0; h < 2; h++)
+		{
+			soundRetrieveBuffer();
+			memcpy(&pcm[h * PCM_PER_BUF], (const void *)currentWaveBuffer, PCM_PER_BUF * 2u);
+		}
+		imbe_enc_frame(&vwe()->m, pcm, s.vwq[s.vchN]);
+		s.vchN++;
+	}
+	/* як у DN: кільце майже порожнє -- доповнити тишею; PTT відпущено -- доповнити лише початий кадр */
+	if ((s.vchN < need) && ((s.ending && (s.vchN > 0u)) || ((s.ending == 0u) && ((s.prodBytes - s.consBytes) < (uint32_t)(TX_HALF_BYTES * 2u)))))
+	{
+		while (s.vchN < need)
+		{
+			memcpy(s.vwq[s.vchN], imbe_silence, IMBE_BYTES);
+			s.vchN++;
+		}
+	}
+	if ((s.vchN == need) && ringHasRoom())
+	{
+		makeVwFrame(f);
+		pushFrame(f);
+	}
+}
+#endif
+
 static YSF_FAR void produce(void)
 {
 	uint8_t f[YSF_FRAME_BYTES];
@@ -1721,6 +1831,19 @@ static YSF_FAR void produce(void)
 		makeCsdFrame(f, YSF_FI_HEADER);
 		pushFrame(f);
 	}
+#if defined(YSF_VW_ENABLED)
+	if (s.vw)
+	{
+		vwProduce(f);
+		if (s.ending && (s.vchN == 0u) && ringHasRoom())
+		{
+			makeCsdFrame(f, YSF_FI_TERMINATOR);
+			pushFrame(f);
+			s.termMade = 1;
+		}
+		return;
+	}
+#endif
 #if defined(PARROT_ENABLED)
 	/* Parrot: голос -- з кільця «Переслухати», темп задає кільце передачі (кадр лише коли в ньому є місце) */
 	while ((pr.st == PR_TX) && (s.vchN < 5u) && (s.ending == 0u))
@@ -1811,6 +1934,27 @@ static YSF_FAR void startTx(void)
 	s.termMade = 0;
 	s.fn = 0;
 	s.vchN = 0;
+#if defined(YSF_VW_ENABLED)
+	/* VW -- лише голос з мікрофона: Parrot повторює кадри AMBE з «Переслухати», команди WIRES-X -- кадри даних */
+	s.vw = (uint8_t)(ysfChannelVw(currentChannelData) ? 1u : 0u);
+	s.vwFrame = 0;
+#if defined(PARROT_ENABLED)
+	if (pr.st == PR_TX)
+	{
+		s.vw = 0;
+	}
+#endif
+#if defined(WIRESX_ENABLED)
+	if (wx.st == YSF_WX_SENDING)
+	{
+		s.vw = 0;
+	}
+#endif
+	if (s.vw)
+	{
+		vwEncInit();
+	}
+#endif
 	produce();
 
 	trxConfigurePA_DAC_ForFrequencyBand();

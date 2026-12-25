@@ -635,6 +635,14 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_RXGROUP:
 						leftSide = currentLanguage->tg_list;
+#if defined(YSF_VW_ENABLED)
+						if (CH_IS_YSF(&tmpChannel))
+						{
+							leftSide = currentLanguage->voice_prompt_level_1;   // YSF: «Голос» / «Voice» на місці списку TG -- голос передачі (прийом розпізнає обидва сам)
+							rightSideConst = (ysfChannelVw(&tmpChannel) ? "VW" : "DN");
+						}
+						else
+#endif
 						if (CH_IS_DMR(&tmpChannel))
 						{
 							if (tmpChannel.rxGroupList == 0)
@@ -1598,6 +1606,13 @@ static void handleEvent(uiEvent_t *ev)
 					codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_ALL_SKIP, 1);// set Channel All Skip bit (was Lone Worker)
 					break;
 				case CH_DETAILS_RXGROUP:
+#if defined(YSF_VW_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetVw(&tmpChannel, (ysfChannelVw(&tmpChannel) == false));   // DN <-> VW
+					}
+					else
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = SAFE_MIN((tmpChannel.rxGroupList + 1), CODEPLUG_RX_GROUPLIST_MAX);
@@ -1884,6 +1899,13 @@ static void handleEvent(uiEvent_t *ev)
 					codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_ALL_SKIP, 0);// clear Channel All Skip Bit (was Lone Worker bit)
 					break;
 				case CH_DETAILS_RXGROUP:
+#if defined(YSF_VW_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetVw(&tmpChannel, (ysfChannelVw(&tmpChannel) == false));   // DN <-> VW
+					}
+					else
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = tmpChannel.rxGroupList;

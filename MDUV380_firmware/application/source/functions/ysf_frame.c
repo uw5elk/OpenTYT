@@ -184,6 +184,16 @@ YSF_FAR void ysfWriteCsd(uint8_t frame[YSF_FRAME_BYTES], const uint8_t csd1[20],
 	}
 }
 
+/* VW, перший кадр після header: CSD3 одним шматком на символах 0..179 корисного навантаження, далі 36 нульових символів
+ * (до голосових кадрів 3 і 4). Кодування -- як у CSD header (20 байт, CRC, згортковий код, перемежування 9 стовпців). */
+YSF_FAR void ysfWriteCsd3(uint8_t frame[YSF_FRAME_BYTES], const uint8_t csd3[20])
+{
+	uint8_t *payload = &frame[30];
+
+	memset(payload, 0, 3 * 18);
+	dataChannel(csd3, 20, payload, 9);   /* 45 байт = 180 символів */
+}
+
 YSF_FAR void ysfWriteDch(uint8_t frame[YSF_FRAME_BYTES], const uint8_t dch10[10])
 {
 	uint8_t chan[25];

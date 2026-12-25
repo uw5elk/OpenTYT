@@ -61,6 +61,8 @@ void ysfWriteCsd(uint8_t frame[YSF_FRAME_BYTES], const uint8_t csd1[20], const u
 
 /* DN: DCH (10 байт) у всіх 5 блоках. */
 void ysfWriteDch(uint8_t frame[YSF_FRAME_BYTES], const uint8_t dch10[10]);
+/* VW: CSD3 (примітки, 20 байт) у першому кадрі COMMS після header (FN 0, FT 1) -- символи 0..179, далі нулі до голосу 3 */
+void ysfWriteCsd3(uint8_t frame[YSF_FRAME_BYTES], const uint8_t csd3[20]);
 
 /* DN: VCH блоку block (0..4) з 49 параметрів AMBE+2 (біт 0 = старший біт params[0]; 7 байт, останні 7 біт -- 0). */
 void ysfWriteVch(uint8_t frame[YSF_FRAME_BYTES], int block, const uint8_t params49[7]);
