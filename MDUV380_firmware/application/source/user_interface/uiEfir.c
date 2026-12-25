@@ -21,6 +21,7 @@
  * «Подвійний прийом» = Dual Watch -- дві картки (efirDwCard); шапки «Подвійного прийому» і спектра -- у uiUtilities.c.
  */
 #include "user_interface/uiEfir.h"
+#include "user_interface/efirFont.h"
 
 #if defined(EFIR_ENABLED)
 bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
@@ -72,11 +73,13 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #define EFIR_ZONE_LEN     32   // рядок зони стокового коду (назва, «Ch:N», список роумінгу)
 #define EFIR_TAIL_LEN     40
 // Кільце TOT на передачі: велике, щоб число не тулилось до кола (його вибір, 2026-12-23)
-#define EFIR_RING_CX      137
-#define EFIR_RING_CY      54
-#define EFIR_RING_R       22
+/* Кільце TOT на передачі: під рядком A, праворуч від героя (його прохання 2026-12-25: нічого не обрізається; 16 знаків
+ * 8x16 поруч із ним влазять). */
+#define EFIR_RING_R       15
+#define EFIR_RING_CX      (DISPLAY_SIZE_X - 1 - EFIR_RING_R)
+#define EFIR_RING_CY      (heroBandY() + EFIR_RING_R - 1)
 #define EFIR_RING_T       3
-#define EFIR_HERO_TX_W    (EFIR_RING_CX - EFIR_RING_R - 2)                    // герой на передачі -- до кільця
+#define EFIR_HERO_TX_W    (EFIR_RING_CX - EFIR_RING_R - 1)                    // герой на передачі -- до кільця
 
 static bool         s_active;
 static bool         s_inFull;
@@ -275,19 +278,6 @@ bool efirCaptureText(const char *text)
 
 // ---------------------------------------------------------------- допоміжне
 
-static bool isAsciiOnly(const char *s)
-{
-	while (*s)
-	{
-		if ((uint8_t)*s >= 0x80)
-		{
-			return false;
-		}
-		s++;
-	}
-	return true;
-}
-
 static void fmtFreq(char *buf, size_t len, uint32_t freq, int decimals)
 {
 	uint32_t mhz = freq / 100000U;
@@ -383,24 +373,180 @@ static void printLeft(int16_t x0, int16_t x1, int16_t y, const char *str, ucFont
 	displayPrintCore(x0, y, buf, font, TEXT_ALIGN_LEFT, inverted);
 }
 
-// Великий рядок: 16x32, якщо латиниця і до 10 знаків, інакше 8x16 посередині тієї самої смуги
-static void printHero(const char *str, bool frame)
+// ---------------------------------------------------------------- шрифти середнього розміру (efirFont.c)
+
+/* Розкладка середини екрана (його прохання 2026-12-25: назва каналу й TG/DG-ID гармонійніші за розміром).
+ * 1 (A): назва 12x24, герой 12x24; 2 (B): назва 10x20, герой 14x28. Між рядком A (y=20) і рядком інфо (y=68) -- 48 px. */
+uint8_t efirLayout = 2;
+
+static efirFontId_t nameFont(void)
+{
+	return ((efirLayout == 1) ? EFIR_FONT_24 : EFIR_FONT_20);
+}
+
+static efirFontId_t heroFont(void)
+{
+	return ((efirLayout == 1) ? EFIR_FONT_24 : EFIR_FONT_28);
+}
+
+static int16_t nameH(void)
+{
+	return efirFonts[nameFont()].h;
+}
+
+static int16_t heroBandY(void)
+{
+	return (int16_t)(EFIR_Y_A + nameH());
+}
+
+static int16_t heroBandH(void)
+{
+	return (int16_t)(EFIR_Y_INFO - heroBandY());
+}
+
+bool efirFontCanDraw(const char *s)
+{
+	const uint8_t *idx = efirFontGlyphIndex();
+
+	while (*s)
+	{
+		if (idx[(uint8_t)*s++] == 0xFF)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// Гліфи без заливки смуги; pixInv -- кольором фону (текст на залитій фішці чи смузі)
+static int16_t efirFontDraw(int16_t x, int16_t x1, int16_t y, const char *s, efirFontId_t f, bool pixInv)
+{
+	const efirFont_t *ft = &efirFonts[f];
+	const uint8_t *idx = efirFontGlyphIndex();
+
+	while (*s && ((x + ft->w) <= x1))
+	{
+		uint8_t g = idx[(uint8_t)*s++];
+
+		if (g != 0xFF)
+		{
+			const uint16_t *r = &ft->rows[(uint32_t)g * ft->h];
+
+			for (int16_t yy = 0; yy < ft->h; yy++)
+			{
+				uint16_t v = r[yy];
+				int16_t xx = 0;
+
+				while (v)
+				{
+					if (v & 0x8000)
+					{
+						int16_t run = 0;
+
+						while (v & 0x8000)
+						{
+							run++;
+							v = (uint16_t)(v << 1);
+						}
+						displayFillRect((int16_t)(x + xx), (int16_t)(y + yy), run, 1, pixInv);   // false -- колір тексту, true -- колір фону
+						xx = (int16_t)(xx + run);
+					}
+					else
+					{
+						v = (uint16_t)(v << 1);
+						xx++;
+					}
+				}
+			}
+		}
+		x = (int16_t)(x + ft->w);
+	}
+	return x;
+}
+
+int16_t efirFontPrint(int16_t x, int16_t x1, int16_t y, const char *s, efirFontId_t f, bool inverted)
+{
+	if (inverted)
+	{
+		displayFillRect(x, y, (x1 - x), efirFonts[f].h, false);
+	}
+	return efirFontDraw(x, x1, y, s, f, inverted);
+}
+
+// Рядок у смузі [y, y+h): найбільший шрифт від `f` донизу, яким рядок влазить цілим у [x0, x1); інакше -- 8x16 посередині
+// смуги (обрізаний, якщо й так не влазить). Кирилиця, якої нема в шрифті, -- теж 8x16.
+static void printFit(int16_t x0, int16_t x1, int16_t y, int16_t h, const char *str, efirFontId_t f, bool inverted)
 {
 	int len = (int)strlen(str);
-	int16_t w = ((s_txSecs >= 0) ? EFIR_HERO_TX_W : DISPLAY_SIZE_X);   // на передачі праворуч -- кільце TOT
+	bool ok = efirFontCanDraw(str);
 
-	if ((len > 0) && (len <= (w / 16)) && isAsciiOnly(str))
+	for (int k = (int)f; ok && (k >= 0); k--)
 	{
-		printLeft(0, w, EFIR_Y_HERO, str, FONT_SIZE_4, 16, FONT_SIZE_4_HEIGHT, false);
+		const efirFont_t *ft = &efirFonts[k];
+
+		if (((len * ft->w) <= (x1 - x0)) && (ft->h <= h))
+		{
+			if (inverted)
+			{
+				displayFillRect(x0, y, (x1 - x0), h, false);
+			}
+			efirFontDraw(x0, x1, (int16_t)(y + ((h - ft->h) / 2)), str, (efirFontId_t)k, inverted);
+			return;
+		}
+	}
+	if (inverted)
+	{
+		displayFillRect(x0, y, (x1 - x0), h, false);   // уся смуга; printLeft заливає лише свої 16 px
+	}
+	printLeft(x0, x1, (int16_t)(y + ((h - FONT_SIZE_3_HEIGHT) / 2)), str, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, inverted);
+}
+
+// Рядок A (назва каналу, група, позивний VFO): шрифт назви, від x0 до x1
+static void printNameRow(int16_t x0, int16_t x1, const char *str, bool inverted)
+{
+	printFit(x0, x1, EFIR_Y_A, nameH(), str, nameFont(), inverted);
+}
+
+// Фішка висотою рядка A (номер каналу, літера VFO) з лівим краєм x; повертає x правого краю + 2. Цифри -- шрифтом назви;
+// номер із 3 цифр -- 8x16, з 4 (усі канали, до 1024) -- 6x8: поруч лишається місце на назву 16 знаків 8x16.
+static int16_t nameChip(int16_t x, const char *t, bool filled)
+{
+	efirFontId_t f = nameFont();
+	int16_t h = nameH();
+	size_t n = strlen(t);
+	int16_t cw = ((n <= 2U) ? efirFonts[f].w : ((n == 3U) ? 8 : 6));
+	int16_t w = (int16_t)((n * cw) + 4);
+
+	if (filled)
+	{
+		displayFillRoundRect(x, EFIR_Y_A, w, h, 3, true);
 	}
 	else
 	{
-		printLeft(0, w, EFIR_Y_HERO_SMALL, str, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		displayDrawRoundRect(x, EFIR_Y_A, w, h, 3, true);
 	}
+	if (n <= 2U)
+	{
+		efirFontDraw((int16_t)(x + 2), (int16_t)(x + w), EFIR_Y_A, t, f, filled);
+	}
+	else
+	{
+		displayPrintCore((int16_t)(x + 2), (int16_t)(EFIR_Y_A + ((h - ((n == 3U) ? FONT_SIZE_3_HEIGHT : FONT_SIZE_1_HEIGHT)) / 2)), t,
+				((n == 3U) ? FONT_SIZE_3 : FONT_SIZE_1), TEXT_ALIGN_LEFT, filled);
+	}
+	return (int16_t)(x + w + 2);   // з однією цифрою назва 16 знаків 9x18 ще влазить (16 + 144 = 160)
+}
+
+// Герой: шрифт героя (менший, якщо не влазить); на передачі праворуч -- кільце TOT
+static void printHero(const char *str, bool frame)
+{
+	int16_t w = ((s_txSecs >= 0) ? EFIR_HERO_TX_W : DISPLAY_SIZE_X);
+
+	printFit(0, w, heroBandY(), heroBandH(), str, heroFont(), false);
 
 	if (frame)
 	{
-		displayDrawRect(0, EFIR_Y_HERO, w, FONT_SIZE_4_HEIGHT, true);
+		displayDrawRect(0, heroBandY(), w, heroBandH(), true);
 	}
 }
 
@@ -573,7 +719,7 @@ static void drawTxRing(void)
 	snprintf(buf, sizeof(buf), "%d", s_txSecs);
 	len = (int)strlen(buf);
 	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);   // цифри світлі (кольором тексту): червоні на темному погано читались
-	if (len <= 3)
+	if (len <= 2)
 	{
 		displayPrintCore((int16_t)(EFIR_RING_CX - ((len * 8) / 2) + 1), (EFIR_RING_CY - 7), buf, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
 	}
@@ -1304,7 +1450,7 @@ void efirFinish(bool qso)
 	displayFillRect(0, EFIR_Y_A, DISPLAY_SIZE_X, (DISPLAY_SIZE_Y - EFIR_Y_A), true);
 
 	aRight = DISPLAY_SIZE_X;
-	if ((s_txSecs >= 0) && ((EFIR_RING_CY - EFIR_RING_R) < (EFIR_Y_A + FONT_SIZE_3_HEIGHT - 1)))
+	if ((s_txSecs >= 0) && ((EFIR_RING_CY - EFIR_RING_R) < (EFIR_Y_A + nameH() - 1)))
 	{
 		aRight = (int16_t)(EFIR_RING_CX - EFIR_RING_R - 2);   // велике кільце заходить на рядок A
 	}
@@ -1321,7 +1467,7 @@ void efirFinish(bool qso)
 		uint8_t dgTx = ysfChannelDgTx(currentChannelData);
 
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-		printLeft(0, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		printNameRow(0, aRight, s_channel, false);
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
 		printHero((c->call[0] ? c->call : "?"), false);
 		// Режим підписуємо лише тоді, коли його не чути (VW тощо): «DN» без VW нічого не каже (його рішення, 2026-12-24)
@@ -1346,7 +1492,7 @@ void efirFinish(bool qso)
 
 		// Рядок A: група (інверсно, якщо TG/TS/CC не наші) або «Приватний виклик»
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
-		printLeft(0, aRight, EFIR_Y_A, (pc ? currentLanguage->private_call : s_contact), FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (pc || s_contactInv));
+		printNameRow(0, aRight, (pc ? currentLanguage->private_call : s_contact), (pc || s_contactInv));
 
 		splitCallsign(((pc || (s_text[0] == 0)) ? LinkHead->contact : s_text), hero, rest);
 
@@ -1399,9 +1545,16 @@ void efirFinish(bool qso)
 		{
 			char letter[2] = { (char)('A' + nonVolatileSettings.currentVFONumber), 0 };
 
+			int16_t vx;
+
 			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-			displayFillRoundRect(0, EFIR_Y_A, 13, FONT_SIZE_3_HEIGHT, 3, true);
-			displayPrintCore(3, EFIR_Y_A, letter, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+			if (s_vfo.kind != EFIR_VFO_PLAIN)
+			{
+				// ввід частоти, межі скану, скан VFO: свої рядки 8x16 і великі цифри -- як були
+				displayFillRoundRect(0, EFIR_Y_A, 13, FONT_SIZE_3_HEIGHT, 3, true);
+				displayPrintCore(3, EFIR_Y_A, letter, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+			}
+			vx = ((s_vfo.kind != EFIR_VFO_PLAIN) ? 18 : nameChip(0, letter, true));
 			if (s_vfo.kind != EFIR_VFO_PLAIN)
 			{
 				drawVfoExtra(rx, tx);   // ввід частоти, межі скану, скан VFO: свій вміст рядків A..інфо
@@ -1416,7 +1569,7 @@ void efirFinish(bool qso)
 					a = "YSF";
 				}
 #endif
-				printLeft(18, aRight, EFIR_Y_A, a, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+				printNameRow(vx, aRight, a, false);
 			}
 		}
 		else
@@ -1432,13 +1585,12 @@ void efirFinish(bool qso)
 				if (num[0])
 				{
 					bool skip = (num[0] == '^');   // канал пропускається скануванням -- фішка контуром
-					const char *n = (skip ? (num + 1) : num);
-					int16_t w = (int16_t)((strlen(n) * 8) + 3);
 
-					ax = (int16_t)(textChip(w, EFIR_Y_A, THEME_ITEM_FG_CHANNEL_NAME, n, (skip == false)) + w + 3);
+					displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+					ax = nameChip(0, (skip ? (num + 1) : num), (skip == false));
 				}
 				displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-				printLeft(ax, aRight, EFIR_Y_A, s_channel, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, s_channelInv);
+				printNameRow(ax, aRight, s_channel, s_channelInv);
 			}
 		}
 
