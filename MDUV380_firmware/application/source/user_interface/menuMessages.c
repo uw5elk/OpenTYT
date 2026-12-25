@@ -28,6 +28,7 @@
  *
  * LEGAL: encrypted traffic is illegal on amateur bands in most jurisdictions. PMR/commercial.
  */
+#include "user_interface/uiKeyHints.h"   /* 2026-12-26: підказки клавіш значками (ENABLE_KEY_HINTS) */
 #include "user_interface/uiGlobals.h"
 #include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
@@ -1006,7 +1007,11 @@ static void confirmUpdate(void)
 			displayPrintCentered(72, line, FONT_SIZE_1);
 		}
 	}
+#if defined(KEY_HINTS)
+	uiKeyHintsChoice(CHOICE_YESNO, KH_BAR_LINE_Y, KH_BAR_Y);
+#else
 	displayPrintCentered(112, MSGS_HINT_YES_NO, FONT_SIZE_1);
+#endif
 	displayRender();
 }
 
@@ -1325,8 +1330,25 @@ static void composeUpdate(void)
 		displayPrintCore(0, 96, cnt, FONT_SIZE_1, TEXT_ALIGN_RIGHT, false);
 	}
 	/* ui7: D -- шпаргалка розкладки; U -- шаблон (якщо є); L (валкодер проти) -- стерти. */
+#if defined(KEY_HINTS)
+	/* 2026-12-26: підказки значками: зелена -> кому, червона -> відміна, ▲ -> шаблон (якщо є), ▼ -> розкладка, ◄ -> стерти */
+	{
+		int16_t x = 2;
+
+		uiKeyHintLine(KH_BAR_LINE_Y);
+		x = uiKeyHint(x, KH_BAR_Y, KH_K_GREEN, KH_A_PERSON);
+		x = uiKeyHint(x, KH_BAR_Y, KH_K_RED, KH_A_NO);
+		if (dmrSmsPresetCount() > 0)
+		{
+			x = uiKeyHint(x, KH_BAR_Y, KH_K_UP, KH_A_TEMPLATE);
+		}
+		x = uiKeyHint(x, KH_BAR_Y, KH_K_DOWN, KH_A_KEYS);
+		(void)uiKeyHint(x, KH_BAR_Y, KH_K_LEFT, KH_A_DEL);
+	}
+#else
 	displayPrintCentered(106, (dmrSmsPresetCount() > 0) ? MSGS_HINT_PRESET_LAYOUT : MSGS_HINT_LAYOUT_DEL, FONT_SIZE_1);
 	displayPrintCentered(116, MSGS_HINT_TO_CANCEL, FONT_SIZE_1);
+#endif
 	displayRender();
 }
 
@@ -1465,7 +1487,13 @@ static void recipientUpdate(void)
 	displayPrintCentered(82,  MSGS_HINT_ID, FONT_SIZE_1);
 	displayPrintCentered(92,  MSGS_HINT_GRP_PRIV, FONT_SIZE_1);
 	displayPrintCentered(102, MSGS_HINT_CONTACTS, FONT_SIZE_1);
+#if defined(KEY_HINTS)
+	uiKeyHintLine(KH_BAR_LINE_Y);
+	(void)uiKeyHint(4, KH_BAR_Y, KH_K_GREEN, KH_A_SEND);
+	(void)uiKeyHint((int16_t)(DISPLAY_SIZE_X - 4 - uiKeyHintWidth(KH_K_RED, KH_A_BACK)), KH_BAR_Y, KH_K_RED, KH_A_BACK);
+#else
 	displayPrintCentered(112, MSGS_HINT_SEND_BACK, FONT_SIZE_1);
+#endif
 	displayRender();
 }
 

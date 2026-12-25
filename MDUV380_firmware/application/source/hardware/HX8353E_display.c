@@ -27,6 +27,7 @@
  *
  */
 
+#include "user_interface/uiKeyHints.h"   /* 2026-12-26: підказки клавіш значками (ENABLE_KEY_HINTS) */
 #include <hardware/HX8353E.h>
 #include <stdlib.h>
 //vk3kyy #include "io/display.h"
@@ -1208,6 +1209,22 @@ void displayDrawChoice(ucChoice_t choice, bool clearRegion)
 	{
 		return;
 	}
+
+#if defined(KEY_HINTS)
+	/* 2026-12-26: замість слів «ТАК / НІ», «OK», «Закрити» -- значки клавіш (зелена -> галочка, червона -> хрестик), як на екранах WIRES-X */
+	(void)lText;
+	(void)rText;
+	(void)choices;
+	uiKeyHintsChoice((int)choice, KH_BAR_LINE_Y, KH_BAR_Y);
+	if (choice == CHOICES_OKARROWS)
+	{
+		displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+		displayFillTriangle(ucTriangleArrows[0][0], ucTriangleArrows[0][1], ucTriangleArrows[0][2], ucTriangleArrows[0][3], ucTriangleArrows[0][4], ucTriangleArrows[0][5], true);
+		displayFillTriangle(ucTriangleArrows[1][0], ucTriangleArrows[1][1], ucTriangleArrows[1][2], ucTriangleArrows[1][3], ucTriangleArrows[1][4], ucTriangleArrows[1][5], true);
+		displayThemeResetToDefault();
+	}
+	return;
+#endif
 
 	lText = choices[choice].lText;
 	rText = choices[choice].rText;
