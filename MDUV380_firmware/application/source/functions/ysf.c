@@ -125,9 +125,21 @@ void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
 	if (s_call.active == false)
 	{
 		s_call.startMs = ticksGetMillis();
+		s_call.posValid = false;   /* позиція -- лише з цього виклику */
 	}
 	s_call.active = true;
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   // екран «Ефір» перемалює рядки абонента
+}
+
+void ysfRxSetPos(float lat, float lon)
+{
+	if (s_call.active && ((s_call.posValid == false) || (s_call.lat != lat) || (s_call.lon != lon)))
+	{
+		s_call.lat = lat;
+		s_call.lon = lon;
+		s_call.posValid = true;
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	}
 }
 
 void ysfRxEndCall(void)

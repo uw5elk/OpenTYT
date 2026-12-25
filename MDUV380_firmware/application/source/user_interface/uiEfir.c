@@ -50,6 +50,9 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "functions/ysf_modem.h"
 #include "user_interface/languages/ysf_ua.h"
 #endif
+#if defined(ENABLE_LC_DISTANCE)
+#include "functions/lc_distance.h"   // YSF: відстань до абонента
+#endif
 
 #define EFIR_Y_A          20
 #define EFIR_Y_HERO       36
@@ -1090,6 +1093,50 @@ static void drawState(void)
 	displayThemeResetToDefault();
 }
 
+#if defined(YSF_ENABLED) && defined(LC_DISTANCE)
+/* YSF: відстань і стрілка до абонента в правій частині рядка інфо (позиція -- з даних виклику DN, своя -- з налаштувань або GPS).
+ * Ті самі правила, що в DMR (lcDistLabel): нема своєї позиції чи чужа непридатна -- нічого; ближче за поріг -- без стрілки. */
+static bool ysfDrawDistance(const ysfCall_t *c, int16_t infoEnd)
+{
+	char label[LC_DIST_LABEL_SIZE];
+	uint16_t bearing = 0;
+	bool known = false;
+
+	if ((c->posValid == false) ||
+			(lcDistLabel(label, sizeof(label), settingsLocationIsValid(), settingsLocationGetLatitude(), settingsLocationGetLongitude(),
+					(double)c->lat, (double)c->lon, &bearing, &known) == false))
+	{
+		return false;
+	}
+
+	int16_t x1 = (int16_t)(DISPLAY_SIZE_X - (known ? (LC_ARROW_CELL + LC_ARROW_GAP) : 0));
+	int16_t x0 = (int16_t)(x1 - (int16_t)(strlen(label) * 8));
+
+	if (x0 < (infoEnd + 8))
+	{
+		return false;   /* не вміщається поруч із DG-ID */
+	}
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
+	displayPrintCore(x0, EFIR_Y_INFO, label, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+	if (known)
+	{
+		lcDistArrow_t a;
+		lcDistSpan_t tail = { .x0 = x0, .x1 = x1, .y = EFIR_Y_INFO, .h = FONT_SIZE_3_HEIGHT };
+		lcDistSpan_t above = { .x0 = 0, .x1 = 0, .y = 0, .h = 0 };
+
+		lcDistArrowAfter(&a, &tail, &above, DISPLAY_SIZE_X, bearing);
+		displayFillTriangle(a.g.tx, a.g.ty, a.g.lx, a.g.ly, a.g.nx, a.g.ny, true);
+		displayFillTriangle(a.g.tx, a.g.ty, a.g.rx, a.g.ry, a.g.nx, a.g.ny, true);
+		displayDrawLine(a.g.tx, a.g.ty, a.g.lx, a.g.ly, true);
+		displayDrawLine(a.g.lx, a.g.ly, a.g.nx, a.g.ny, true);
+		displayDrawLine(a.g.nx, a.g.ny, a.g.rx, a.g.ry, true);
+		displayDrawLine(a.g.rx, a.g.ry, a.g.tx, a.g.ty, true);
+	}
+	displayThemeResetToDefault();
+	return true;
+}
+#endif
+
 static void drawSmeter(void)
 {
 	char buf[8];
@@ -1501,6 +1548,15 @@ void efirFinish(bool qso)
 			snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
 		}
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+#if defined(LC_DISTANCE)
+		if (ysfDrawDistance(c, (int16_t)(strlen(info) * 8)))
+		{
+			/* відстань праворуч: інверсія DG-ID -- лише під своїм текстом */
+			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+			printLeft(0, (int16_t)((strlen(info) * 8) + ((c->dgid != dgTx) ? 2 : 0)), EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
+			goto lower;
+		}
+#endif
 		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
 		goto lower;
 	}

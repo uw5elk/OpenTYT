@@ -33,9 +33,12 @@ typedef struct
 	uint8_t  dt;                        // YSF_DT_*
 	bool     lateEntry;                 // заголовок пропущено, позивний -- з DCH
 	uint32_t startMs;
+	bool     posValid;                  // у цьому виклику прийнято позицію абонента (дані DN з GPS)
+	float    lat, lon;                  // градуси, північ / схід -- плюс
 } ysfCall_t;
 
 bool        ysfChannelIs(const CodeplugChannel_t *ch);
+void        ysfRxSetPos(float lat, float lon);   // позиція абонента з даних виклику DN
 void        ysfChannelSet(CodeplugChannel_t *ch, bool on);
 uint8_t     ysfChannelDgTx(const CodeplugChannel_t *ch);
 uint8_t     ysfChannelDgRx(const CodeplugChannel_t *ch);
