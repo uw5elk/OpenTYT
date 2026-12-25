@@ -202,7 +202,7 @@ static WXU_FAR void card(void)
 		displayPrintCore(23, 21, (w.link == WX_ST_BUSY) ? "\xC2""\xF3""\xE7""\xEE""\xEB"" \xE7""\xE0""\xE9""\xED""\xFF""\xF2""\xE8""\xE9" : "\xCD""\xE5"" \xE2"" \xEA""\xB3""\xEC""\xED""\xE0""\xF2""\xB3", FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
 	}
 
-	if (w.have && w.node[0])
+	if (w.have && w.node[0] && (w.req != RQ_DX))   /* під час запиту -- лише «Запит до вузла»: значок антени 24 px зайняв би й цей рядок */
 	{
 		iconTheme(IC(s_node), 3, 40, THEME_ITEM_FG_ZONE_NAME);
 		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
