@@ -64,10 +64,12 @@
 #define R_FM_AUDIO  0x36
 #define R_FM_RXDEV  0x3E   /* коефіцієнт девіації прийому FM: масштаб того, що чує демодулятор FM (і копія) */
 /* АРП копії: насичення (|відлік| >= AGC_CLIP) спотворює крайні рівні C4FM -- на стенді з записом етапу 0 саме воно
- * дає E ~80-120 і M ~18 % без жодного шуму. Половина з >= AGC_HITS таких відліків -- коефіцієнт на крок менше;
- * AGC_QUIET половин підряд з піком < AGC_LOW -- на крок назад, але не вище збереженого. */
+ * дає E ~80-120 і M ~18 % без жодного шуму. Коефіцієнт 0x3E діє навпаки до назви: на ysf1-fix14 крок униз (8 -> 2)
+ * підняв насичення до 69-87 % відліків (S694/S873 на рації, 25.12), отже більший коефіцієнт -- тихіша копія.
+ * Половина з >= AGC_HITS таких відліків -- коефіцієнт на крок більше (до AGC_G_MAX); AGC_QUIET половин підряд
+ * з піком < AGC_LOW -- на крок назад, але не нижче збереженого. */
 #define AGC_G_DEF   0x08u
-#define AGC_G_MIN   0x02u
+#define AGC_G_MAX   0x20u
 #define AGC_CLIP    32000
 #define AGC_HITS    2u
 #define AGC_LOW     12000
@@ -1010,18 +1012,18 @@ static YSF_FAR void agcHalf(uint32_t hits, int32_t peak)
 	if (hits >= AGC_HITS)
 	{
 		s.agcQuiet = 0;
-		if (s.g3e > AGC_G_MIN)
+		if (s.g3e < AGC_G_MAX)
 		{
-			s.g3e--;
+			s.g3e++;
 			wr(PAGE_SYS, R_FM_RXDEV, s.g3e);
 		}
 	}
-	else if ((peak < AGC_LOW) && (s.g3e < s.s3e))
+	else if ((peak < AGC_LOW) && (s.g3e > s.s3e))
 	{
 		if (++s.agcQuiet >= AGC_QUIET)
 		{
 			s.agcQuiet = 0;
-			s.g3e++;
+			s.g3e--;
 			wr(PAGE_SYS, R_FM_RXDEV, s.g3e);
 		}
 	}
