@@ -31,6 +31,7 @@ uint8_t ysfModemWxState(void);
 const wxReply_t *ysfModemWxReply(void);   // відповідь при YSF_WX_DONE (інакше NULL); скопіювати одразу -- буфер прийому
 uint16_t ysfModemWxFrames(void);          // кадрів відповіді вже прийнято (для довгого списку)
 void ysfModemWxCancel(void);              // скасувати очікування (передачу, що йде, доробить)
+wxReply_t *ysfModemWxBuf(void);           // буфер розібраної відповіді: екран тримає в ньому список кімнат (і обране / останні); NULL -- прийом перезапущено або йде збирання
 #endif
 #if defined(YSF_DIAG)
 bool ysfModemDiagText(char *buf, int len);   // лічильники звуку прийому за останній виклик (діагностична збірка)

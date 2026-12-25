@@ -2,9 +2,12 @@
  * uiWiresX.c -- екран WIRES-X (ENABLE_WIRESX): керування вузлом (хотспот з YSFGateway або вузол ретранслятора Yaesu) з рації.
  * Відкривається довгим 0 на каналі / VFO YSF. Угорі картка стану вузла (кімната, номер, кількість станцій), під нею 6 плиток:
  * список, пошук, номер кімнати, обране, останні, від'єднатися. Назва вибраної плитки -- у смузі заголовка (погоджено 25.12).
- * У цій збірці працюють: статус вузла (запит при відкритті), номер кімнати (5 цифр, зелена -- підключитися), від'єднатися.
- * Список, пошук, обране й останні -- наступна збірка (протокол уже є: ysf_wiresx.c).
- * Клавіші: ▲▼ / валкодер -- плитка, зелена -- дія, червона -- назад; на екрані номера -- цифри, червона стирає.
+ * Працюють усі плитки: статус вузла (запит при відкритті, * -- ще раз), список кімнат вузла (сторінками по 20), пошук за назвою
+ * (латинські літери з клавіатури), номер кімнати (5 цифр), обране (до 10, * у списку додає / прибирає, зберігається після вимкнення),
+ * останні (5 кімнат, куди підключався), від'єднатися. Обране й останні -- functions/wiresx_rooms.c (custom data 24).
+ * Список тримається в буфері відповіді модема (ysfModemWxBuf), власної пам'яті екран на нього не бере.
+ * Клавіші: ▲▼ / валкодер -- плитка або рядок, зелена -- дія / підключитися, червона -- назад; на екрані номера -- цифри,
+ * на екрані пошуку -- літери (як у назві контакту), червона стирає.
  * Рядки -- cp1251 escape-послідовностями (джерело з українським текстом -- tools/uiWiresX.tpl, перетворює tools/wiresx_strings.py).
  */
 #include "user_interface/menuSystem.h"
@@ -17,6 +20,8 @@
 #include "user_interface/wiresx_icons.h"
 #include "functions/ysf.h"
 #include "functions/ysf_modem.h"
+#include "functions/wiresx_rooms.h"
+#include "io/keyboard.h"
 #include "functions/sound.h"
 #include "functions/ticks.h"
 #include <string.h>
@@ -27,10 +32,15 @@
 #define WXU_FAR __attribute__((section(".sfr_test_text")))   /* код екрана -- після кодека: вікно до кодека майже повне */
 #define IC(n) wxIc_##n, WXIC_##n##_W, WXIC_##n##_H
 
-enum { V_TILES = 0, V_NUMBER, V_WAIT };
-enum { RQ_NONE = 0, RQ_DX, RQ_CONN, RQ_DISC };
+enum { V_TILES = 0, V_NUMBER, V_WAIT, V_LIST, V_SEARCH };
+enum { RQ_NONE = 0, RQ_DX, RQ_CONN, RQ_DISC, RQ_LIST };
 enum { T_LIST = 0, T_SEARCH, T_NUMBER, T_FAV, T_RECENT, T_UNLINK, T_COUNT };
-enum { ER_NONE = 0, ER_NOANSWER, ER_BUSY, ER_BAD, ER_NOCALL, ER_LATER, ER_NOROOM };
+enum { ER_NONE = 0, ER_NOANSWER, ER_BUSY, ER_BAD, ER_NOCALL, ER_LATER, ER_NOROOM, ER_LOST };
+enum { NT_NONE = 0, NT_ADDED, NT_REMOVED, NT_FULL };   /* підказка внизу списку після * */
+
+#define ROWS    4        /* рядків списку на екрані */
+#define ROW_H   24
+#define ROW_Y0  17
 
 #define RGB_GREEN  0x00C000U
 #define RGB_RED    0xFF0000U
@@ -56,6 +66,19 @@ static struct
 	char     roomId[WX_ROOM_ID_LEN + 1];
 	char     users[4];
 	char     node[WX_NODE_LEN + 1];
+	uint8_t  lsrc;               /* плитка, з якої список: T_LIST / T_SEARCH (з вузла), T_FAV / T_RECENT (з рації) */
+	uint8_t  lsel;               /* вибраний рядок на сторінці */
+	uint8_t  ltop;               /* перший видимий рядок */
+	uint8_t  note;               /* NT_* */
+	uint8_t  wantLast;           /* після запиту попередньої сторінки -- стати на останній рядок */
+	uint16_t lstart;             /* номер першого запису сторінки на вузлі (від 1) */
+	uint16_t ltotal;             /* всього записів (на вузлі або в обраному / останніх) */
+	uint16_t pend;               /* start сторінки, що запитано */
+	uint16_t lsig;               /* підпис списку в буфері модема: інший -- буфер затерто */
+	uint32_t favMask;            /* які рядки сторінки в обраному */
+	uint8_t  qlen;
+	char     qprev;              /* літера, що зараз гортається на клавіші (ще не додана) */
+	char     q[WX_ROOM_NAME_LEN + 1];
 } w;
 
 /* ---------- малювання ---------- */
@@ -138,8 +161,8 @@ static WXU_FAR const char *errText(uint8_t e)
 		case ER_BUSY:     return U"Канал зайнятий";
 		case ER_BAD:      return U"Відповідь пошкоджено";
 		case ER_NOCALL:   return U"Немає позивного";
-		case ER_LATER:    return U"Ще не готово";
 		case ER_NOROOM:   return U"Кімнати немає";
+		case ER_LOST:     return U"Список скинуто";
 		default:          return "";
 	}
 }
@@ -244,7 +267,7 @@ static WXU_FAR void drawNumber(void)
 static WXU_FAR void drawWait(void)
 {
 	uint16_t fr = ysfModemWxFrames();
-	uint16_t full = 6u;   /* коротка відповідь вузла -- кілька кадрів */
+	uint16_t full = (w.req == RQ_LIST) ? 26u : 6u;   /* список із 20 кімнат -- ~26 кадрів, решта відповідей -- кілька */
 	uint8_t st = ysfModemWxState();
 	char buf[12];
 
@@ -272,6 +295,248 @@ static WXU_FAR void drawWait(void)
 	keyHint(62, false, IC(s_x), RGB_RED);
 }
 
+/* ---------- список кімнат ---------- */
+
+static WXU_FAR uint16_t listSig(const wxReply_t *r)
+{
+	uint16_t v = (uint16_t)(r->count + (r->kind << 5));
+
+	for (int i = 0; i < r->count; i++)
+	{
+		for (int k = 0; r->list[i].id[k] && (k < WX_ROOM_ID_LEN); k++)
+		{
+			v = (uint16_t)((v * 31u) + (uint8_t)r->list[i].id[k]);
+		}
+	}
+	return v;
+}
+
+/* Список у буфері модема, якщо він той самий, що екран заповнив; NULL -- затерто (новий прийом після передачі чи підказки). */
+static WXU_FAR wxReply_t *listBuf(void)
+{
+	wxReply_t *r = ysfModemWxBuf();
+
+	return (r && (r->kind == WX_REPLY_LIST) && (r->count <= WX_LIST_MAX) && (listSig(r) == w.lsig)) ? r : NULL;
+}
+
+static WXU_FAR void favMaskOf(const wxReply_t *r)
+{
+	uint8_t blk[WXR_BYTES];
+
+	wxrLoad(blk);
+	w.favMask = 0;
+	for (int i = 0; i < r->count; i++)
+	{
+		if (wxrFind(blk, WXR_FAV, r->list[i].id) >= 0)
+		{
+			w.favMask |= (1UL << i);
+		}
+	}
+}
+
+static WXU_FAR void listShown(wxReply_t *r)
+{
+	w.lsig = listSig(r);
+	if (w.lsel >= r->count)
+	{
+		w.lsel = (r->count > 0u) ? (uint8_t)(r->count - 1u) : 0u;
+	}
+	if (w.lsel < w.ltop)
+	{
+		w.ltop = w.lsel;
+	}
+	else if (w.lsel >= (w.ltop + ROWS))
+	{
+		w.ltop = (uint8_t)(w.lsel - ROWS + 1);
+	}
+	w.view = V_LIST;
+}
+
+/* Обране / останні -- з рації у буфер модема, без запиту до вузла. false -- буфера нема (не той режим). */
+static WXU_FAR bool openStored(uint8_t tileNo)
+{
+	wxReply_t *r = ysfModemWxBuf();
+	uint8_t blk[WXR_BYTES];
+	int kind = (tileNo == T_FAV) ? WXR_FAV : WXR_RECENT;
+
+	if (r == NULL)
+	{
+		return false;
+	}
+	wxrLoad(blk);
+	memset(r, 0, sizeof(*r));
+	r->kind = WX_REPLY_LIST;
+	r->count = (uint8_t)wxrCount(blk, kind);
+	for (int i = 0; i < r->count; i++)
+	{
+		wxrGet(blk, kind, i, &r->list[i]);
+	}
+	r->total = r->count;
+	w.lsrc = tileNo;
+	w.lstart = 1;
+	w.ltotal = r->count;
+	w.favMask = 0;
+	for (int i = 0; i < r->count; i++)
+	{
+		if ((kind == WXR_FAV) || (wxrFind(blk, WXR_FAV, r->list[i].id) >= 0))
+		{
+			w.favMask |= (1UL << i);
+		}
+	}
+	listShown(r);
+	return true;
+}
+
+static WXU_FAR void users(char *dst, const char *src)
+{
+	strncpy(dst, src, 3);
+	dst[3] = 0;
+	while ((dst[0] == '0') && (dst[1] != 0))
+	{
+		memmove(dst, &dst[1], strlen(dst));
+	}
+}
+
+static WXU_FAR void drawRow(int y, const wxRoom_t *rm, bool sel, bool fav)
+{
+	char buf[WX_ROOM_NAME_LEN + 1];
+	themeItem_t fgName = sel ? THEME_ITEM_BG : THEME_ITEM_FG_CHANNEL_NAME;
+	themeItem_t fgInfo = sel ? THEME_ITEM_BG : THEME_ITEM_FG_ZONE_NAME;
+	themeItem_t bg = sel ? THEME_ITEM_BG_MENU_ITEM_SELECTED : THEME_ITEM_BG;
+
+	if (sel)
+	{
+		displayThemeApply(THEME_ITEM_BG_MENU_ITEM_SELECTED, THEME_ITEM_BG);
+		displayFillRoundRect(1, (int16_t)y, W - 2, ROW_H - 1, 3, true);
+	}
+	strncpy(buf, rm->name, WX_ROOM_NAME_LEN);
+	buf[WX_ROOM_NAME_LEN] = 0;
+	displayThemeApply(fgName, bg);
+	displayPrintCore(3, (int16_t)(y + 1), buf[0] ? buf : rm->id, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+
+	iconTheme(IC(s_hash), 4, y + 15, fgInfo);
+	displayThemeApply(fgInfo, bg);
+	displayPrintCore(14, (int16_t)(y + 15), rm->id, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	if (rm->users[0])
+	{
+		users(buf, rm->users);
+		iconTheme(IC(s_person), 52, y + 15, sel ? THEME_ITEM_BG : THEME_ITEM_FG_CSS_SQL_VALUES);
+		displayThemeApply(sel ? THEME_ITEM_BG : THEME_ITEM_FG_CSS_SQL_VALUES, bg);
+		displayPrintCore(62, (int16_t)(y + 15), buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	}
+	if (fav)
+	{
+		if (sel)
+		{
+			iconTheme(IC(s_star), W - 15, y + 6, THEME_ITEM_BG);
+		}
+		else
+		{
+			iconRgb(IC(s_star), W - 15, y + 6, 0xE6B400U);
+		}
+	}
+}
+
+static WXU_FAR void drawList(void)
+{
+	wxReply_t *r = listBuf();
+	char buf[24];
+
+	if ((w.lsrc == T_SEARCH) && w.q[0])
+	{
+		snprintf(buf, sizeof(buf), U"Пошук: %s", w.q);
+		title(buf);
+	}
+	else
+	{
+		title(TILE_NAME[w.lsrc]);
+	}
+	if ((r == NULL) || (r->count == 0u))
+	{
+		const char *t = U"Нічого не знайдено";
+		const char *h = NULL;
+
+		if (w.lsrc == T_FAV)
+		{
+			t = U"Обране порожнє";
+			h = U"* у списку -- додати";
+		}
+		else if (w.lsrc == T_RECENT)
+		{
+			t = U"Ще не підключались";
+		}
+		else if (w.lsrc == T_LIST)
+		{
+			t = U"Кімнат немає";
+		}
+		tile(64, 24, TILE_RGB[w.lsrc], TILE_IC[w.lsrc], false);
+		displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+		displayPrintCore(0, 66, t, FONT_SIZE_3, TEXT_ALIGN_CENTER, false);
+		if (h)
+		{
+			displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+			displayPrintCore(0, 88, h, FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
+		}
+		hintBar();
+		return;
+	}
+
+	for (int i = 0; (i < ROWS) && ((w.ltop + i) < r->count); i++)
+	{
+		int n = w.ltop + i;
+
+		drawRow(ROW_Y0 + (i * ROW_H), &r->list[n], (n == w.lsel), ((w.favMask >> n) & 1UL) != 0UL);
+	}
+
+	hintBar();
+	if (w.note != NT_NONE)
+	{
+		static const char *const NOTE[] = { "", U"Додано в обране", U"Прибрано з обраного", U"Обране: вже 10" };
+
+		displayThemeApply((w.note == NT_FULL) ? THEME_ITEM_FG_ERROR_NOTIFICATION : THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+		displayPrintCore(0, H - 9, NOTE[w.note], FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
+		return;
+	}
+	keyHint(2, true, IC(s_link), RGB_GREEN);
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayPrintCore(46, H - 9, "*", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	iconTheme(IC(arrow), 54, H - 8, THEME_ITEM_FG_DECORATION);
+	iconRgb(IC(s_star), 64, H - 11, 0xE6B400U);
+	snprintf(buf, sizeof(buf), "%u/%u", (unsigned)(w.lstart + w.lsel), (unsigned)w.ltotal);
+	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+	displayPrintCore(0, H - 9, buf, FONT_SIZE_1, TEXT_ALIGN_RIGHT, false);
+}
+
+static WXU_FAR void drawSearch(void)
+{
+	char shown[WX_ROOM_NAME_LEN + 2];
+	int cw = efirFonts[EFIR_FONT_20].w;
+	int n;
+	int x0;
+
+	title(TILE_NAME[T_SEARCH]);
+	tile(64, 22, TILE_RGB[T_SEARCH], wxIc_t_search, false);
+	memcpy(shown, w.q, w.qlen);
+	n = w.qlen;
+	if (w.qprev && (n < WX_ROOM_NAME_LEN))
+	{
+		shown[n++] = w.qprev;
+	}
+	shown[n] = 0;
+	x0 = (n <= 14) ? ((W - (14 * cw)) / 2) : (W - (n * cw));   /* 14 літер -- на всю ширину; довше -- видно кінець */
+	displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
+	efirFontPrint((int16_t)x0, W - 1, 64, shown, EFIR_FONT_20, false);
+	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
+	displayFillRect((int16_t)(x0 + (w.qlen * cw)), 86, (int16_t)(cw - 2), 2, false);   /* курсор -- під місцем наступної літери */
+	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+	displayPrintCore(0, 96, U"Початок назви, латиницею", FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
+	hintBar();
+	if ((w.qlen > 0u) || w.qprev)
+	{
+		keyHint(58, true, IC(s_search), RGB_GREEN);
+	}
+}
+
 static WXU_FAR void draw(void)
 {
 	displayThemeResetToDefault();
@@ -280,6 +545,8 @@ static WXU_FAR void draw(void)
 	{
 		case V_NUMBER: drawNumber(); break;
 		case V_WAIT:   drawWait();   break;
+		case V_LIST:   drawList();   break;
+		case V_SEARCH: drawSearch(); break;
 		default:       drawTiles();  break;
 	}
 	displayThemeResetToDefault();
@@ -288,7 +555,7 @@ static WXU_FAR void draw(void)
 
 /* ---------- запити ---------- */
 
-static WXU_FAR void ask(uint8_t rq, wxCmd_t cmd, const char *arg)
+static WXU_FAR void askAt(uint8_t rq, wxCmd_t cmd, const char *arg, uint16_t start)
 {
 	if (ysfMyCall()[0] == 0)
 	{
@@ -297,7 +564,7 @@ static WXU_FAR void ask(uint8_t rq, wxCmd_t cmd, const char *arg)
 		soundSetMelody(MELODY_ERROR_BEEP);
 		return;
 	}
-	if (ysfModemWxRequest(cmd, arg, 0) == false)
+	if (ysfModemWxRequest(cmd, arg, start) == false)
 	{
 		soundSetMelody(MELODY_ERROR_BEEP);
 		return;
@@ -306,7 +573,29 @@ static WXU_FAR void ask(uint8_t rq, wxCmd_t cmd, const char *arg)
 	w.err = ER_NONE;
 	w.lastSt = YSF_WX_QUEUED;
 	w.lastFr = 0;
+	w.pend = start;
 	w.view = (rq == RQ_DX) ? V_TILES : V_WAIT;
+}
+
+static WXU_FAR void ask(uint8_t rq, wxCmd_t cmd, const char *arg)
+{
+	askAt(rq, cmd, arg, 0);
+}
+
+/* Сторінка списку / пошуку з вузла: start -- номер першого запису (від 1). */
+static WXU_FAR void askPage(uint16_t start, bool last)
+{
+	w.wantLast = last ? 1u : 0u;
+	askAt(RQ_LIST, (w.lsrc == T_SEARCH) ? WX_CMD_SEARCH : WX_CMD_LIST, (w.lsrc == T_SEARCH) ? w.q : NULL, start);
+}
+
+/* Підключитися до кімнати з рядка списку. */
+static WXU_FAR void connectTo(const wxRoom_t *rm)
+{
+	strncpy(w.num, rm->id, WX_ROOM_ID_LEN);
+	w.num[WX_ROOM_ID_LEN] = 0;
+	w.nlen = (uint8_t)strlen(w.num);
+	ask(RQ_CONN, WX_CMD_CONNECT, w.num);
 }
 
 static WXU_FAR void copyStatus(const wxReply_t *r)
@@ -352,17 +641,46 @@ static WXU_FAR bool poll(void)
 		{
 			const wxReply_t *r = ysfModemWxReply();
 
-			if (r)
-			{
-				copyStatus(r);
-				if ((w.req == RQ_CONN) && (r->state != WX_ST_LINKED))
-				{
-					w.err = ER_NOROOM;
-				}
-			}
+			uint8_t rq = w.req;
+
 			w.req = RQ_NONE;
 			w.view = V_TILES;
 			ysfModemWxCancel();
+			if (r && (rq == RQ_LIST))
+			{
+				wxReply_t *b = ysfModemWxBuf();
+
+				if (b)
+				{
+					w.lstart = (w.pend > 0u) ? w.pend : 1u;
+					w.ltotal = (b->total > 0u) ? b->total : b->count;
+					if ((w.lstart + b->count - 1u) > w.ltotal)
+					{
+						w.ltotal = (uint16_t)(w.lstart + b->count - 1u);
+					}
+					w.lsel = (w.wantLast && (b->count > 0u)) ? (uint8_t)(b->count - 1u) : 0u;
+					w.ltop = 0;
+					w.note = NT_NONE;
+					favMaskOf(b);
+					listShown(b);
+				}
+			}
+			else if (r)
+			{
+				copyStatus(r);
+				if ((rq == RQ_CONN) && (r->state != WX_ST_LINKED))
+				{
+					w.err = ER_NOROOM;
+				}
+				else if ((rq == RQ_CONN) && r->room.id[0])
+				{
+					uint8_t blk[WXR_BYTES];
+
+					wxrLoad(blk);
+					wxrRecentPush(blk, &r->room);   /* «Останні» -- кімнати, куди справді підключився */
+					(void)wxrSave(blk);
+				}
+			}
 			soundSetMelody(MELODY_ACK_BEEP);
 			break;
 		}
@@ -394,6 +712,7 @@ WXU_FAR void uiWiresXOpen(void)
 
 static WXU_FAR void wxClose(void)
 {
+	keypadAlphaEnable = false;
 	if (w.req != RQ_NONE)
 	{
 		ysfModemWxCancel();
@@ -418,14 +737,215 @@ static WXU_FAR void tileAction(void)
 		case T_UNLINK:
 			ask(RQ_DISC, WX_CMD_DISCONNECT, NULL);
 			break;
-		default:
-			w.err = ER_LATER;   /* список, пошук, обране, останні -- наступна збірка */
+		case T_LIST:
+			w.lsrc = T_LIST;
+			w.err = ER_NONE;
+			askPage(1, false);
 			break;
+		case T_SEARCH:
+			w.err = ER_NONE;
+			w.qprev = 0;
+			w.qlen = (uint8_t)strlen(w.q);   /* попередній запит лишається: червона стирає */
+			keypadAlphaEnable = true;
+			w.view = V_SEARCH;
+			break;
+		case T_FAV:
+		case T_RECENT:
+			w.err = ER_NONE;
+			w.note = NT_NONE;
+			w.lsel = 0;
+			w.ltop = 0;
+			if (openStored(w.sel) == false)
+			{
+				soundSetMelody(MELODY_ERROR_BEEP);
+			}
+			break;
+		default:
+			break;
+	}
+}
+
+static WXU_FAR void searchKeys(uiEvent_t *ev)
+{
+	if ((ev->keys.event == KEY_MOD_PREVIEW) && (ev->keys.key >= 0x20) && (ev->keys.key <= 0x7E))
+	{
+		char c = (char)ev->keys.key;
+
+		w.qprev = ((c >= 'a') && (c <= 'z')) ? (char)(c - 'a' + 'A') : c;
+		return;
+	}
+	if ((ev->keys.event == KEY_MOD_PRESS) && (ev->keys.key >= 0x20) && (ev->keys.key <= 0x7E))
+	{
+		char c = (char)ev->keys.key;
+
+		w.qprev = 0;
+		if (w.qlen < WX_ROOM_NAME_LEN)
+		{
+			w.q[w.qlen++] = ((c >= 'a') && (c <= 'z')) ? (char)(c - 'a' + 'A') : c;
+			w.q[w.qlen] = 0;
+		}
+		return;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	{
+		if (w.qprev)
+		{
+			w.qprev = 0;
+		}
+		else if (w.qlen > 0u)
+		{
+			w.q[--w.qlen] = 0;
+		}
+		else
+		{
+			keypadAlphaEnable = false;
+			w.view = V_TILES;
+		}
+	}
+	else if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
+	{
+		if (w.qprev && (w.qlen < WX_ROOM_NAME_LEN))   /* літера, що ще гортається, -- теж у запит */
+		{
+			w.q[w.qlen++] = w.qprev;
+			w.q[w.qlen] = 0;
+		}
+		w.qprev = 0;
+		while ((w.qlen > 0u) && (w.q[w.qlen - 1u] == ' '))
+		{
+			w.q[--w.qlen] = 0;
+		}
+		if (w.qlen == 0u)
+		{
+			soundSetMelody(MELODY_ERROR_BEEP);
+			return;
+		}
+		keypadAlphaEnable = false;
+		w.lsrc = T_SEARCH;
+		askPage(1, false);
+		if (w.view != V_WAIT)
+		{
+			keypadAlphaEnable = true;   /* запит не пішов (нема позивного) -- лишаємось у наборі */
+		}
+	}
+}
+
+static WXU_FAR void listKeys(uiEvent_t *ev)
+{
+	wxReply_t *r = listBuf();
+	int step = 0;
+
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	{
+		w.view = V_TILES;
+		return;
+	}
+	if (r == NULL)
+	{
+		if ((w.lsrc == T_FAV) || (w.lsrc == T_RECENT))
+		{
+			(void)openStored(w.lsrc);   /* буфер затерто -- обране й останні просто читаємо знову */
+			return;
+		}
+		w.err = ER_LOST;
+		w.view = V_TILES;
+		return;
+	}
+	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_RIGHT))
+	{
+		step = 1;
+	}
+	else if (KEYCHECK_PRESS(ev->keys, KEY_UP) || KEYCHECK_PRESS(ev->keys, KEY_LEFT))
+	{
+		step = -1;
+	}
+	if (step != 0)
+	{
+		w.note = NT_NONE;
+		if (r->count == 0u)
+		{
+			return;
+		}
+		if (step > 0)
+		{
+			if ((w.lsel + 1u) < r->count)
+			{
+				w.lsel++;
+			}
+			else if (((w.lsrc == T_LIST) || (w.lsrc == T_SEARCH)) && ((w.lstart + r->count - 1u) < w.ltotal))
+			{
+				askPage((uint16_t)(w.lstart + r->count), false);   /* наступна сторінка з вузла */
+				return;
+			}
+		}
+		else
+		{
+			if (w.lsel > 0u)
+			{
+				w.lsel--;
+			}
+			else if (((w.lsrc == T_LIST) || (w.lsrc == T_SEARCH)) && (w.lstart > 1u))
+			{
+				askPage((uint16_t)((w.lstart > WX_LIST_MAX) ? (w.lstart - WX_LIST_MAX) : 1u), true);
+				return;
+			}
+		}
+		listShown(r);
+		return;
+	}
+	if (r->count == 0u)
+	{
+		return;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
+	{
+		w.note = NT_NONE;
+		connectTo(&r->list[w.lsel]);
+		return;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_STAR))
+	{
+		uint8_t blk[WXR_BYTES];
+		int res;
+
+		wxrLoad(blk);
+		res = wxrFavToggle(blk, &r->list[w.lsel]);
+		if (res == WXR_FULL)
+		{
+			w.note = NT_FULL;
+			soundSetMelody(MELODY_ERROR_BEEP);
+			return;
+		}
+		if (wxrSave(blk) == false)
+		{
+			soundSetMelody(MELODY_ERROR_BEEP);
+			return;
+		}
+		soundSetMelody(MELODY_ACK_BEEP);
+		w.note = (res == WXR_ADDED) ? NT_ADDED : NT_REMOVED;
+		if ((res == WXR_REMOVED) && (w.lsrc == T_FAV))
+		{
+			(void)openStored(T_FAV);   /* з обраного рядок зникає */
+			w.note = NT_REMOVED;
+		}
+		else
+		{
+			w.favMask ^= (1UL << w.lsel);
+		}
 	}
 }
 
 static WXU_FAR void keys(uiEvent_t *ev)
 {
+	if (w.view == V_SEARCH)
+	{
+		searchKeys(ev);
+		return;
+	}
+	if (w.view == V_LIST)
+	{
+		listKeys(ev);
+		return;
+	}
 	if (w.view == V_WAIT)
 	{
 		if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
@@ -516,10 +1036,6 @@ static WXU_FAR void keys(uiEvent_t *ev)
 		{
 			w.sel = (uint8_t)((w.sel + T_COUNT + step) % T_COUNT);
 		}
-		if (w.err == ER_LATER)
-		{
-			w.err = ER_NONE;
-		}
 	}
 }
 
@@ -527,6 +1043,7 @@ WXU_FAR menuStatus_t uiWiresX(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{
+		keypadAlphaEnable = false;
 		w.view = V_TILES;
 		w.err = ER_NONE;
 		if (w.sel >= T_COUNT)

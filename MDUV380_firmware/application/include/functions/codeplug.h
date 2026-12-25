@@ -423,6 +423,10 @@ typedef enum
 	CODEPLUG_CUSTOM_DATA_TYPE_PARROT_CFG = 23, /* Parrot (2026-12-22): 4 Б: [0] версія 1; [1] біт 0 «увімкнено»; [2] затримка, с (0..5); [3] 0. Формат -- parrot.h.
 	                                        * Номер = 23 ЯВНО. Довжину не змінювати. */
 #endif
+#if defined(WIRESX_ENABLED)
+	CODEPLUG_CUSTOM_DATA_TYPE_WIRESX_ROOMS = 24, /* WIRES-X (2026-12-25): обрані (10) й останні (5) кімнати -- 319 Б, пишеться прямо з рації. Формат -- wiresx_rooms.h.
+	                                        * Номер = 24 ЯВНО. Довжину не змінювати. */
+#endif
 } CodeplugCustomDataType_t;
 
 

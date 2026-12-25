@@ -1179,6 +1179,11 @@ uint16_t ysfModemWxFrames(void)
 	return ((wx.st == YSF_WX_WAITING) && (s.magic == RX_MAGIC)) ? rxw()->wx.frames : 0u;
 }
 
+wxReply_t *ysfModemWxBuf(void)
+{
+	return ((s.magic == RX_MAGIC) && (wx.st != YSF_WX_WAITING)) ? &rxw()->wxReply : NULL;
+}
+
 void ysfModemWxCancel(void)
 {
 	if ((wx.st == YSF_WX_QUEUED) || (wx.st == YSF_WX_WAITING) || (wx.st == YSF_WX_DONE) || (wx.st >= YSF_WX_TIMEOUT))
