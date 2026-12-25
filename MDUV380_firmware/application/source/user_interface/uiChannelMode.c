@@ -59,6 +59,9 @@
 #if defined(ENABLE_LC_DISTANCE)
 #include "functions/lc_distance.h"    // R97: відстань R92 у рядку абонента режиму
 #endif
+#if defined(WIRESX_ENABLED)
+#include "functions/ysf.h"            // WIRES-X: довге 0 на каналі YSF
+#endif
 #endif
 
 #if defined(HAS_COLOURS)
@@ -2162,6 +2165,14 @@ static void handleEvent(uiEvent_t *ev)
 #endif
 			}
 		}
+#if defined(WIRESX_ENABLED) && defined(QUICK_GRID_ENABLED)
+		else if (ysfIsCurrent() && KEYCHECK_LONGDOWN(ev->keys, KEY_0) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_0) == false) &&
+				(BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (directChannelNumber == 0))
+		{
+			uiWiresXOpen();   /* WIRES-X: довге 0 на каналі YSF (у збірці з плитками воно вільне) */
+			return;
+		}
+#endif
 #if !defined(QUICK_GRID_ENABLED)   /* беззвучний режим прибрано (довге 0 вільне); лишився лише для збірок без швидкого меню-плиток */
 		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_0) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_0) == false))
 		{

@@ -239,7 +239,7 @@ def main():
     en = sh[sh.index("enum MENU_SCREENS"):] if "enum MENU_SCREENS" in sh else sh
     en = en[:en.index("NUM_MENU_ENTRIES")]
     # R149: після «Тон-відгуку» дозволено лише MENU_QUICK_GRID під QUICK_GRID_ENABLED (екран, не пункт меню; теж поза межею швидких клавіш)
-    check(re.search(r"MENU_RXGROUPS,[^\n]*\n#endif\n#if defined\(TONE_REPLY_ENABLED\)\n\tMENU_TONE_REPLY,[^\n]*\n#endif\n(?:#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n)?(?:#if defined\(MAIN_MENU_EXTRA_ENABLED\)\n\tMENU_HOTSPOT_SETUP,[^\n]*\n#endif\n)?(?:#if defined\(SFR_UI_ENABLED\)\n\tMENU_SFR,[^\n]*\n#endif\n)?\t$", en) is not None,
+    check(re.search(r"MENU_RXGROUPS,[^\n]*\n#endif\n#if defined\(TONE_REPLY_ENABLED\)\n\tMENU_TONE_REPLY,[^\n]*\n#endif\n(?:#if defined\(QUICK_GRID_ENABLED\)\n\tMENU_QUICK_GRID,[^\n]*\n#endif\n)?(?:#if defined\(MAIN_MENU_EXTRA_ENABLED\)\n\tMENU_HOTSPOT_SETUP,[^\n]*\n#endif\n)?(?:#if defined\(SFR_UI_ENABLED\)\n\tMENU_SFR,[^\n]*\n#endif\n)?(?:#if defined\(WIRESX_ENABLED\)\n\tMENU_WIRESX,[^\n]*\n#endif\n)?\t$", en) is not None,
           "Д1: MENU_TONE_REPLY -- після MENU_RXGROUPS, останній перед NUM_MENU_ENTRIES (крім R149 MENU_QUICK_GRID), під TONE_REPLY_ENABLED (ID > 31: наявні швидкі клавіші не зсуваються)")
     check('#include "functions/tone_reply.h"' in sh, "Д1: menuSystem.h бачить TONE_REPLY_ENABLED")
     check(re.search(r"#if defined\(TONE_REPLY_ENABLED\)\n\t+\[MENU_TONE_REPLY\] = NULL,", sc) is not None, "Д2: явний індекс у menuDataGlobal.data[]")

@@ -459,6 +459,9 @@ enum MENU_SCREENS
 #if defined(SFR_UI_ENABLED)
 	MENU_SFR,                 // SFR-UI: головне меню -> «SFR ретранслятор» (Режим:Off/On). ПІСЛЯ межі швидких клавіш
 #endif
+#if defined(WIRESX_ENABLED)
+	MENU_WIRESX,              // WIRES-X: екран керування вузлом (довге 0 на каналі YSF). ПІСЛЯ межі швидких клавіш
+#endif
 	NUM_MENU_ENTRIES
 };
 
@@ -640,6 +643,10 @@ menuStatus_t menuSfr(uiEvent_t *ev, bool isFirstRun);          /* SFR-UI: пли
 #endif
 #if defined(QUICK_GRID_ENABLED)
 menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);     /* R149: швидке меню плитками (uiQuickGrid.c) */
+#if defined(WIRESX_ENABLED)
+menuStatus_t uiWiresX(uiEvent_t *ev, bool isFirstRun);        /* WIRES-X: екран керування вузлом (uiWiresX.c) */
+void uiWiresXOpen(void);
+#endif
 #endif
 #if defined(HAS_COLOURS)
 menuStatus_t menuThemeOptions(uiEvent_t *ev, bool isFirstRun);

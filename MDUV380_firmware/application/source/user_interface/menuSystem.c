@@ -145,6 +145,9 @@ menuDataGlobal_t menuDataGlobal =
 #if defined(SFR_UI_ENABLED)
 				[MENU_SFR] = NULL,// SFR-UI: плитка «SFR ретранслятор» (малює menuSfr); явний індекс, як і вище
 #endif
+#if defined(WIRESX_ENABLED)
+				[MENU_WIRESX] = NULL,// WIRES-X: екран керування вузлом (малює uiWiresX); явний індекс, як і вище
+#endif
 		}
 };
 
@@ -237,6 +240,9 @@ static menuFunctionData_t menuFunctions[] =
 #endif
 #if defined(SFR_UI_ENABLED)
 		{ menuSfr,                  NULL, NULL, 0 },// SFR-UI: плитка «SFR ретранслятор»
+#endif
+#if defined(WIRESX_ENABLED)
+		{ uiWiresX,                 NULL, NULL, 0 },// WIRES-X: екран керування вузлом
 #endif
 };
 
