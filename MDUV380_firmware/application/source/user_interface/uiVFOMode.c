@@ -42,7 +42,10 @@
 #include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #include "user_interface/uiLocalisation.h"
 #include "utils.h"
-#include "user_interface/uiFmtTrunc.h"   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
+#include "user_interface/uiFmtTrunc.h"
+#if defined(YSF_VW_ENABLED)
+#include "functions/ysf.h"   // YSF: коротке * -- DN/VW
+#endif   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
 #if defined(ENABLE_FAST_SCAN)
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/spectrum_ua.h"   // R125-SPECTRUM: екран налаштувань спектра (cp1251)
@@ -2253,6 +2256,18 @@ static void handleEvent(uiEvent_t *ev)
 						uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
 					}
 					else
+#if defined(YSF_VW_ENABLED)
+					if (ysfIsCurrent())
+					{
+						// YSF: коротке * -- голос передачі DN <-> VW (як на каналі)
+						ysfChannelSetVw(currentChannelData, (ysfChannelVw(currentChannelData) == false));
+						nextKeyBeepMelody = (int16_t *)(ysfChannelVw(currentChannelData) ? MELODY_KEY_BEEP_FIRST_ITEM : MELODY_KEY_BEEP);
+						headerRowIsDirty = true;
+						uiDataGlobal.displayQSOState = uiDataGlobal.displayQSOStatePrev;
+						uiVFOModeUpdateScreen(0);
+					}
+					else
+#endif
 					{
 						if (trxGetMode() == RADIO_MODE_DIGITAL)
 						{
@@ -2295,7 +2310,11 @@ static void handleEvent(uiEvent_t *ev)
 			}
 			else if ((uiVFOModeSweepScanning(true) == false) && KEYCHECK_LONGDOWN(ev->keys, KEY_STAR))
 			{
-				if (trxGetMode() == RADIO_MODE_DIGITAL)
+				if ((trxGetMode() == RADIO_MODE_DIGITAL)
+#if defined(YSF_VW_ENABLED)
+						&& (ysfIsCurrent() == false)   // YSF: таймслота нема, contact -- це DG-ID
+#endif
+						)
 				{
 					tsSetManualOverride(((Channel_t)nonVolatileSettings.currentVFONumber), TS_NO_OVERRIDE);
 					tsSetContactHasBeenOverriden(((Channel_t)nonVolatileSettings.currentVFONumber), false);

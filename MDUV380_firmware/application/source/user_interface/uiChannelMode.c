@@ -2035,6 +2035,19 @@ static void handleEvent(uiEvent_t *ev)
 				uiChannelModeUpdateScreen(0);
 			}
 			else
+#if defined(YSF_VW_ENABLED)
+			if (ysfIsCurrent())
+			{
+				// YSF: коротке * -- голос передачі DN <-> VW (його рішення 2026-12-25); як смуга на FM -- до зміни каналу,
+				// постійно -- рядок «Голос» у налаштуваннях каналу
+				ysfChannelSetVw(currentChannelData, (ysfChannelVw(currentChannelData) == false));
+				nextKeyBeepMelody = (int16_t *)(ysfChannelVw(currentChannelData) ? MELODY_KEY_BEEP_FIRST_ITEM : MELODY_KEY_BEEP);
+				headerRowIsDirty = true;
+				uiDataGlobal.displayQSOState = uiDataGlobal.displayQSOStatePrev;
+				uiChannelModeUpdateScreen(0);
+			}
+			else
+#endif
 			{
 				if (trxGetMode() == RADIO_MODE_DIGITAL)
 				{
@@ -2078,7 +2091,11 @@ static void handleEvent(uiEvent_t *ev)
 		}
 		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_STAR) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
 		{
-			if (trxGetMode() == RADIO_MODE_DIGITAL)
+			if ((trxGetMode() == RADIO_MODE_DIGITAL)
+#if defined(YSF_VW_ENABLED)
+					&& (ysfIsCurrent() == false)   // YSF: таймслота нема, а contact -- це DG-ID, не контакт
+#endif
+					)
 			{
 				tsSetManualOverride(CHANNEL_CHANNEL, TS_NO_OVERRIDE);
 				tsSetContactHasBeenOverriden(CHANNEL_CHANNEL, false);
