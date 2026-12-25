@@ -1811,6 +1811,11 @@ YSF_FAR bool ysfModemTaskTick(void)
 		s.g3e = s.s3e;
 		s.agcQuiet = 0;
 		ecoOff();
+		/* DMR-тік і обробник слотів тут не працюють: стан слота, лишений з DMR-каналу (прийом або RX_END після
+		 * перемикання посеред виклику), завис би -- і головний цикл читав би RSSI раз на 10 с (S-метр стоїть), а
+		 * шумодав не перевіряв */
+		slotState = DMR_STATE_IDLE;
+		trxDMRSynchronisedRSSIReadPending = false;
 		s.inYsf = 1;
 		s.mode = M_OFF;
 	}
