@@ -61,6 +61,7 @@ static struct
 	uint8_t  link;               /* WX_ST_* */
 	uint8_t  err;                /* ER_* -- замість стану на картці */
 	uint8_t  nlen;
+	uint8_t  nfresh;             /* номер підставлено з минулого разу: перша цифра замінює його цілком */
 	char     num[WX_ROOM_ID_LEN + 1];
 	char     room[WX_ROOM_NAME_LEN + 1];
 	char     roomId[WX_ROOM_ID_LEN + 1];
@@ -729,8 +730,9 @@ static WXU_FAR void tileAction(void)
 	switch (w.sel)
 	{
 		case T_NUMBER:
-			w.nlen = 0;
-			w.num[0] = 0;
+			w.num[WX_ROOM_ID_LEN] = 0;
+			w.nlen = (uint8_t)strlen(w.num);   /* останній номер лишається: зелена -- спробувати ще раз, цифра -- набрати новий */
+			w.nfresh = (w.nlen > 0u) ? 1u : 0u;
 			w.err = ER_NONE;
 			w.view = V_NUMBER;
 			break;
@@ -876,6 +878,15 @@ static WXU_FAR void listKeys(uiEvent_t *ev)
 				askPage((uint16_t)(w.lstart + r->count), false);   /* наступна сторінка з вузла */
 				return;
 			}
+			else if (((w.lsrc == T_LIST) || (w.lsrc == T_SEARCH)) && (w.lstart > 1u))
+			{
+				askPage(1, false);   /* з останньої кімнати -- на першу (перша сторінка з вузла) */
+				return;
+			}
+			else
+			{
+				w.lsel = 0;          /* з останньої -- на першу */
+			}
 		}
 		else
 		{
@@ -887,6 +898,15 @@ static WXU_FAR void listKeys(uiEvent_t *ev)
 			{
 				askPage((uint16_t)((w.lstart > WX_LIST_MAX) ? (w.lstart - WX_LIST_MAX) : 1u), true);
 				return;
+			}
+			else if (((w.lsrc == T_LIST) || (w.lsrc == T_SEARCH)) && ((w.lstart + r->count - 1u) < w.ltotal))
+			{
+				askPage((uint16_t)((((w.ltotal - 1u) / WX_LIST_MAX) * WX_LIST_MAX) + 1u), true);   /* з першої -- на останню (остання сторінка з вузла) */
+				return;
+			}
+			else
+			{
+				w.lsel = (uint8_t)(r->count - 1u);   /* з першої -- на останню */
 			}
 		}
 		listShown(r);
@@ -961,6 +981,7 @@ static WXU_FAR void keys(uiEvent_t *ev)
 	{
 		if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
 		{
+			w.nfresh = 0;
 			if (w.nlen > 0u)
 			{
 				w.num[--w.nlen] = 0;
@@ -980,6 +1001,13 @@ static WXU_FAR void keys(uiEvent_t *ev)
 			{
 				soundSetMelody(MELODY_ERROR_BEEP);
 			}
+		}
+		else if (KEYCHECK_SHORTUP_NUMBER(ev->keys) && w.nfresh)
+		{
+			w.nfresh = 0;
+			w.num[0] = (char)ev->keys.key;
+			w.num[1] = 0;
+			w.nlen = 1;
 		}
 		else if (KEYCHECK_SHORTUP_NUMBER(ev->keys) && (w.nlen < WX_ROOM_ID_LEN))
 		{
