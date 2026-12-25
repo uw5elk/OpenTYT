@@ -54,6 +54,11 @@
 #define QG_WHY_THR0       "Поріг VOX 0: меню Звук"
 #define QG_WHY_APRS       "FM з налаштуванням APRS"
 #define QG_WHY_NOBUILD    "Немає в цій збірці"
+/* Плитка «Режим» (2026-12-25, збірки з YSF: на місці «Скан CC/тонів»; скан тонів -- зеленою на «CTCSS/DCS», фільтр CC -- разом із TS) */
+#define QG_MODE           "Режим"
+#define QG_TSCC           "Фільтр TS/CC"
+#define QG_YSF_SHORT      "YSF"
+#define QG_WHY_YSF        "Не для YSF"
 #define QG_SEC            "с"
 #define QG_MIN            "хв"
 #define QG_HOUR           "год"
