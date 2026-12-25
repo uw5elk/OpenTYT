@@ -1093,29 +1093,40 @@ static void drawState(void)
 	displayThemeResetToDefault();
 }
 
-#if defined(YSF_ENABLED) && defined(LC_DISTANCE)
-/* YSF: відстань і стрілка до абонента в правій частині рядка інфо (позиція -- з даних виклику DN, своя -- з налаштувань або GPS).
- * Ті самі правила, що в DMR (lcDistLabel): нема своєї позиції чи чужа непридатна -- нічого; ближче за поріг -- без стрілки. */
-static bool ysfDrawDistance(const ysfCall_t *c, int16_t infoEnd)
+#if defined(LC_DISTANCE)
+/* Відстань і стрілка до абонента в правій частині рядка інфо (DMR -- GPS із LC, YSF -- позиція з виклику DN; своя -- з налаштувань
+ * або GPS). Ті самі правила, що в подвійному прийомі (lcDistLabel): нема своєї позиції чи чужа непридатна -- нічого; ближче за
+ * поріг -- без стрілки. Повертає ліву межу підпису (текст рядка інфо -- до неї мінус 8 px) або DISPLAY_SIZE_X, якщо нічого. */
+/* Прибрати хвіст « [...]» (відстань або локатор, які стоковий код дописує до імені). */
+static void stripBracketTail(char *t)
+{
+	char *o = strrchr(t, '[');
+
+	if ((o != NULL) && (strchr(o, ']') != NULL))
+	{
+		while ((o > t) && (o[-1] == ' '))
+		{
+			o--;
+		}
+		*o = 0;
+	}
+}
+
+static int16_t drawDistanceRight(double lat, double lon)
 {
 	char label[LC_DIST_LABEL_SIZE];
 	uint16_t bearing = 0;
 	bool known = false;
 
-	if ((c->posValid == false) ||
-			(lcDistLabel(label, sizeof(label), settingsLocationIsValid(), settingsLocationGetLatitude(), settingsLocationGetLongitude(),
-					(double)c->lat, (double)c->lon, &bearing, &known) == false))
+	if (lcDistLabel(label, sizeof(label), settingsLocationIsValid(), settingsLocationGetLatitude(), settingsLocationGetLongitude(),
+			lat, lon, &bearing, &known) == false)
 	{
-		return false;
+		return DISPLAY_SIZE_X;
 	}
 
 	int16_t x1 = (int16_t)(DISPLAY_SIZE_X - (known ? (LC_ARROW_CELL + LC_ARROW_GAP) : 0));
 	int16_t x0 = (int16_t)(x1 - (int16_t)(strlen(label) * 8));
 
-	if (x0 < (infoEnd + 8))
-	{
-		return false;   /* не вміщається поруч із DG-ID */
-	}
 	displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
 	displayPrintCore(x0, EFIR_Y_INFO, label, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
 	if (known)
@@ -1133,7 +1144,7 @@ static bool ysfDrawDistance(const ysfCall_t *c, int16_t infoEnd)
 		displayDrawLine(a.g.rx, a.g.ry, a.g.tx, a.g.ty, true);
 	}
 	displayThemeResetToDefault();
-	return true;
+	return x0;
 }
 #endif
 
@@ -1547,16 +1558,21 @@ void efirFinish(bool qso)
 		{
 			snprintf(info, sizeof(info), "%s DG-ID %u", ysfDtName(c->dt), (unsigned)c->dgid);
 		}
-		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
 #if defined(LC_DISTANCE)
-		if (ysfDrawDistance(c, (int16_t)(strlen(info) * 8)))
+		if (c->posValid)
 		{
-			/* відстань праворуч: інверсія DG-ID -- лише під своїм текстом */
-			displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-			printLeft(0, (int16_t)((strlen(info) * 8) + ((c->dgid != dgTx) ? 2 : 0)), EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
-			goto lower;
+			int16_t dx = drawDistanceRight((double)c->lat, (double)c->lon);
+
+			if (dx < DISPLAY_SIZE_X)
+			{
+				/* відстань праворуч: DG-ID (і його інверсія) -- лише під своїм текстом */
+				displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+				printLeft(0, (int16_t)MIN((int)(strlen(info) * 8) + ((c->dgid != dgTx) ? 2 : 0), (dx - 8)), EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
+				goto lower;
+			}
 		}
 #endif
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
 		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, (c->dgid != dgTx));
 		goto lower;
 	}
@@ -1612,8 +1628,23 @@ void efirFinish(bool qso)
 			snprintf(s_tail, sizeof(s_tail), "=> %.30s", s_zoneTmp);
 		}
 
+		int16_t infoEnd = DISPLAY_SIZE_X;
+
+#if defined(LC_DISTANCE)
+		if (LinkHead->locationLat <= 90)   /* GPS абонента прийнято в цьому виклику (NaN -- нема) */
+		{
+			int16_t dx = drawDistanceRight(LinkHead->locationLat, LinkHead->locationLon);
+
+			if (dx < DISPLAY_SIZE_X)
+			{
+				infoEnd = (int16_t)(dx - 8);   /* ім'я -- до підпису відстані */
+				stripBracketTail(info);         /* «Ім'я [8.8км]» зі стокового рядка -- відстань уже праворуч */
+				stripBracketTail(s_tail);
+			}
+		}
+#endif
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		printLeft(0, infoEnd, EFIR_Y_INFO, info, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
 	}
 	else
 	{

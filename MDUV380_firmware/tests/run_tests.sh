@@ -36,6 +36,7 @@ declare -A SRCS=(
 	[test_ysf_frame]="$APP/source/functions/ysf_frame.c"   # YSF етап 0: кодер кадрів DN проти перевірених еталонів
 	[test_ysf_rx]="$APP/source/functions/ysf_frame.c $APP/source/functions/ysf_demod.c -lm"   # YSF етап 1: декодер, AMBE, петля модулятор -> демодулятор
 	[test_ysf_wiresx]="$APP/source/functions/ysf_wiresx.c $APP/source/functions/ysf_frame.c"   # WIRES-X: запити й відповіді вузла кадрами Data FR
+	[test_ysf_pos]="$APP/source/functions/ysf_pos.c"   # YSF DN: позиція (Mic-E) у FN 6+7
 	[test_dmr_aes]="$APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c"
 	[test_dmr_rctl_pdu]="$APP/source/crypto/dmr_rctl_pdu.c"
 	[test_dmr_rctl_frame]="$APP/source/crypto/dmr_rctl_frame.c $APP/source/crypto/dmr_rctl_pdu.c $APP/source/crypto/dmr_aes.c $APP/source/functions/dmr_sms_text.c $APP/source/functions/dmr_sms_pdu.c"   # CLEAN-3: CRC спільні з SMS

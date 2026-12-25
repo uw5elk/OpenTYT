@@ -17,6 +17,10 @@
  * повертає кодеку його таблиці.
  */
 #include "functions/ysf_modem.h"
+#if defined(ENABLE_LC_DISTANCE)
+#define LC_POS_YSF   /* позиція абонента з викликів DN (відстань і стрілка на «Ефірі») */
+#include "functions/ysf_pos.h"
+#endif
 #if defined(WIRESX_ENABLED)
 #include "functions/ysf_wiresx.h"
 #endif
@@ -129,6 +133,10 @@ typedef struct
 	ysfDemod_t demod;
 	uint16_t   surv[180];
 	uint8_t    csd[20];
+#if defined(LC_POS_YSF)
+	uint8_t    pos[YSF_POS_BYTES];   /* DN: повідомлення FN 6 + FN 7 (позиція абонента) */
+	uint8_t    posHalf;              /* FN 6 цього циклу прийнято */
+#endif
 	uint8_t    pcm[8][64];       /* кільце звуку для FIFO: шматки по 32 відліки big endian (32 мс) */
 #if defined(WIRESX_ENABLED)
 	wxRx_t     wx;               /* відповідь вузла WIRES-X, що збирається */
@@ -879,6 +887,34 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 	}
 }
 
+#if defined(LC_POS_YSF)
+/* DN: позиція абонента -- повідомлення з DCH FN 6 і FN 7 (з позицією FT = 7). Половину втрачено -- чекаємо наступного циклу. */
+static YSF_FAR void takePos(const uint8_t *frame, uint8_t fn, uint8_t ft)
+{
+	ysfRxWork_t *w = rxw();
+
+	if (fn == 6u)
+	{
+		w->posHalf = ((ft >= 7u) && ysfReadDch(frame, w->pos, w->surv)) ? 1u : 0u;
+		return;
+	}
+	if (w->posHalf == 0u)
+	{
+		return;
+	}
+	w->posHalf = 0;
+	if (ysfReadDch(frame, &w->pos[10], w->surv))
+	{
+		int32_t lat, lon;
+
+		if (ysfPosGet(w->pos, &lat, &lon))
+		{
+			ysfRxSetPos((float)lat * 1e-7f, (float)lon * 1e-7f);
+		}
+	}
+}
+#endif
+
 static YSF_FAR void playVch(const uint8_t *frame)
 {
 	if (voicePromptsIsPlaying() || soundMelodyIsPlaying())
@@ -1154,6 +1190,12 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 				}
 			}
 			callOpenOrUpdate(call, f.dgid, f.dt, (ysfRxCall()->active == false));
+#if defined(LC_POS_YSF)
+			if ((f.dt == YSF_DT_VD2) && ((f.fn == 6u) || (f.fn == 7u)))
+			{
+				takePos(frame, f.fn, f.ft);
+			}
+#endif
 			if (f.dt == YSF_DT_VD2)
 			{
 #if defined(YSF_DIAG)
