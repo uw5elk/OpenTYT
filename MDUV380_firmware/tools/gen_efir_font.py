@@ -13,7 +13,7 @@ DIR = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/X11/misc'
 SIZES = [18, 20, 24, 28]
 BOLDEN_MIN = 24   # з цього розміру (герой) кожен рядок ще й зсунутий на 1 px праворуч: вертикалі 3 px, вага як у цифр 16x32
 
-codes = list(range(32, 127)) + list(range(192, 256)) + [165, 170, 175, 178, 179, 180, 186, 191]
+codes = list(range(32, 127)) + list(range(192, 256)) + [165, 170, 175, 178, 179, 180, 186, 191] + [0x92, 0x96, 0x97, 0xAB, 0xBB, 0xB9]   # + ’ – — « » №
 codes.sort()
 
 def load(size):
