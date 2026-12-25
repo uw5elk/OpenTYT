@@ -157,6 +157,7 @@ typedef struct
 	uint8_t  agcQuiet;           /* половин підряд без насичення і з малим піком */
 	int8_t   savedEco;
 	uint32_t freqRx;
+	uint8_t  toneIdx;            /* тон CTCSS ретранслятора на freqRx: номер + 1 (0 -- не знайдено); після своєї передачі не шукати знову */
 	volatile uint32_t lastIrqMs;
 	/* прийом */
 	uint8_t  ramHalf, lastAny;
@@ -1296,6 +1297,7 @@ static YSF_FAR void rxProcess(void)
 			fifoFeed();
 			ysfDemodPush(&rxw()->demod, &x[q], 64, onFrame, NULL);
 		}
+		s.toneIdx = (uint8_t)(ysfToneGet(&rxw()->demod.tone) + 1);
 		__DMB();
 		s.rtail = (uint8_t)(s.rtail + 1u);
 	}
@@ -1316,6 +1318,14 @@ static YSF_FAR void enterRx(void)
 	soundInit();
 	memset(rxw(), 0, sizeof(ysfRxWork_t));
 	ysfDemodInit(&rxw()->demod);
+	if ((s.toneIdx != 0u) && (s.freqRx == currentRadioDevice->currentRxFrequency))
+	{
+		ysfToneSet(&rxw()->demod.tone, (int8_t)(s.toneIdx - 1u));
+	}
+	else
+	{
+		s.toneIdx = 0u;
+	}
 	s.magic = RX_MAGIC;
 #if defined(PARROT_ENABLED)
 	pr.st = PR_IDLE;   /* інший канал, підказка, кінець повтору -- записане не повторюємо */
@@ -2002,6 +2012,14 @@ bool ysfModemDiagText(char *buf, int len)
 
 		snprintf(buf, (size_t)len, "%sE%lu L%u M%lu S%lu G%u", pre[(d.mode < 11u) ? d.mode : 0u],
 				(unsigned long)((e + 5u) / 10u), (unsigned)d.lost, (unsigned long)m, (unsigned long)sc, (unsigned)s.g3e);
+		if (s.toneIdx != 0u)
+		{
+			/* T -- знайдений тон CTCSS ретранслятора, Гц (S тоді не показуємо: місця мало, насичення вже виправлено) */
+			uint16_t hz10 = (s.magic == RX_MAGIC) ? ysfToneHz10(&rxw()->demod.tone) : 0u;
+
+			snprintf(buf, (size_t)len, "%sE%lu L%u M%lu G%u T%u", pre[(d.mode < 11u) ? d.mode : 0u],
+					(unsigned long)((e + 5u) / 10u), (unsigned)d.lost, (unsigned long)m, (unsigned)s.g3e, (unsigned)((hz10 + 5u) / 10u));
+		}
 		if (d.underruns)
 		{
 			size_t l = strlen(buf);

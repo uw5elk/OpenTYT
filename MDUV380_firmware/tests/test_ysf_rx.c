@@ -65,6 +65,9 @@ static void buildFrames(void)
 static int16_t *audio;
 static int nAudio;
 
+static int lead = 12000;         /* 0,5 с шуму перед сигналом (24 кГц) */
+static double toneHz, toneAmp;   /* тон CTCSS ретранслятора під C4FM (частка від крайнього рівня) */
+
 static void modulate(double amp, double noise, double dc, int phase24)
 {
 	static double h[81];
@@ -77,7 +80,7 @@ static void modulate(double amp, double noise, double dc, int phase24)
 		else v = (sin(M_PI * t * (1 - a)) + 4 * a * t * cos(M_PI * t * (1 + a))) / (M_PI * t * (1 - 16 * a * a * t * t));
 		h[i] = v;
 	}
-	int lead = 24000 / 2;   /* 0,5 с шуму перед сигналом */
+	/* lead -- відліки 24 кГц шуму перед сигналом */
 	int n24 = lead + nsym * sps + 2 * taps + 2400;
 	double *x = calloc((size_t)n24, sizeof(double));
 	for (int s = 0; s < nsym; s++)
@@ -91,7 +94,7 @@ static void modulate(double amp, double noise, double dc, int phase24)
 	audio = malloc((size_t)nAudio * sizeof(int16_t));
 	for (int i = 0; i < nAudio; i++)
 	{
-		double v = x[3 * i] * amp / 3.0 + dc + gauss() * noise * amp;
+		double v = x[3 * i] * amp / 3.0 + dc + gauss() * noise * amp + toneAmp * amp * sin(2.0 * M_PI * toneHz * i / 8000.0);
 		audio[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 	}
 	free(x);
@@ -225,6 +228,15 @@ int main(void)
 	loop("шум 10%, слабкий", 900, 0.10, 300, 4, 256, 1);
 	loop("шматки по 37 відліків", 3000, 0.05, 0, 1, 37, 1);
 	loop("шум 25% (на межі)", 3000, 0.25, 0, 3, 256, 0);
+
+	/* 5. Тон CTCSS ретранслятора (0,3 від крайнього рівня): без віднімача кадри губляться; тон шукається ~1 с,
+	 *    тому 1,5 с тону перед сигналом (ретранслятор уже передає), частота зсунута на 0,3 % від стандартної */
+	printf("тон CTCSS під C4FM:\n");
+	toneAmp = 0.3;
+	toneHz = 127.3 * 1.003; lead = 36000; loop("127,3 Гц +0,3 %", 3000, 0.05, 0, 0, 256, 1);
+	toneHz = 67.0 * 0.997; loop("67,0 Гц -0,3 %", 3000, 0.05, 0, 2, 256, 1);
+	toneHz = 250.3; loop("250,3 Гц", 3000, 0.05, 0, 1, 256, 1);
+	toneAmp = 0.0; lead = 12000;
 
 	printf("%s (%d)\n", fails ? "ПРОВАЛ" : "OK", fails);
 	return fails ? 1 : 0;

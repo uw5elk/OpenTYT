@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "functions/ysf_tone.h"
 
 #define YSF_DEMOD_TAPS       27      /* на фазу інтерполятора (81 / 3) */
 #define YSF_DEMOD_RING       128     /* відліки 24 кГц для кореляції sync (потрібно 96) */
@@ -40,6 +41,7 @@ typedef struct
 	uint8_t  frame[120];
 	/* лічильники */
 	uint32_t syncs, lockedSyncs, lost;
+	ysfTone_t tone;                  /* тон CTCSS ретранслятора під C4FM -- знайти й відняти */
 } ysfDemod_t;
 
 typedef void (*ysfDemodFrameCb_t)(const uint8_t frame[120], float evm, bool fromLock, void *ctx);

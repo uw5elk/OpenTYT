@@ -43,6 +43,7 @@ YSF_FAR void ysfDemodInit(ysfDemod_t *d)
 {
 	memset(d, 0, sizeof(*d));
 	d->sign = 1;
+	ysfToneInit(&d->tone);
 }
 
 static inline float yAt(const ysfDemod_t *d, uint32_t n)
@@ -261,7 +262,7 @@ YSF_FAR void ysfDemodPush(ysfDemod_t *d, const int16_t *x, int n, ysfDemodFrameC
 		float v = (float)x[i];
 
 		d->dc += (v - d->dc) * (1.0f / 512.0f);     /* постійна складова, ~64 мс */
-		d->x[d->xPos] = v - d->dc;
+		d->x[d->xPos] = ysfToneStep(&d->tone, (v - d->dc));   /* тон CTCSS ретранслятора -- геть */
 		d->xPos = (uint8_t)((d->xPos + 1u) % YSF_DEMOD_TAPS);
 		for (int p = 0; p < 3; p++)
 		{
