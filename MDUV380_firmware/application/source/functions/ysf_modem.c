@@ -62,6 +62,16 @@
 #define R_CODEC     0x22
 #define R_FM_FILT   0x34
 #define R_FM_AUDIO  0x36
+#define R_FM_RXDEV  0x3E   /* коефіцієнт девіації прийому FM: масштаб того, що чує демодулятор FM (і копія) */
+/* АРП копії: насичення (|відлік| >= AGC_CLIP) спотворює крайні рівні C4FM -- на стенді з записом етапу 0 саме воно
+ * дає E ~80-120 і M ~18 % без жодного шуму. Половина з >= AGC_HITS таких відліків -- коефіцієнт на крок менше;
+ * AGC_QUIET половин підряд з піком < AGC_LOW -- на крок назад, але не вище збереженого. */
+#define AGC_G_DEF   0x08u
+#define AGC_G_MIN   0x02u
+#define AGC_CLIP    32000
+#define AGC_HITS    2u
+#define AGC_LOW     12000
+#define AGC_QUIET   60u
 #define R_L2_CTL    0x40
 #define R_SLOT_CTL  0x41
 #define R_MOD2      0x45
@@ -126,6 +136,8 @@ typedef struct
 	uint8_t  inYsf;              /* чип у режимі YSF, s81/s34 збережено (M_OFF при inYsf -- пауза на голосову підказку) */
 	uint32_t magic;              /* стан демодулятора в ambebuffer_encode цілий (codecInit його не затер) */
 	uint8_t  s81, s34, sMod2, sMod1;
+	uint8_t  s3e, g3e;           /* коефіцієнт девіації прийому FM (0x3E): збережений і поточний (АРП копії) */
+	uint8_t  agcQuiet;           /* половин підряд без насичення і з малим піком */
 	int8_t   savedEco;
 	uint32_t freqRx;
 	volatile uint32_t lastIrqMs;
@@ -219,6 +231,8 @@ static struct
 	uint8_t  lastFn, haveFn;
 	float    evmSum;         /* сума EVM кадрів голосу */
 	uint32_t evmN;   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
+	uint32_t clip;           /* відліків копії в насиченні за виклик */
+	uint32_t samp;           /* відліків копії за виклик */
 	uint8_t  mode;
 	uint8_t  valid;
 } d;
@@ -983,6 +997,40 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 
 #define RX_MAGIC 0x59534631u   /* "YSF1" */
 
+/* АРП копії на кожну половину (32 мс) */
+static YSF_FAR void agcHalf(uint32_t hits, int32_t peak)
+{
+#if defined(YSF_DIAG)
+	if (s.callOpen)
+	{
+		d.clip += hits;
+		d.samp += HALF_SAMPLES;
+	}
+#endif
+	if (hits >= AGC_HITS)
+	{
+		s.agcQuiet = 0;
+		if (s.g3e > AGC_G_MIN)
+		{
+			s.g3e--;
+			wr(PAGE_SYS, R_FM_RXDEV, s.g3e);
+		}
+	}
+	else if ((peak < AGC_LOW) && (s.g3e < s.s3e))
+	{
+		if (++s.agcQuiet >= AGC_QUIET)
+		{
+			s.agcQuiet = 0;
+			s.g3e++;
+			wr(PAGE_SYS, R_FM_RXDEV, s.g3e);
+		}
+	}
+	else
+	{
+		s.agcQuiet = 0;
+	}
+}
+
 static YSF_FAR void rxProcess(void)
 {
 	if (s.magic != RX_MAGIC)
@@ -995,10 +1043,23 @@ static YSF_FAR void rxProcess(void)
 		uint8_t *h = rxw()->ring[s.rtail % RX_HALVES];
 		int16_t *x = (int16_t *)(void *)h;
 
+		uint32_t hits = 0u;
+		int32_t pk = 0;
+
 		for (uint32_t i = 0; i < HALF_SAMPLES; i++)   /* big endian -> як є, на місці */
 		{
 			x[i] = (int16_t)((h[2 * i] << 8) | h[2 * i + 1]);
+			int32_t a = (x[i] < 0) ? -(int32_t)x[i] : (int32_t)x[i];
+			if (a >= AGC_CLIP)
+			{
+				hits++;
+			}
+			if (a > pk)
+			{
+				pk = a;
+			}
 		}
+		agcHalf(hits, pk);
 		for (uint32_t q = 0; q < HALF_SAMPLES; q += 64u)   /* по 8 мс: між шматками -- підживити FIFO */
 		{
 			fifoFeed();
@@ -1053,6 +1114,7 @@ static YSF_FAR void leaveYsf(void)
 	s.inYsf = 0;
 	wr(PAGE_SYS, R_INT_MASK, s.s81);
 	wr(PAGE_SYS, R_FM_FILT, s.s34);
+	wr(PAGE_SYS, R_FM_RXDEV, s.s3e);
 	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
 	codecInitInternalBuffers();      /* кодеру -- його таблиці назад */
 	soundInit();
@@ -1519,6 +1581,13 @@ YSF_FAR bool ysfModemTaskTick(void)
 		chipQuiet();
 		s.s81 = rd(PAGE_SYS, R_INT_MASK);
 		s.s34 = rd(PAGE_SYS, R_FM_FILT);
+		s.s3e = rd(PAGE_SYS, R_FM_RXDEV);
+		if ((s.s3e == 0u) || (s.s3e > 0x1Fu))
+		{
+			s.s3e = AGC_G_DEF;
+		}
+		s.g3e = s.s3e;
+		s.agcQuiet = 0;
 		ecoOff();
 		s.inYsf = 1;
 		s.mode = M_OFF;
@@ -1653,8 +1722,17 @@ bool ysfModemDiagText(char *buf, int len)
 		uint32_t m = (d.evmN > 0u) ? (uint32_t)((d.evmSum * 100.0f) / (float)d.evmN + 0.5f) : 0u;
 
 		(void)rate;
-		snprintf(buf, (size_t)len, "%sU%u E%lu.%lu L%u M%lu", pre[(d.mode < 11u) ? d.mode : 0u], (unsigned)d.underruns,
-				(unsigned long)(e / 10u), (unsigned long)(e % 10u), (unsigned)d.lost, (unsigned long)m);
+		/* S -- відліки копії в насиченні, ‰; G -- коефіцієнт 0x3E зараз (АРП) */
+		uint32_t sc = (d.samp > 0u) ? (uint32_t)(((uint64_t)d.clip * 1000u) / d.samp) : 0u;
+
+		snprintf(buf, (size_t)len, "%sE%lu L%u M%lu S%lu G%u", pre[(d.mode < 11u) ? d.mode : 0u],
+				(unsigned long)((e + 5u) / 10u), (unsigned)d.lost, (unsigned long)m, (unsigned long)sc, (unsigned)s.g3e);
+		if (d.underruns)
+		{
+			size_t l = strlen(buf);
+
+			snprintf(buf + l, (size_t)len - l, " U%u", (unsigned)d.underruns);
+		}
 	}
 	return true;
 }

@@ -19,6 +19,7 @@
 #define SYNC_TH        0.80f        /* пошук з нуля */
 #define SYNC_TH_LOCK   0.55f        /* у вікні після доброго кадру */
 #define SYNC_WIN       8
+#define LV_MU          0.03f        /* крок стеження центрів рівнів */
 
 /* RRC 0,2, 8 символів в обидва боки, 24 кГц (81 відлік, нормовано за енергією); фаза p -- кожен третій від p. */
 static const float RRC[81] = {
@@ -90,6 +91,25 @@ static YSF_FAR void startFrame(ysfDemod_t *d, uint32_t end, float corr, bool fro
 	{
 		return;
 	}
+	/* центри рівнів: навпіл -- пряма з sync і середнє символів кожного рівня в sync (у sync є всі чотири) */
+	{
+		float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float cnt[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		for (int k = 0; k < SYNC_SYMS; k++)
+		{
+			int li = (SYNC_LV[k] + 3) / 2;
+
+			sum[li] += (float)d->sign * yAt(d, s0 + (uint32_t)(k * SPS));
+			cnt[li] += 1.0f;
+		}
+		for (int li = 0; li < 4; li++)
+		{
+			float lin = d->a * (float)(2 * li - 3) + d->b;
+
+			d->cen[li] = (cnt[li] > 0.0f) ? (0.5f * lin + 0.5f * (sum[li] / cnt[li])) : lin;
+		}
+	}
 	static const uint8_t sync[5] = { 0xD4, 0x71, 0xC9, 0x63, 0x4D };
 	memcpy(d->frame, sync, 5);
 	d->symIdx = SYNC_SYMS;
@@ -107,30 +127,34 @@ static YSF_FAR void startFrame(ysfDemod_t *d, uint32_t end, float corr, bool fro
 
 static YSF_FAR void takeSymbol(ysfDemod_t *d, float y, ysfDemodFrameCb_t cb, void *ctx)
 {
-	float v = ((float)d->sign * y - d->b) / d->a;
+	float r = (float)d->sign * y;
+	float v = (r - d->b) / d->a;
 	uint8_t dib;
 	float lv;
+	int li;
 
-	if (v >= 2.0f)
+	if (r >= 0.5f * (d->cen[2] + d->cen[3]))
 	{
+		li = 3;
 		dib = 1u;   /* +3 */
-		lv = 3.0f;
 	}
-	else if (v >= 0.0f)
+	else if (r >= 0.5f * (d->cen[1] + d->cen[2]))
 	{
+		li = 2;
 		dib = 0u;   /* +1 */
-		lv = 1.0f;
 	}
-	else if (v >= -2.0f)
+	else if (r >= 0.5f * (d->cen[0] + d->cen[1]))
 	{
+		li = 1;
 		dib = 2u;   /* -1 */
-		lv = -1.0f;
 	}
 	else
 	{
+		li = 0;
 		dib = 3u;   /* -3 */
-		lv = -3.0f;
 	}
+	lv = (float)(2 * li - 3);
+	d->cen[li] += LV_MU * (r - d->cen[li]);
 	d->evmAcc += (v - lv) * (v - lv);
 	int i = d->symIdx;
 	d->frame[i >> 2] = (uint8_t)((d->frame[i >> 2] & ~(3u << (6 - 2 * (i & 3)))) | (dib << (6 - 2 * (i & 3))));
