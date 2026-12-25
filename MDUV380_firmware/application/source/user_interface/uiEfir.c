@@ -378,6 +378,9 @@ static void printLeft(int16_t x0, int16_t x1, int16_t y, const char *str, ucFont
 /* Розкладка середини екрана (його прохання 2026-12-25: назва каналу й TG/DG-ID гармонійніші за розміром).
  * 1 (A): назва 12x24, герой 12x24; 2 (B): назва 10x20, герой 14x28. Між рядком A (y=20) і рядком інфо (y=68) -- 48 px. */
 uint8_t efirLayout = 2;
+/* Номер каналу (його питання 2026-12-25 «Може прибрати номер каналу?»): 0 -- ніде, 1 -- фішкою в рядку A, 2 -- фішкою в
+ * рядку зони, після назви зони. */
+uint8_t efirChNum = 1;
 
 static efirFontId_t nameFont(void)
 {
@@ -1371,10 +1374,28 @@ static void drawZoneLine(void)
 		char zb[EFIR_TEXT_LEN];
 
 		zoneSplit(name, sizeof(name), num, sizeof(num), roam, sizeof(roam));
-		// лише назва зони (номер каналу -- фішкою в рядку A)
+		// назва зони; номер каналу -- фішкою в рядку A або тут, після назви (efirChNum)
 		snprintf(zb, sizeof(zb), "%s", name);
 		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-		printLeft(0, x, EFIR_Y_ZONE, zb, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		if ((efirChNum == 2) && num[0] && (s_screen == EFIR_SCREEN_CHANNEL))
+		{
+			bool skip = (num[0] == '^');
+			const char *n = (skip ? (num + 1) : num);
+			int16_t cw = (int16_t)((strlen(n) * 8) + 3);
+			size_t nl = strlen(zb);
+			int16_t room = (int16_t)(x - cw - 4);
+
+			while ((nl > 0U) && ((int16_t)(nl * 8U) > room))
+			{
+				zb[--nl] = 0;
+			}
+			printLeft(0, room, EFIR_Y_ZONE, zb, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+			textChip((int16_t)((nl * 8U) + 3U + cw), EFIR_Y_ZONE, THEME_ITEM_FG_ZONE_NAME, n, (skip == false));
+		}
+		else
+		{
+			printLeft(0, x, EFIR_Y_ZONE, zb, FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		}
 	}
 	displayThemeResetToDefault();
 }
@@ -1582,7 +1603,7 @@ void efirFinish(bool qso)
 				int16_t ax = 0;
 
 				zoneSplit(name, sizeof(name), num, sizeof(num), roam, sizeof(roam));
-				if (num[0])
+				if (num[0] && (efirChNum == 1))
 				{
 					bool skip = (num[0] == '^');   // канал пропускається скануванням -- фішка контуром
 
