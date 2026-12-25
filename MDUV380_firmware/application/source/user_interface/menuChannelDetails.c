@@ -41,6 +41,32 @@
 #define CH_NAME_KEY_HINT 1
 #define CH_NAME_HINT_Y   (DISPLAY_SIZE_Y - 12)   /* нижній рядок екрана: заміщує останній (7-й) пункт списку, поки виділено «Назва» */
 #endif
+#include "functions/codeplug.h"
+/* 2026-12-25 (ENABLE_CH_NAME_MT): назва каналу набирається як повідомлення -- multitap з кирилицею (functions/sms_multitap.c), «#» -- режим
+ * «АБВ» -> «абв» -> «ABC» -> «abc» -> «123», довге «#» -- шпаргалка розкладки, ЛІВОРУЧ стирає, набір завжди в кінець (як назва контакту, R23).
+ * Сира назва з кодплага (GBK / UTF-8 з CPS) перекодовується в cp1251 лише при першій правці: не редагована назва пишеться назад байт-у-байт, як і раніше. */
+#if defined(ENABLE_CH_NAME_MT) && defined(CH_NAME_KEY_HINT) && defined(APRS_R21_NAMES)
+#define CH_NAME_MT 1
+#include "functions/sms_multitap.h"
+#include "functions/ticks.h"
+#if defined(ENABLE_RODATA_AFTER_CODEC_LD)
+#define CHMT_FAR __attribute__((section(".sfr_test_text"), noinline))   /* код набору -- після кодека: вікно до кодека майже повне */
+#else
+#define CHMT_FAR
+#endif
+#include "user_interface/languages/aprsmode_ua.h"   /* APRSM_L_MTHINT -- «#:режим» */
+#include "user_interface/languages/messages_ua.h"   /* MSGS_TITLE_LAYOUT_FMT / MSGS_HINT_LAYOUT -- шпаргалка, як у «Повідомленнях» */
+static struct
+{
+	char     key;      /* клавіша, що гортається (0 -- нічого) */
+	uint8_t  idx;
+	uint8_t  mode;
+	uint8_t  edited;   /* channelName уже в cp1251 (була правка) */
+	uint8_t  sheet;    /* показано шпаргалку */
+	char     swallow;  /* клавіша, що закрила шпаргалку: її відпускання не обробляється */
+	uint32_t ms;
+} chMt;
+#endif
 #include "functions/aes_key_name.h"   /* R64C: ім'я ключа в «Деталях каналу» (лише з ENABLE_AES_KEY_NAMES) */
 #if defined(AES_KEY_NAMES_ENABLED)
 #include "user_interface/languages/aeskeys_ua.h"
@@ -288,6 +314,10 @@ menuStatus_t menuChannelDetails(uiEvent_t *ev, bool isFirstRun)
 #endif
 			namePos = 5;
 		}
+#if defined(CH_NAME_MT)
+		memset(&chMt, 0, sizeof(chMt));
+		chMt.mode = (uint8_t)((channelName[0] == 0) ? SMS_MT_UA_UP : SMS_MT_UA_LO);   /* порожня назва починається з великої */
+#endif
 
 		voicePromptsInit();
 		voicePromptsAppendPrompt(PROMPT_SILENCE);
@@ -319,10 +349,197 @@ menuStatus_t menuChannelDetails(uiEvent_t *ev, bool isFirstRun)
 #if defined(APRS_R21_NAMES)
 /* CC X1: позиція курсора в ПОКАЗАНІЙ назві. channelName (сирі байти кодплуга) лишається буфером редагування, а на екран назва йде перекодованою
  * (пара GBK 2 байти -> 1 літера cp1251): курсор мусить стояти після перекодованого префікса, а не після namePos сирих байтів. */
+#if defined(CH_NAME_MT)
+static CHMT_FAR uint8_t chMtMode(void)
+{
+	return (chMt.mode < SMS_MT_MODES) ? chMt.mode : (uint8_t)SMS_MT_DEFAULT;
+}
+
+/* Перша правка: назва -- у cp1251 (як показано), далі редагується вона. */
+static CHMT_FAR void chMtBegin(void)
+{
+	if (chMt.edited == 0)
+	{
+		codeplugUtilConvertBufToDisplayString(tmpChannel.name, channelName, 16);
+		chMt.edited = 1;
+	}
+}
+
+static CHMT_FAR void chMtCommit(void)
+{
+	if (chMt.key != 0)
+	{
+		smsMt_t mt = { chMt.key, chMt.idx };
+		int16_t p = (int16_t)(strlen(channelName) - 1U);   /* символ перегляду -- в останній позиції */
+
+		smsMtCommit(&mt, &p);
+		chMt.key = 0;
+		chMt.idx = 0;
+	}
+}
+
+static CHMT_FAR bool chMtIsKey(uint32_t key)
+{
+	return ((key >= '0') && (key <= '9')) || (key == '*') || (key == KEY_HASH);
+}
+
+static CHMT_FAR void chMtBackspace(void)
+{
+	smsMt_t mt = { chMt.key, chMt.idx };
+	int16_t p;
+
+	chMtBegin();
+	p = (int16_t)strlen(channelName);
+	if (mt.key != 0)
+	{
+		p--;
+	}
+	smsMtBackspace(&mt, channelName, &p);
+	chMt.key = mt.key;
+	chMt.idx = mt.idx;
+}
+
+static CHMT_FAR void chMtLayoutShow(void)
+{
+	char title[24];
+
+	snprintf(title, sizeof(title), MSGS_TITLE_LAYOUT_FMT, smsMtModeLabel(chMtMode()));
+	uiSmsKeyLayoutDraw(chMtMode(), title, MSGS_HINT_LAYOUT);
+	displayRender();
+}
+
+/* Текстова клавіша в рядку «Назва»: цифри / «*» -- на натисканні; «#» коротко -- режим, довго -- шпаргалка. true -- перемалювати. */
+static CHMT_FAR bool chMtKey(uiEvent_t *ev)
+{
+	char k = (char)ev->keys.key;
+	uint8_t mode = chMtMode();
+	smsMt_t mt = { chMt.key, chMt.idx };
+	int16_t p;
+
+	if (k == KEY_HASH)
+	{
+		if (KEYCHECK_LONGDOWN(ev->keys, KEY_HASH))
+		{
+			chMtCommit();
+			chMt.sheet = 1;
+			chMtLayoutShow();
+			return false;
+		}
+		if (KEYCHECK_SHORTUP(ev->keys, KEY_HASH) == false)
+		{
+			return false;
+		}
+		p = (int16_t)strlen(channelName);
+		if (mt.key != 0)
+		{
+			p--;
+		}
+		smsMtCommit(&mt, &p);
+		chMt.mode = smsMtModeNext(mode);
+	}
+	else
+	{
+		uint32_t now;
+		bool same;
+
+		if ((ev->keys.event & KEY_MOD_LONG) || ((ev->keys.event & KEY_MOD_PRESS) == 0) || (smsMtKeyMap(mode, k) == NULL))
+		{
+			return false;
+		}
+		chMtBegin();
+		p = (int16_t)strlen(channelName);
+		if (mt.key != 0)
+		{
+			p--;
+		}
+		now = ticksGetMillis();
+		same = (mt.key == k) && ((now - chMt.ms) < SMS_MT_TIMEOUT_MS);
+		if (smsMtKey(&mt, mode, k, same, channelName, &p, 16) == 1)
+		{
+			chMt.ms = now;
+		}
+	}
+	chMt.key = mt.key;
+	chMt.idx = mt.idx;
+	return true;
+}
+static CHMT_FAR void chMtHint(void)
+{
+	/* як у назві контакту: плашка режиму, «#:режим» (або літери клавіші, що гортається) і лічильник */
+	const char *lbl = smsMtModeLabel(chMtMode());
+	int16_t chipW = (int16_t)((strlen(lbl) * 6U) + 4U);
+	char cnt[8];
+
+	displayThemeApply(THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_BG);
+	displayFillRect(0, CH_NAME_HINT_Y, chipW, 10, false);
+	displayPrintCore(2, (int16_t)(CH_NAME_HINT_Y + 1), lbl, FONT_SIZE_1, TEXT_ALIGN_LEFT, true);
+	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+	if (chMt.key != 0)
+	{
+		uiSmsKeyHintMap(smsMtKeyMap(chMtMode(), chMt.key), (int)chMt.idx, (int16_t)(chipW + 4), (int16_t)(CH_NAME_HINT_Y + 1));
+	}
+	else
+	{
+		displayPrintAt((uint16_t)(chipW + 4), (uint16_t)(CH_NAME_HINT_Y + 1), APRSM_L_MTHINT, FONT_SIZE_1);
+		snprintf(cnt, sizeof(cnt), "%d/16", (int)strlen(channelName));
+		displayPrintCore(0, (int16_t)(CH_NAME_HINT_Y + 1), cnt, FONT_SIZE_1, TEXT_ALIGN_RIGHT, false);
+	}
+	displayThemeResetToDefault();
+}
+
+
+/* Шпаргалка, ковтання відпускання і підтвердження символу, що гортається. true -- подію спожито. */
+static CHMT_FAR bool chMtPreKey(uiEvent_t *ev)
+{
+	/* шпаргалку закриває НАТИСКАННЯ будь-якої клавіші; її відпускання (зелена / червона діють на відпусканні) ковтаємо */
+	if (chMt.sheet)
+	{
+		if ((ev->keys.event & KEY_MOD_PRESS) && ((ev->keys.event & KEY_MOD_LONG) == 0))
+		{
+			chMt.sheet = 0;
+			chMt.swallow = (char)((ev->keys.event & KEY_MOD_UP) ? 0 : ev->keys.key);
+			updateScreen(false, false);
+		}
+		return true;
+	}
+	if (chMt.swallow != 0)
+	{
+		if ((ev->keys.key == chMt.swallow) && (ev->keys.event & KEY_MOD_UP))
+		{
+			chMt.swallow = 0;
+			return true;
+		}
+		if (ev->keys.event & KEY_MOD_PRESS)
+		{
+			chMt.swallow = 0;
+		}
+	}
+	/* будь-яка не текстова клавіша спершу підтверджує символ, що гортається (ЛІВОРУЧ у назві -- стирає його) */
+	if ((chMt.key != 0) && (ev->keys.key != 0) && (ev->keys.event & KEY_MOD_PRESS) && (chMtIsKey(ev->keys.key) == false)
+			&& ((ev->keys.key != KEY_LEFT) || (menuDataGlobal.currentItemIndex != CH_DETAILS_NAME)))
+	{
+		chMtCommit();
+	}
+	return false;
+}
+#endif
+
 static int chNameDisplayPos(void)
 {
 	char tmp[SCREEN_LINE_BUFFER_SIZE];
 	int n = MIN(namePos, 16);
+#if defined(CH_NAME_MT)
+	if (chMt.edited)
+	{
+		n = (int)strlen(channelName);
+		if ((chMt.key != 0) && (n > 0))
+		{
+			n--;   /* курсор -- під символом, що гортається */
+		}
+		return n;
+	}
+	n = (int)strlen(channelName);   /* без правки курсор -- у кінці показаної назви */
+#endif
 
 	memcpy(tmp, channelName, (size_t)n);
 	tmp[n] = 0;
@@ -450,6 +667,13 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 	voicePrompt_t rightSideUnitsPrompt;
 	const char *rightSideUnitsStr;
 
+#if defined(CH_NAME_MT)
+	if (chMt.sheet)
+	{
+		chMtLayoutShow();   /* шпаргалка розкладки, також при FUNC_REDRAW */
+		return;
+	}
+#endif
 	displayClearBuf();
 
 	bool settingOption = uiQuickKeysShowChoices(buf, SCREEN_LINE_BUFFER_SIZE, currentLanguage->channel_details);
@@ -484,7 +708,11 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 	}
 	else
 	{
+#if defined(CH_NAME_MT)
+		keypadAlphaEnable = false;   /* набір назви -- власний multitap (chMtKey), клавіші приходять сирими */
+#else
 		keypadAlphaEnable = (menuDataGlobal.currentItemIndex == CH_DETAILS_NAME);
+#endif
 
 #if defined(CH_NAME_KEY_HINT)
 		// R98-FIX2 Л: поки набираємо «Назву» -- нижній рядок екрана займає підказка літер; останній пункт списку на цей час не малюється (щоб не накладались)
@@ -530,6 +758,9 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						/* CC X1: на екран -- перекодована копія (як на головному екрані, uiChannelMode.c), редагується далі сирий channelName;
 						 * байти, що йдуть у кодплаг (codeplugUtilConvertStringToBuf нижче), не змінюються */
 						rightSideVar[SCREEN_LINE_BUFFER_SIZE - 1] = 0;
+#if defined(CH_NAME_MT)
+						if (chMt.edited == 0)   /* після правки channelName уже в cp1251 */
+#endif
 						aprsNameToDisplay(rightSideVar);
 #endif
 					break;
@@ -1109,6 +1340,9 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 #if defined(CH_NAME_KEY_HINT)
 	if ((settingOption == false) && (uiDataGlobal.FreqEnter.index == 0) && (menuDataGlobal.currentItemIndex == CH_DETAILS_NAME) && (uiDataGlobal.currentSelectedChannelNumber != CH_DETAILS_VFO_CHANNEL))
 	{
+#if defined(CH_NAME_MT)
+		chMtHint();
+#else
 		int alphaIdx = 0;
 		const char *alphaMap = keypadAlphaPreviewMap(&alphaIdx);
 
@@ -1124,6 +1358,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 		}
 
 		displayThemeResetToDefault();
+#endif
 	}
 #endif
 
@@ -1162,6 +1397,13 @@ static void handleEvent(uiEvent_t *ev)
 			return;
 		}
 	}
+
+#if defined(CH_NAME_MT)
+	if ((ev->events & KEY_EVENT) && chMtPreKey(ev))
+	{
+		return;
+	}
+#endif
 
 	if (ev->events & FUNCTION_EVENT)
 	{
@@ -1456,8 +1698,10 @@ static void handleEvent(uiEvent_t *ev)
 		{
 			if (menuDataGlobal.currentItemIndex == CH_DETAILS_NAME)
 			{
+#if !defined(CH_NAME_MT)
 				namePos = strlen(channelName);
 				updateScreen(false, !voicePromptsIsPlaying());
+#endif
 			}
 			else if ((menuDataGlobal.currentItemIndex == CH_DETAILS_RXCSS) || (menuDataGlobal.currentItemIndex == CH_DETAILS_TXCSS))
 			{
@@ -1481,9 +1725,13 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_NAME:
 					if (uiDataGlobal.currentSelectedChannelNumber != CH_DETAILS_VFO_CHANNEL)
 					{
+#if defined(CH_NAME_MT)
+						allowedToSpeakUpdate = false;   /* праворуч у назві -- нічого: набір завжди в кінець, як у повідомленнях */
+#else
 						moveCursorRightInString(channelName, &namePos, 16, BUTTONCHECK_DOWN(ev, BUTTON_SK2));
 						updateCursor(true);
 						allowedToSpeakUpdate = (strlen(channelName) == 0);
+#endif
 					}
 					break;
 				case CH_DETAILS_RXFREQ:
@@ -1749,8 +1997,10 @@ static void handleEvent(uiEvent_t *ev)
 		{
 			if (menuDataGlobal.currentItemIndex == CH_DETAILS_NAME)
 			{
+#if !defined(CH_NAME_MT)
 				namePos = 0;
 				updateScreen(false, !voicePromptsIsPlaying());
+#endif
 			}
 			else if ((menuDataGlobal.currentItemIndex == CH_DETAILS_RXCSS) || (menuDataGlobal.currentItemIndex == CH_DETAILS_TXCSS))
 			{
@@ -1774,9 +2024,14 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_NAME:
 					if (uiDataGlobal.currentSelectedChannelNumber != CH_DETAILS_VFO_CHANNEL)
 					{
+#if defined(CH_NAME_MT)
+						chMtBackspace();   /* ліворуч -- стерти символ, як у повідомленнях */
+						allowedToSpeakUpdate = (strlen(channelName) == 0);
+#else
 						moveCursorLeftInString(channelName, &namePos, BUTTONCHECK_DOWN(ev, BUTTON_SK2));
 						updateCursor(true);
 						allowedToSpeakUpdate = (strlen(channelName) == 0);
+#endif
 					}
 					break;
 				case CH_DETAILS_RXFREQ:
@@ -2055,6 +2310,13 @@ static void handleEvent(uiEvent_t *ev)
 		{
 			// vk3kyy - Commented this out, as BUTTON_SK2 is now changed in the enclosing if, as this was needed so that QuicKeys worked (see also next comment below)
 			//if (!BUTTONCHECK_DOWN(ev, BUTTON_SK2))
+#if defined(CH_NAME_MT)
+			if (chMtIsKey(ev->keys.key) && chMtKey(ev))
+			{
+				updateScreen(false, false);
+				updateCursor(true);
+			}
+#else
 			{
 				if ((ev->keys.event == KEY_MOD_PREVIEW) && (namePos < 16))
 				{
@@ -2075,6 +2337,7 @@ static void handleEvent(uiEvent_t *ev)
 					updateScreen(false, false);
 				}
 			}
+#endif
 			/*
 			 * vk3kyy - needed to stop this code because it interferes with the QuickKeys and saveing of the channel SK2 + Green
 			 * And I don't know what it was intended to do.

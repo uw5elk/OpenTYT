@@ -22,6 +22,11 @@
 #include "functions/ysf_modem.h"
 #include "functions/wiresx_rooms.h"
 #include "io/keyboard.h"
+#include "functions/sms_multitap.h"
+#include "user_interface/uiSmsKeys.h"
+#if !defined(SMS_MT_DEFAULT)
+#error "WIRES-X: пошук потребує набору як у повідомленнях (functions/sms_multitap.h)"
+#endif
 #include "functions/sound.h"
 #include "functions/ticks.h"
 #include <string.h>
@@ -77,8 +82,10 @@ static struct
 	uint16_t pend;               /* start сторінки, що запитано */
 	uint16_t lsig;               /* підпис списку в буфері модема: інший -- буфер затерто */
 	uint32_t favMask;            /* які рядки сторінки в обраному */
-	uint8_t  qlen;
-	char     qprev;              /* літера, що зараз гортається на клавіші (ще не додана) */
+	char     qkey;               /* пошук: клавіша, що гортається (0 -- нічого); її літера вже стоїть останньою в q */
+	uint8_t  qidx;
+	uint8_t  qmode;              /* SMS_MT_LAT_UP або SMS_MT_NUM: назви кімнат -- латиниця й цифри, кирилиця не потрібна */
+	uint32_t qms;                /* час останнього натискання (вікно multitap) */
 	char     q[WX_ROOM_NAME_LEN + 1];
 } w;
 
@@ -510,31 +517,42 @@ static WXU_FAR void drawList(void)
 
 static WXU_FAR void drawSearch(void)
 {
-	char shown[WX_ROOM_NAME_LEN + 2];
 	int cw = efirFonts[EFIR_FONT_20].w;
-	int n;
+	int n = (int)strlen(w.q);
+	int cur = ((w.qkey != 0) && (n > 0)) ? (n - 1) : n;   /* курсор -- під літерою, що гортається, або за текстом */
 	int x0;
+	const char *lbl = smsMtModeLabel(w.qmode);
+	int16_t chipW = (int16_t)((strlen(lbl) * 6U) + 4U);
 
 	title(TILE_NAME[T_SEARCH]);
 	tile(64, 22, TILE_RGB[T_SEARCH], wxIc_t_search, false);
-	memcpy(shown, w.q, w.qlen);
-	n = w.qlen;
-	if (w.qprev && (n < WX_ROOM_NAME_LEN))
-	{
-		shown[n++] = w.qprev;
-	}
-	shown[n] = 0;
 	x0 = (n <= 14) ? ((W - (14 * cw)) / 2) : (W - (n * cw));   /* 14 літер -- на всю ширину; довше -- видно кінець */
 	displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT, THEME_ITEM_BG);
-	efirFontPrint((int16_t)x0, W - 1, 64, shown, EFIR_FONT_20, false);
+	efirFontPrint((int16_t)x0, W - 1, 64, w.q, EFIR_FONT_20, false);
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
-	displayFillRect((int16_t)(x0 + (w.qlen * cw)), 86, (int16_t)(cw - 2), 2, false);   /* курсор -- під місцем наступної літери */
-	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-	displayPrintCore(0, 96, U"Початок назви, латиницею", FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
-	hintBar();
-	if ((w.qlen > 0u) || w.qprev)
+	if (cur < WX_ROOM_NAME_LEN)
 	{
-		keyHint(58, true, IC(s_search), RGB_GREEN);
+		displayFillRect((int16_t)(x0 + (cur * cw)), 86, (int16_t)(cw - 2), 2, false);
+	}
+	displayThemeApply(THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
+	if (w.qkey != 0)
+	{
+		uiSmsKeyHintMap(smsMtKeyMap(w.qmode, w.qkey), (int)w.qidx, 24, 96);   /* літери клавіші, що гортається, -- як у повідомленнях */
+	}
+	else
+	{
+		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+		displayPrintCore(0, 96, U"Початок назви кімнати", FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
+	}
+	hintBar();
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(2, H - 10, chipW, 9, false);
+	displayPrintCore(4, H - 9, lbl, FONT_SIZE_1, TEXT_ALIGN_LEFT, true);
+	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+	displayPrintCore((int16_t)(chipW + 6), H - 9, U"#:режим", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	if (n > 0)
+	{
+		keyHint(118, true, IC(s_search), RGB_GREEN);
 	}
 }
 
@@ -746,9 +764,13 @@ static WXU_FAR void tileAction(void)
 			break;
 		case T_SEARCH:
 			w.err = ER_NONE;
-			w.qprev = 0;
-			w.qlen = (uint8_t)strlen(w.q);   /* попередній запит лишається: червона стирає */
-			keypadAlphaEnable = true;
+			w.qkey = 0;                 /* попередній запит лишається: червона стирає */
+			w.qidx = 0;
+			if (w.qmode != SMS_MT_NUM)
+			{
+				w.qmode = SMS_MT_LAT_UP;
+			}
+			keypadAlphaEnable = false;  /* набір -- як у повідомленнях (sms_multitap), клавіші сирі */
 			w.view = V_SEARCH;
 			break;
 		case T_FAV:
@@ -767,67 +789,96 @@ static WXU_FAR void tileAction(void)
 	}
 }
 
+static WXU_FAR void qCommit(void)
+{
+	if (w.qkey != 0)
+	{
+		smsMt_t mt = { w.qkey, w.qidx };
+		int16_t p = (int16_t)(strlen(w.q) - 1U);
+
+		smsMtCommit(&mt, &p);
+		w.qkey = 0;
+		w.qidx = 0;
+	}
+}
+
 static WXU_FAR void searchKeys(uiEvent_t *ev)
 {
-	if ((ev->keys.event == KEY_MOD_PREVIEW) && (ev->keys.key >= 0x20) && (ev->keys.key <= 0x7E))
-	{
-		char c = (char)ev->keys.key;
+	char k = (char)ev->keys.key;
+	bool text = ((k >= '0') && (k <= '9')) || (k == '*');
 
-		w.qprev = ((c >= 'a') && (c <= 'z')) ? (char)(c - 'a' + 'A') : c;
+	if ((w.qkey != 0) && (k != 0) && (ev->keys.event & KEY_MOD_PRESS) && (text == false) && (k != KEY_HASH) && (k != KEY_LEFT) && (k != KEY_RED))
+	{
+		qCommit();   /* інша клавіша підтверджує літеру, що гортається */
+	}
+	if (text)
+	{
+		smsMt_t mt = { w.qkey, w.qidx };
+		int16_t p = (int16_t)strlen(w.q);
+		uint32_t now = ticksGetMillis();
+		bool same;
+
+		if ((ev->keys.event & KEY_MOD_LONG) || ((ev->keys.event & KEY_MOD_PRESS) == 0) || (smsMtKeyMap(w.qmode, k) == NULL))
+		{
+			return;
+		}
+		if (mt.key != 0)
+		{
+			p--;
+		}
+		same = (mt.key == k) && ((now - w.qms) < SMS_MT_TIMEOUT_MS);
+		if (smsMtKey(&mt, w.qmode, k, same, w.q, &p, WX_ROOM_NAME_LEN) == 1)
+		{
+			w.qms = now;
+		}
+		w.qkey = mt.key;
+		w.qidx = mt.idx;
 		return;
 	}
-	if ((ev->keys.event == KEY_MOD_PRESS) && (ev->keys.key >= 0x20) && (ev->keys.key <= 0x7E))
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_HASH))
 	{
-		char c = (char)ev->keys.key;
-
-		w.qprev = 0;
-		if (w.qlen < WX_ROOM_NAME_LEN)
-		{
-			w.q[w.qlen++] = ((c >= 'a') && (c <= 'z')) ? (char)(c - 'a' + 'A') : c;
-			w.q[w.qlen] = 0;
-		}
+		qCommit();
+		w.qmode = (w.qmode == SMS_MT_LAT_UP) ? (uint8_t)SMS_MT_NUM : (uint8_t)SMS_MT_LAT_UP;   /* лише «ABC» і «123» */
 		return;
 	}
-	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	if (KEYCHECK_PRESS(ev->keys, KEY_LEFT) || KEYCHECK_SHORTUP(ev->keys, KEY_RED))
 	{
-		if (w.qprev)
+		if (w.q[0] || w.qkey)
 		{
-			w.qprev = 0;
+			smsMt_t mt = { w.qkey, w.qidx };
+			int16_t p = (int16_t)strlen(w.q);
+
+			if (mt.key != 0)
+			{
+				p--;
+			}
+			smsMtBackspace(&mt, w.q, &p);
+			w.qkey = mt.key;
+			w.qidx = mt.idx;
 		}
-		else if (w.qlen > 0u)
+		else if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
 		{
-			w.q[--w.qlen] = 0;
-		}
-		else
-		{
-			keypadAlphaEnable = false;
 			w.view = V_TILES;
 		}
+		return;
 	}
-	else if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
 	{
-		if (w.qprev && (w.qlen < WX_ROOM_NAME_LEN))   /* літера, що ще гортається, -- теж у запит */
+		size_t n;
+
+		qCommit();
+		n = strlen(w.q);
+		while ((n > 0u) && (w.q[n - 1u] == ' '))
 		{
-			w.q[w.qlen++] = w.qprev;
-			w.q[w.qlen] = 0;
+			w.q[--n] = 0;
 		}
-		w.qprev = 0;
-		while ((w.qlen > 0u) && (w.q[w.qlen - 1u] == ' '))
-		{
-			w.q[--w.qlen] = 0;
-		}
-		if (w.qlen == 0u)
+		if (n == 0u)
 		{
 			soundSetMelody(MELODY_ERROR_BEEP);
 			return;
 		}
-		keypadAlphaEnable = false;
 		w.lsrc = T_SEARCH;
 		askPage(1, false);
-		if (w.view != V_WAIT)
-		{
-			keypadAlphaEnable = true;   /* запит не пішов (нема позивного) -- лишаємось у наборі */
-		}
 	}
 }
 
