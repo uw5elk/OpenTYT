@@ -54,6 +54,12 @@ bool uiTxScreenShowingLastHeard(void);   // uiTxScreen.c
 #include "functions/lc_distance.h"   // YSF: відстань до абонента
 #endif
 
+#if defined(YSF_ENABLED)   /* збірка YSF -- з ENABLE_RODATA_AFTER_CODEC: рідше потрібне -- після кодека */
+#define EFIR_YSF_FAR __attribute__((section(".sfr_test_text")))
+#else
+#define EFIR_YSF_FAR
+#endif
+
 #define EFIR_Y_A          20
 #define EFIR_Y_HERO       36
 #define EFIR_Y_HERO_SMALL 44
@@ -1098,7 +1104,7 @@ static void drawState(void)
  * або GPS). Ті самі правила, що в подвійному прийомі (lcDistLabel): нема своєї позиції чи чужа непридатна -- нічого; ближче за
  * поріг -- без стрілки. Повертає ліву межу підпису (текст рядка інфо -- до неї мінус 8 px) або DISPLAY_SIZE_X, якщо нічого. */
 /* Прибрати хвіст « [...]» (відстань або локатор, які стоковий код дописує до імені). */
-static void stripBracketTail(char *t)
+static EFIR_YSF_FAR void stripBracketTail(char *t)
 {
 	char *o = strrchr(t, '[');
 
@@ -1112,7 +1118,7 @@ static void stripBracketTail(char *t)
 	}
 }
 
-static int16_t drawDistanceRight(double lat, double lon)
+static EFIR_YSF_FAR int16_t drawDistanceRight(double lat, double lon)
 {
 	char label[LC_DIST_LABEL_SIZE];
 	uint16_t bearing = 0;

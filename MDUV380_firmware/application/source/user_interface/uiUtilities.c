@@ -1069,7 +1069,8 @@ void lastHeardClearWorkingTAData(void)
 
 #if defined(YSF_ENABLED)
 /* YSF: id запису з позивного (FNV-1a, 24 біти) -- той самий позивний завжди той самий запис */
-static uint32_t ysfLhId(const char *call)
+#define LH_YSF_FAR __attribute__((section(".sfr_test_text")))   /* після кодека: вікно до кодека майже повне */
+static LH_YSF_FAR uint32_t ysfLhId(const char *call)
 {
 	uint32_t h = 2166136261U;
 
@@ -1080,7 +1081,7 @@ static uint32_t ysfLhId(const char *call)
 	return (YSF_LH_ID_BASE | (h & 0x00FFFFFFU));
 }
 
-void lastHeardAddYsf(const char *call, uint8_t dgid)
+LH_YSF_FAR void lastHeardAddYsf(const char *call, uint8_t dgid)
 {
 	if ((call == NULL) || (call[0] == 0) || (LinkHead == NULL))
 	{
@@ -1138,7 +1139,7 @@ void lastHeardAddYsf(const char *call, uint8_t dgid)
 	lastID = 0;   /* наступний виклик DMR -- як новий */
 }
 
-void lastHeardSetYsfPos(const char *call, double lat, double lon)
+LH_YSF_FAR void lastHeardSetYsfPos(const char *call, double lat, double lon)
 {
 	LinkItem_t *item = ((call != NULL) && (call[0] != 0) && (LinkHead != NULL)) ? lastHeardFindInList(ysfLhId(call)) : NULL;
 

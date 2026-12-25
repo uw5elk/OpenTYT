@@ -64,6 +64,12 @@
 #endif
 #endif
 
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"
+#include "functions/ysf_modem.h"     // скан: зупинка на виклику YSF
+#define YSF_SCAN_LISTEN_MS  1200     // після несучої -- скільки чекати звуку YSF (кадр 100 мс, вхід у режим і синхронізація)
+#endif
+
 #if defined(HAS_COLOURS)
 #define NAME_BUFFER_LEN   25
 #else
@@ -3749,6 +3755,19 @@ static void scanning(void)
 	// After initial settling time
 	if((uiDataGlobal.Scan.state == SCAN_STATE_SCANNING) && (uiDataGlobal.Scan.timer.timeout > SCAN_SKIP_CHANNEL_INTERVAL) && (uiDataGlobal.Scan.timer.timeout < (uiDataGlobal.Scan.dwellTime - SCAN_FREQ_CHANGE_SETTLING_INTERVAL)))
 	{
+#if defined(YSF_ENABLED)
+		// YSF: синхронізації DMR тут не буде -- зупиняємось на несучій або на виклику, далі чекаємо звуку YSF довше, ніж DMR
+		if (ysfIsCurrent())
+		{
+			if (ysfModemRxBusy() || trxCarrierDetected(RADIO_DEVICE_PRIMARY))
+			{
+				uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN; // Force screen refresh
+				uiDataGlobal.Scan.timer.timeout = YSF_SCAN_LISTEN_MS;      // кадр YSF -- 100 мс: заголовок або пізній вхід і перший звук
+				uiDataGlobal.Scan.state = SCAN_STATE_SHORT_PAUSED;
+			}
+		}
+		else
+#endif
 		//Signal detect for DMR channels
 		if (trxGetMode() == RADIO_MODE_DIGITAL)
 		{
@@ -4724,6 +4743,17 @@ static void dualScanning(void)
 		int pause = SCAN_SHORT_PAUSE_TIME;
 
 		// Виявлення -- те саме, що в scanning() (DMR slow: синхронізація/захоплений слот; DMR fast і FM: несуча)
+#if defined(YSF_ENABLED)
+		if (ysfIsCurrent())
+		{
+			if (ysfModemRxBusy() || trxCarrierDetected(RADIO_DEVICE_PRIMARY))   /* YSF: несуча або виклик, звуку чекаємо довше */
+			{
+				found = true;
+				pause = YSF_SCAN_LISTEN_MS;
+			}
+		}
+		else
+#endif
 		if (trxGetMode() == RADIO_MODE_DIGITAL)
 		{
 			if (uiDataGlobal.Scan.stepTimeMilliseconds > 150)
@@ -6278,6 +6308,13 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 			uint32_t dest = dualDestination(rec, l2, &numOnly, &tsFlags, dualCardTgIdx(isB, vfoType));   // куди піде виклик (PTT) -- ТГ цієї картки
 			size_t n;
 
+#if defined(YSF_ENABLED)
+			if (ysfChannelIs(rec))
+			{
+				l2[0] = 0;   /* YSF: TG нема -- рядок 2 лише для абонента */
+			}
+#endif
+
 			l3Ts = (uint8_t)dualEffectiveTs(rec, tsFlags);
 			snprintf((l3 + nn), (sizeof(l3) - nn), "TS%d CC%d", (int)l3Ts, (int)rec->txColor);   // ефективний ТС передачі (Д2)
 			n = strlen(l3);
@@ -6414,6 +6451,16 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 
 			snprintf(pw, sizeof(pw), "%s%s", UI_SAFE_STR(getPowerLevel(lvl)), UI_SAFE_STR(getPowerLevelUnit(lvl)));
 
+#if defined(YSF_ENABLED)
+			if ((rec->chMode == RADIO_MODE_DIGITAL) && ysfChannelIs(rec))
+			{
+				/* YSF: режим -- «YSF», рядок 3 -- DG-ID (абонента, коли чути, інакше свій для передачі) */
+				c.mode = "YSF";
+				snprintf(r2, sizeof(r2), "%u.%03u", (unsigned)(rec->rxFreq / 100000U), (unsigned)((rec->rxFreq % 100000U) / 100U));
+				snprintf(p0, sizeof(p0), "DG-ID %u", (unsigned)((callerHere && (LinkHead != NULL)) ? (LinkHead->talkGroupOrPcId & 0xFFU) : ysfChannelDgTx(rec)));
+			}
+			else
+#endif
 			if (rec->chMode == RADIO_MODE_DIGITAL)
 			{
 				c.mode = "DMR";
@@ -6749,6 +6796,12 @@ int uiChannelModeDualTsBucket(void)
 // Виклик DMR, дані якого показує картка (як було в dualRenderScreen; R98-FIX15: також умова стрічки в тіку).
 static bool dualCallerNow(void)
 {
+#if defined(YSF_ENABLED)
+	if (ysfIsCurrent())
+	{
+		return (ysfRxCall()->active && (LinkHead != NULL) && LH_ITEM_IS_YSF(LinkHead) && (directChannelNumber == 0));   /* YSF: абонент -- запис YSF на початку списку */
+	}
+#endif
 	return (((uiDataGlobal.displayQSOState == QSO_DISPLAY_CALLER_DATA) || (uiDataGlobal.displayQSOState == QSO_DISPLAY_CALLER_DATA_UPDATE)) &&
 			(trxGetMode() == RADIO_MODE_DIGITAL) && (HRC6000GetReceivedTgOrPcId() != 0) && (LinkHead != NULL) && (directChannelNumber == 0));
 }

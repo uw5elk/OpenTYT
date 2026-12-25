@@ -572,11 +572,13 @@ static void displayTalkerAlias(uint8_t y, char *text, uint32_t time, uint32_t no
 			displayTS = false;
 		}
 		else
-#endif
 		{
+#endif
 		displayPrintCore(0, y, (isPC ? currentLanguage->pc : currentLanguage->tg), FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
 		displayPrintCore((2 * 8) + 4, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
+#if defined(YSF_ENABLED)
 		}
+#endif
 
 		// Display TS (if in RMO), in a reverse video box.
 		if (displayTS)
