@@ -51,7 +51,7 @@
 #include "user_interface/quickgrid_icons.h"
 #if defined(YSF_ENABLED)
 /* Плитка «Режим» (2026-12-25, його рішення: швидке перемикання FM/DMR/YSF плиткою; у плитках -- те, що стосується всіх режимів).
- * Стає на місце «Скан CC/тонів»: скан тонів -- зеленою на «CTCSS/DCS», фільтр CC -- на одній плитці з TS. */
+ * Стає на місце «Скан CC/тонів»; скан CC і скан тонів -- у «0 Інші» (його рішення: функції не прибирати, а переносити туди). */
 #define QG_MODE_TILE
 #include "functions/ysf.h"
 #define QG_ICON_MODE   QG_ICON_COUNT    /* свій значок (не в quickgrid_icons.h: та таблиця спільна з типовою збіркою) */
@@ -129,19 +129,6 @@ static bool qgIsYsf(void)
 	return ysfIsCurrent();
 }
 
-/* Фільтр TS/CC (DMR): 0 -- вимк., 1 -- TS, 2 -- CC, 3 -- TS+CC */
-static int qgTsCcState(void)
-{
-	return (((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) ? 1 : 0) | ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) ? 2 : 0));
-}
-
-static const char *qgTsCcName(int st)
-{
-	static const char *const N[4] = { QG_OFF, "TS", "CC", "TS+CC" };
-
-	return N[st & 3];
-}
-
 /* Режим плитки: 0 FM, 1 DMR, 2 YSF */
 static int qgModeNow(void)
 {
@@ -155,103 +142,9 @@ static const char *qgModeName(int m)
 	return N[m % 3];
 }
 
-/* Що втрачається при переході DMR <-> YSF (обидва живуть у contact/rxGroupList каналу): пам'ятаємо до зміни каналу */
-static struct
-{
-	int16_t  key;                 /* номер каналу (VFO -- -1 - номер VFO); -32768 -- нічого не збережено */
-	uint8_t  haveDmr, haveYsf;
-	uint16_t dmrContact, ysfContact;
-	uint8_t  dmrRxGroup;
-} qgModeKeep = { -32768, 0, 0, 0, 0, 0 };
-
-static int16_t qgModeKey(void)
-{
-	return (int16_t)(qgFromVfo ? (-1 - (int)nonVolatileSettings.currentVFONumber) : uiDataGlobal.currentSelectedChannelNumber);
-}
-
-/* Наступний режим по колу FM -> DMR -> YSF (dir < 0 -- назад). На каналі -- як SK2 + *: до зміни каналу, у кодплаг не пишеться;
- * TG/список прийому DMR і DG-ID YSF каналу пам'ятаються, тож повернення в режим нічого не губить. */
-#if defined(STM32F405xx)
-__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
-#endif
 static void qgModeStep(int dir)
 {
-	int16_t key = qgModeKey();
-	int now = qgModeNow();
-	int next = (now + ((dir < 0) ? 2 : 1)) % 3;
-
-	if (qgModeKeep.key != key)
-	{
-		qgModeKeep.key = key;
-		qgModeKeep.haveDmr = qgModeKeep.haveYsf = 0;
-	}
-	/* зберегти поля режиму, з якого йдемо */
-	if (now == 1)
-	{
-		qgModeKeep.dmrContact = currentChannelData->contact;
-		qgModeKeep.dmrRxGroup = currentChannelData->rxGroupList;
-		qgModeKeep.haveDmr = 1;
-	}
-	else if (now == 2)
-	{
-		qgModeKeep.ysfContact = currentChannelData->contact;
-		qgModeKeep.haveYsf = 1;
-	}
-
-	if (next == 0)
-	{
-		ysfChannelSet(currentChannelData, false);
-		currentChannelData->chMode = RADIO_MODE_ANALOG;
-	}
-	else if (next == 1)
-	{
-		ysfChannelSet(currentChannelData, false);
-		currentChannelData->chMode = RADIO_MODE_DIGITAL;
-		if (qgModeKeep.haveDmr)
-		{
-			currentChannelData->contact = qgModeKeep.dmrContact;
-			currentChannelData->rxGroupList = qgModeKeep.dmrRxGroup;
-		}
-		else if (now == 2)
-		{
-			currentChannelData->contact = 0;          /* з YSF: contact був DG-ID, не контакт */
-			currentChannelData->rxGroupList = 0;
-		}
-	}
-	else
-	{
-		if (now == 0)
-		{
-			codeplugChannelSetFlag(currentChannelData, CHANNEL_FLAG_BW_25K, 0);   /* як у налаштуваннях каналу: FM -> цифра */
-		}
-		ysfChannelSet(currentChannelData, true);
-		if (qgModeKeep.haveYsf)
-		{
-			currentChannelData->contact = qgModeKeep.ysfContact;
-		}
-	}
-	if (now == 0)
-	{
-		codeplugChannelSetFlag(currentChannelData, CHANNEL_FLAG_BW_25K, 0);
-	}
-
-	uiDataGlobal.VoicePrompts.inhibitInitial = true;
-	if (qgFromVfo)
-	{
-		uiVFOModeLoadChannelData(true);
-	}
-	else
-	{
-		uiChannelModeLoadChannelData(true, false);
-	}
-	uiDataGlobal.VoicePrompts.inhibitInitial = false;
-	if (next == 0)
-	{
-		trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
-		trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
-	}
-	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
-	headerRowIsDirty = true;
+	ysfModeStep(qgFromVfo, dir);   /* спільне з SK2 + * (його прохання: продублювати) */
 }
 #endif
 
@@ -590,24 +483,18 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				*label = QG_TSCC;
+				*label = QG_TSF;
 				*icon = QG_ICON_SLOT;
 				qgSetDim(val, cap, QG_YSF_SHORT, QG_WHY_YSF, dim);
 			}
-			else if (digital)
-			{
-				*label = QG_TSCC;
-				*icon = QG_ICON_SLOT;
-				snprintf(val, cap, "%s", qgTsCcName(qgTsCcState()));
-			}
-#else
+			else
+#endif
 			if (digital)
 			{
 				*label = QG_TSF;
 				*icon = QG_ICON_SLOT;
 				snprintf(val, cap, "%s", ((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) ? QG_ON : QG_OFF));
 			}
-#endif
 			else
 			{
 				uint16_t tone = currentChannelData->txTone;
@@ -959,19 +846,7 @@ static bool qgChange(int t, int dir)
 			{
 				return false;
 			}
-			if (digital)
-			{
-				/* вимк. -> TS -> CC -> TS+CC (назад -- навпаки) */
-				int st = (qgTsCcState() + ((dir < 0) ? 3 : 1)) & 3;
-				uint8_t f = (uint8_t)(nonVolatileSettings.dmrCcTsFilter & (uint8_t)~(DMR_TS_FILTER_PATTERN | DMR_CC_FILTER_PATTERN));
-
-				f |= (uint8_t)(((st & 1) ? DMR_TS_FILTER_PATTERN : 0) | ((st & 2) ? DMR_CC_FILTER_PATTERN : 0));
-				qgCcTsToggle((uint8_t)(f ^ nonVolatileSettings.dmrCcTsFilter));
-				return true;
-			}
-			qgToneStep(dir);
-			return true;
-#else
+#endif
 			if (digital)
 			{
 				qgCcTsToggle(DMR_TS_FILTER_PATTERN);
@@ -981,7 +856,6 @@ static bool qgChange(int t, int dir)
 				qgToneStep(dir);
 			}
 			return true;
-#endif
 
 		case QG_T_SCAN:
 #if defined(QG_MODE_TILE)
@@ -1046,11 +920,8 @@ static bool qgAction(int t)
 {
 	switch (t)
 	{
-#if defined(QG_MODE_TILE)
-		case QG_T_TSF:   /* FM: зеленою на «CTCSS/DCS» -- скан тонів (раніше окрема плитка, її місце тепер у «Режиму») */
-#else
+#if !defined(QG_MODE_TILE)   /* з плиткою «Режим» скан тонів -- у «0 Інші» (його рішення 2026-12-25: функції не прибирати, а переносити туди) */
 		case QG_T_SCAN:
-#endif
 			if (qgIsDigital())
 			{
 				break;
@@ -1065,6 +936,7 @@ static bool qgAction(int t)
 			uiVFOModeQgToneScanStart();
 			qgRedrawRoot();
 			return true;
+#endif
 
 		case QG_T_COPY:
 			if (qgFromVfo)
@@ -1220,19 +1092,11 @@ static void qgAnnounce(int t, bool withTitle)
 			break;
 
 		case QG_T_TSF:
-#if defined(QG_MODE_TILE)
-			if (digital)
-			{
-				voicePromptsAppendLanguageString(currentLanguage->dmr_ts_filter);
-				voicePromptsAppendString(val);   /* Off / TS / CC / TS+CC */
-			}
-#else
 			if (digital)
 			{
 				voicePromptsAppendLanguageString(currentLanguage->dmr_ts_filter);
 				voicePromptsAppendLanguageString((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) ? currentLanguage->on : currentLanguage->off);
 			}
-#endif
 			else
 			{
 				buildCSSCodeVoicePrompts(currentChannelData->txTone, codeplugGetCSSType(currentChannelData->txTone), DIRECTION_TRANSMIT, true);

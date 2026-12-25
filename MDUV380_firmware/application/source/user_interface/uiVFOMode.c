@@ -43,8 +43,8 @@
 #include "user_interface/uiLocalisation.h"
 #include "utils.h"
 #include "user_interface/uiFmtTrunc.h"
-#if defined(YSF_VW_ENABLED)
-#include "functions/ysf.h"   // YSF: коротке * -- DN/VW
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"   // YSF: коротке * -- DN/VW; SK2 + * -- режим по колу
 #endif   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
 #if defined(ENABLE_FAST_SCAN)
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
@@ -2237,6 +2237,16 @@ static void handleEvent(uiEvent_t *ev)
 				{
 					if (BUTTONCHECK_DOWN(ev, BUTTON_SK2))
 					{
+#if defined(YSF_ENABLED)
+						// SK2 + *: режим по колу FM -> DMR -> YSF (як плитка «Режим»)
+						ysfModeStep(true, 1);
+						if (trxGetMode() == RADIO_MODE_DIGITAL)
+						{
+							checkAndFixIndexInRxGroup();
+						}
+						updateTrxID();
+						menuVFOExitStatus |= MENU_STATUS_FORCE_FIRST;
+#else
 						if (trxGetMode() == RADIO_MODE_ANALOG)
 						{
 							currentChannelData->chMode = RADIO_MODE_DIGITAL;
@@ -2251,6 +2261,7 @@ static void handleEvent(uiEvent_t *ev)
 							currentChannelData->chMode = RADIO_MODE_ANALOG;
 							trxSetModeAndBandwidth(currentChannelData->chMode, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
 						}
+#endif
 
 						announceItem(PROMPT_SEQUENCE_MODE, PROMPT_THRESHOLD_1);
 						uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
@@ -5545,7 +5556,13 @@ void uiVFOModeQgToneScanText(char *buf, int cap)
 // Номери пунктів не змінюються: старі швидкі клавіші SK2 + цифра працюють, як раніше.
 bool uiVFOModeQgListItemHidden(int item)
 {
+#if defined(YSF_ENABLED)
+	/* плитка 3 тепер «Режим» -- скан CC і скан тонів тут (його рішення 2026-12-25: не прибирати, а переносити в «0 Інші») */
+	return ((item != VFO_SCREEN_QUICK_MENU_BOTH_TO_TX) && (item != VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE) &&
+			(item != VFO_SCREEN_QUICK_MENU_DMR_CC_SCAN) && (item != VFO_SCREEN_QUICK_MENU_TONE_SCAN));
+#else
 	return ((item != VFO_SCREEN_QUICK_MENU_BOTH_TO_TX) && (item != VFO_SCREEN_QUICK_MENU_FREQ_BIND_MODE));
+#endif
 }
 
 // Номер пункту, що стоїть на `loopOffset` рядків від поточного, пропускаючи приховані (як R74 у швидкому меню каналу).

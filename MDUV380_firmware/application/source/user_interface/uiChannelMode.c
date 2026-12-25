@@ -67,6 +67,9 @@
 #if defined(YSF_ENABLED)
 #include "functions/ysf.h"
 #include "functions/ysf_modem.h"     // скан: зупинка на виклику YSF
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+#include "user_interface/quick_grid.h"   // «0 Інші»: скан тонів (тип і старт -- ті самі, що в плитці R149)
+#endif
 #define YSF_SCAN_LISTEN_MS  1200     // після несучої -- скільки чекати звуку YSF (кадр 100 мс, вхід у режим і синхронізація)
 #endif
 
@@ -2015,6 +2018,11 @@ static void handleEvent(uiEvent_t *ev)
 		{
 			if (BUTTONCHECK_DOWN(ev, BUTTON_SK2))  // Toggle Channel Mode
 			{
+#if defined(YSF_ENABLED)
+				// SK2 + *: режим по колу FM -> DMR -> YSF (його прохання 2026-12-25 -- як плитка «Режим»)
+				ysfModeStep(false, 1);
+				menuChannelExitStatus |= MENU_STATUS_FORCE_FIRST;
+#else
 				if (trxGetMode() == RADIO_MODE_ANALOG)
 				{
 					currentChannelData->chMode = RADIO_MODE_DIGITAL;
@@ -2029,6 +2037,7 @@ static void handleEvent(uiEvent_t *ev)
 					trxSetModeAndBandwidth(currentChannelData->chMode, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
 					trxSetRxCSS(RADIO_DEVICE_PRIMARY, currentChannelData->rxTone);
 				}
+#endif
 
 				announceItem(PROMPT_SEQUENCE_MODE, PROMPT_THRESHOLD_1);
 				uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
@@ -2592,6 +2601,10 @@ bool uiChannelModeQgDualOnVfo(void)
 bool uiChannelModeQgListItemHidden(int item)
 {
 	return ((item != CH_SCREEN_QUICK_MENU_COPY_FROM_VFO)
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+			/* плитка 3 тепер «Режим» -- скан CC і скан тонів тут (його рішення 2026-12-25: не прибирати, а переносити в «0 Інші») */
+			&& (item != CH_SCREEN_QUICK_MENU_DMR_CC_SCAN) && (item != CH_SCREEN_QUICK_MENU_TONE_SCAN)
+#endif
 #if defined(CH_QUICKMENU_DELETE_ENABLED)
 			&& (item != CH_SCREEN_QUICK_MENU_DELETE)
 #endif
@@ -2962,6 +2975,22 @@ static void updateQuickMenuScreen(bool isFirstRun)
 					rightSideConst = (dcMenuValue() ? currentLanguage->on : currentLanguage->off);
 					break;
 #endif
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+				case CH_SCREEN_QUICK_MENU_TONE_SCAN:   // тип скану ◄►, зелена -- почати (лише FM)
+					leftSide = currentLanguage->tone_scan;
+					if (trxGetMode() == RADIO_MODE_ANALOG)
+					{
+						CodeplugCSSTypes_t css = uiVFOModeQgToneScanCSS();
+
+						rightSideConst = ((css == CSS_TYPE_CTCSS) ? "CTCSS" : ((css == CSS_TYPE_DCS) ? "DCS" :
+								((css == (CSS_TYPE_DCS | CSS_TYPE_DCS_INVERTED)) ? "iDCS" : currentLanguage->all)));
+					}
+					else
+					{
+						rightSideConst = currentLanguage->n_a;
+					}
+					break;
+#endif
 				default:
 					buf[0] = 0;
 			}
@@ -3034,6 +3063,9 @@ static void updateQuickMenuScreen(bool isFirstRun)
 					case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 #if defined(DUAL_CHANNEL_ENABLED)
 					case CH_SCREEN_QUICK_MENU_DUAL_CHANNEL:   // R97: значення On/Off -- кольором значення
+#endif
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+					case CH_SCREEN_QUICK_MENU_TONE_SCAN:
 #endif
 						menuDisplayEntry(i, mNum, buf, (strlen(leftSide) + 1), THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
 						break;
@@ -3326,6 +3358,22 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 					return;
 				}
 #endif
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+				case CH_SCREEN_QUICK_MENU_TONE_SCAN:   // як плитка «Скан тонів» (R149): спершу назад на екран каналу, далі -- старт
+					if ((trxGetMode() != RADIO_MODE_ANALOG)
+#if defined(DUAL_CHANNEL_ENABLED)
+							|| dcIsEnabled() || uiChannelModeQgDualOnVfo()
+#endif
+							)
+					{
+						soundSetMelody(MELODY_ERROR_BEEP);
+						return;
+					}
+					menuDataGlobal.menuOptionsTimeout = 0;
+					menuSystemPopPreviousMenu();
+					uiVFOModeQgToneScanStart();
+					return;
+#endif
 
 #if defined(CH_QUICKMENU_ZONE_REMOVE_ENABLED)
 				case CH_SCREEN_QUICK_MENU_ZONE_REMOVE:
@@ -3557,6 +3605,14 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 					dcSetMenuValue(true);
 					break;
 #endif
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+				case CH_SCREEN_QUICK_MENU_TONE_SCAN:
+					if (trxGetMode() == RADIO_MODE_ANALOG)
+					{
+						(void)uiVFOModeQgToneScanCSSStep(1);
+					}
+					break;
+#endif
 			}
 
 			if (executingQuickKey) // Instantly apply new setting
@@ -3631,6 +3687,14 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 #if defined(DUAL_CHANNEL_ENABLED)
 				case CH_SCREEN_QUICK_MENU_DUAL_CHANNEL:   // R97
 					dcSetMenuValue(false);
+					break;
+#endif
+#if defined(CH_QUICKMENU_TONE_SCAN_ENABLED)
+				case CH_SCREEN_QUICK_MENU_TONE_SCAN:
+					if (trxGetMode() == RADIO_MODE_ANALOG)
+					{
+						(void)uiVFOModeQgToneScanCSSStep(-1);
+					}
 					break;
 #endif
 			}

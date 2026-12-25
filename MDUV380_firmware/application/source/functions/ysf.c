@@ -9,7 +9,9 @@
 #include "functions/settings.h"
 #include "functions/trx.h"
 #include "user_interface/uiGlobals.h"
-#include "user_interface/uiUtilities.h"   // «Останні абоненти»: записи YSF
+#include "user_interface/uiUtilities.h"
+#include "user_interface/menuSystem.h"   // режим по колу: перечитати канал/VFO
+#include "applicationMain.h"               // headerRowIsDirty   // «Останні абоненти»: записи YSF
 
 static ysfCall_t s_call;
 static char      s_myCall[YSF_CALL_LEN + 1];
@@ -103,6 +105,101 @@ void ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg)
 void ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg)
 {
 	ch->contact = (uint16_t)((ch->contact & 0x00FFU) | ((uint16_t)((dg <= YSF_DGID_MAX) ? dg : 0U) << 8));
+}
+
+/* Швидке перемикання режиму (плитка «Режим» і SK2 + *, 2026-12-25): FM -> DMR -> YSF по колу (dir < 0 -- назад). Як і досі SK2 + *,
+ * зміна діє до переходу на інший канал і в кодплаг не пишеться; у VFO лишається у VFO. TG/список прийому DMR і DG-ID YSF живуть
+ * в одних полях каналу (contact, rxGroupList) -- тож те, що втрачається при переході, пам'ятаємо, доки не зміниться канал. */
+static struct
+{
+	int16_t  key;                 /* номер каналу; VFO -- -1 - номер VFO; -32768 -- нічого не збережено */
+	uint8_t  haveDmr, haveYsf;
+	uint16_t dmrContact, ysfContact;
+	uint8_t  dmrRxGroup;
+} s_modeKeep = { -32768, 0, 0, 0, 0, 0 };
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
+#endif
+void ysfModeStep(bool vfo, int dir)
+{
+	CodeplugChannel_t *ch = currentChannelData;
+	int16_t key = (int16_t)(vfo ? (-1 - (int)nonVolatileSettings.currentVFONumber) : uiDataGlobal.currentSelectedChannelNumber);
+	int now = (ch->chMode != RADIO_MODE_DIGITAL) ? 0 : (ysfChannelIs(ch) ? 2 : 1);
+	int next = (now + ((dir < 0) ? 2 : 1)) % 3;
+
+	if (s_modeKeep.key != key)
+	{
+		s_modeKeep.key = key;
+		s_modeKeep.haveDmr = s_modeKeep.haveYsf = 0;
+	}
+	if (now == 1)
+	{
+		s_modeKeep.dmrContact = ch->contact;
+		s_modeKeep.dmrRxGroup = ch->rxGroupList;
+		s_modeKeep.haveDmr = 1;
+	}
+	else if (now == 2)
+	{
+		s_modeKeep.ysfContact = ch->contact;
+		s_modeKeep.haveYsf = 1;
+	}
+	if (now == 0)
+	{
+		codeplugChannelSetFlag(ch, CHANNEL_FLAG_BW_25K, 0);   /* як у налаштуваннях каналу: FM -> цифра */
+	}
+
+	if (next == 0)
+	{
+		ysfChannelSet(ch, false);
+		ch->chMode = RADIO_MODE_ANALOG;
+		if (s_modeKeep.haveDmr)
+		{
+			ch->contact = s_modeKeep.dmrContact;   /* FM їх не читає, але канал знову стане DMR як був */
+			ch->rxGroupList = s_modeKeep.dmrRxGroup;
+		}
+	}
+	else if (next == 1)
+	{
+		ysfChannelSet(ch, false);
+		ch->chMode = RADIO_MODE_DIGITAL;
+		if (s_modeKeep.haveDmr)
+		{
+			ch->contact = s_modeKeep.dmrContact;
+			ch->rxGroupList = s_modeKeep.dmrRxGroup;
+		}
+		else if (now == 2)
+		{
+			ch->contact = 0;          /* з YSF: contact був DG-ID, не контакт */
+			ch->rxGroupList = 0;
+		}
+	}
+	else
+	{
+		ysfChannelSet(ch, true);
+		if (s_modeKeep.haveYsf)
+		{
+			ch->contact = s_modeKeep.ysfContact;
+		}
+	}
+
+	uiDataGlobal.VoicePrompts.inhibitInitial = true;
+	if (vfo)
+	{
+		uiVFOModeLoadChannelData(true);
+	}
+	else
+	{
+		uiChannelModeLoadChannelData(true, false);
+	}
+	uiDataGlobal.VoicePrompts.inhibitInitial = false;
+	if (next == 0)
+	{
+		trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(ch, CHANNEL_FLAG_BW_25K) != 0));
+		trxSetRxCSS(RADIO_DEVICE_PRIMARY, ch->rxTone);
+	}
+	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+	headerRowIsDirty = true;
 }
 
 bool ysfIsCurrent(void)
