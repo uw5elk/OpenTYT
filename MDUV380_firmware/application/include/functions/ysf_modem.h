@@ -21,6 +21,16 @@ bool ysfModemTaskTick(void);     // true -- канал YSF, DMR-тік не кл
 bool ysfModemIsActive(void);     // чип зараз у режимі YSF (кодек і буфер кодера позичено)
 void ysfModemParrotAbort(void);  // Parrot: PTT оператора -- скасувати очікування або доробити повтор
 bool ysfModemParrotIsTransmitting(void);   // Parrot: іде передача повтору YSF
+#if defined(WIRESX_ENABLED)
+#include "functions/ysf_wiresx.h"
+/* WIRES-X: стан запиту */
+enum { YSF_WX_IDLE = 0, YSF_WX_QUEUED, YSF_WX_SENDING, YSF_WX_WAITING, YSF_WX_DONE, YSF_WX_TIMEOUT, YSF_WX_BUSY, YSF_WX_BAD };
+bool ysfModemWxRequest(wxCmd_t cmd, const char *arg, uint16_t start);   // покласти запит; false -- попередній ще йде
+uint8_t ysfModemWxState(void);
+const wxReply_t *ysfModemWxReply(void);   // відповідь при YSF_WX_DONE (інакше NULL); скопіювати одразу -- буфер прийому
+uint16_t ysfModemWxFrames(void);          // кадрів відповіді вже прийнято (для довгого списку)
+void ysfModemWxCancel(void);              // скасувати очікування (передачу, що йде, доробить)
+#endif
 #if defined(YSF_DIAG)
 bool ysfModemDiagText(char *buf, int len);   // лічильники звуку прийому за останній виклик (діагностична збірка)
 #endif

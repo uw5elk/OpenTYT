@@ -17,6 +17,9 @@
  * повертає кодеку його таблиці.
  */
 #include "functions/ysf_modem.h"
+#if defined(WIRESX_ENABLED)
+#include "functions/ysf_wiresx.h"
+#endif
 
 #if defined(YSF_ENABLED)
 #include <string.h>
@@ -127,6 +130,10 @@ typedef struct
 	uint16_t   surv[180];
 	uint8_t    csd[20];
 	uint8_t    pcm[8][64];       /* кільце звуку для FIFO: шматки по 32 відліки big endian (32 мс) */
+#if defined(WIRESX_ENABLED)
+	wxRx_t     wx;               /* відповідь вузла WIRES-X, що збирається */
+	wxReply_t  wxReply;          /* розібрана відповідь (екран копіює, що треба, щойно стан YSF_WX_DONE) */
+#endif
 } ysfRxWork_t;
 
 _Static_assert(sizeof(ysfRxWork_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "ysf rx work does not fit ambebuffer_encode");
@@ -175,6 +182,7 @@ typedef struct
 } ysfModem_t;
 
 static ysfModem_t s;
+#define RX_MAGIC 0x59534631u   /* "YSF1" */
 
 #if defined(ENABLE_CALL_REPLAY)
 /* Прийнятий голос -- у кільце «Переслухати» тими самими кадрами AMBE, що й DMR (по 3 в групі, 27 Б): звідти його бере
@@ -202,6 +210,27 @@ static inline uint16_t replayWriteIdx(void)
 {
 	return (uint16_t)((callReplayOldestPhysIndex() + callReplayGroupCount()) % CALL_REPLAY_GROUPS);
 }
+#endif
+
+#if defined(WIRESX_ENABLED)
+/* WIRES-X: запит (екран кладе) -> передача пакета Data FR, коли канал вільний -> чекаємо відповідь вузла -> готово / час вийшов.
+ * Відповідь бере екран (ysfModemWxReply). Голосу на цій передачі нема, мікрофон не читаємо. */
+#define WX_BUSY_MS      4000u   /* канал зайнятий так довго -- запит не відправлено */
+#define WX_FIRST_MS     8000u   /* після передачі: перший кадр відповіді (YSFGateway -- за ~1 с, вузли Yaesu -- до 4,5 с) */
+#define WX_GAP_MS       2500u   /* між кадрами відповіді */
+static struct
+{
+	uint8_t  req[WX_REQ_MAX];
+	uint8_t  len;
+	uint8_t  nFrames;
+	uint8_t  next;
+	uint8_t  expect;             /* wxReplyKind_t, яку чекаємо */
+	uint8_t  dgid;               /* DG-ID у FICH запиту */
+	uint8_t  seq;
+	volatile uint8_t st;         /* YSF_WX_* */
+	uint32_t t;                  /* запит покладено / передачу скінчено / останній кадр відповіді */
+	uint8_t  replyKind;          /* WX_REPLY_* останньої розібраної відповіді */
+} wx;
 #endif
 
 #if defined(YSF_DIAG)
@@ -922,6 +951,158 @@ static YSF_FAR void playVch(const uint8_t *frame)
 	}
 }
 
+#if defined(WIRESX_ENABLED)
+static YSF_FAR void pushFrame(const uint8_t f[YSF_FRAME_BYTES]);
+static YSF_FAR void startTx(void);
+static bool ringHasRoomFn(void);
+
+static YSF_FAR void wxOnFrame(const uint8_t frame[120], const ysfFich_t *f)
+{
+	wxRx_t *rx = &rxw()->wx;
+
+	if (wx.st != YSF_WX_WAITING)
+	{
+		return;
+	}
+	switch (f->fi)
+	{
+		case YSF_FI_HEADER:
+			wxRxStart(rx);
+			wx.t = nowMs();
+			break;
+		case YSF_FI_COMMS:
+		{
+			uint8_t d1[20], d2[20];
+			bool o1 = ysfReadCsd(frame, 1, d1, rxw()->surv);
+			bool o2 = ysfReadCsd(frame, 2, d2, rxw()->surv);
+
+			if (rx->active == 0u)
+			{
+				wxRxStart(rx);   /* заголовок загубився: збираємо з першого кадру (якщо загубився й FN 1, сума не зійдеться) */
+			}
+			wxRxComms(rx, f->bn, f->fn, d1, o1, d2, o2);
+			wx.t = nowMs();
+			break;
+		}
+		case YSF_FI_TERMINATOR:
+			if (rx->active && (rx->frames == 0u))
+			{
+				rx->active = 0;   /* вузол спершу шле порожню передачу (заголовок і термінатор), відповідь -- згодом */
+			}
+			else if (rx->active && wxRxFinish(rx, &rxw()->wxReply))
+			{
+				wx.replyKind = rxw()->wxReply.kind;
+				if (wx.replyKind == wx.expect)
+				{
+					wx.st = YSF_WX_DONE;
+				}
+				/* інша відповідь (комусь іншому) -- чекаємо далі */
+			}
+			else
+			{
+				wx.replyKind = WX_REPLY_BAD;   /* пошкоджено: чекаємо далі до тайм-ауту (екран покаже «пошкоджено») */
+			}
+			wx.t = nowMs();
+			break;
+		default:
+			break;
+	}
+}
+
+bool ysfModemWxRequest(wxCmd_t cmd, const char *arg, uint16_t start)
+{
+	if ((wx.st == YSF_WX_QUEUED) || (wx.st == YSF_WX_SENDING))
+	{
+		return false;
+	}
+	wx.seq++;
+	wx.len = (uint8_t)wxMakeRequest(wx.req, cmd, arg, start, wx.seq);
+	wx.nFrames = (uint8_t)wxFrameCount(wx.len);
+	wx.next = 0;
+	wx.dgid = (uint8_t)WX_DGID_FOR(cmd);
+	wx.expect = (cmd == WX_CMD_DX) ? WX_REPLY_DX : (((cmd == WX_CMD_CONNECT) || (cmd == WX_CMD_DISCONNECT)) ? WX_REPLY_LINK : WX_REPLY_LIST);
+	wx.t = nowMs();
+	__DMB();
+	wx.st = YSF_WX_QUEUED;
+	return true;
+}
+
+uint8_t ysfModemWxState(void)
+{
+	return wx.st;
+}
+
+const wxReply_t *ysfModemWxReply(void)
+{
+	return ((wx.st == YSF_WX_DONE) && (s.magic == RX_MAGIC)) ? &rxw()->wxReply : NULL;
+}
+
+uint16_t ysfModemWxFrames(void)
+{
+	return ((wx.st == YSF_WX_WAITING) && (s.magic == RX_MAGIC)) ? rxw()->wx.frames : 0u;
+}
+
+void ysfModemWxCancel(void)
+{
+	if ((wx.st == YSF_WX_QUEUED) || (wx.st == YSF_WX_WAITING) || (wx.st == YSF_WX_DONE) || (wx.st >= YSF_WX_TIMEOUT))
+	{
+		wx.st = YSF_WX_IDLE;
+	}
+}
+
+/* Задача, прийом: покладений запит -- у передачу, коли канал вільний; очікування відповіді -- тайм-аут. */
+static YSF_FAR bool wxTick(void)
+{
+	uint32_t now = nowMs();
+
+	if (wx.st == YSF_WX_QUEUED)
+	{
+		if ((s.callOpen == 0u) && (s.draining == 0u) && (trxCarrierDetected(RADIO_DEVICE_PRIMARY) == false) && (ysfMyCall()[0] != 0))
+		{
+			wx.st = YSF_WX_SENDING;
+			startTx();
+			return true;
+		}
+		if ((now - wx.t) > WX_BUSY_MS)
+		{
+			wx.st = YSF_WX_BUSY;
+		}
+	}
+	else if (wx.st == YSF_WX_WAITING)
+	{
+		bool started = (s.magic == RX_MAGIC) && (rxw()->wx.frames > 0u);
+
+		if ((now - wx.t) > (started ? WX_GAP_MS : WX_FIRST_MS))
+		{
+			wx.st = (wx.replyKind == WX_REPLY_BAD) ? YSF_WX_BAD : YSF_WX_TIMEOUT;
+		}
+	}
+	return false;
+}
+
+/* Передача пакета запиту: преамбула, далі кадри пакета, поки є місце в кільці. */
+static YSF_FAR void wxProduce(void)
+{
+	uint8_t f[YSF_FRAME_BYTES];
+
+	if (s.framesMade == 0u)
+	{
+		memset(f, IDLE_BYTE, YSF_FRAME_BYTES);
+		pushFrame(f);
+	}
+	while ((wx.next < wx.nFrames) && ringHasRoomFn())
+	{
+		wxMakeFrame(f, wx.req, wx.len, wx.next, ysfMyCall(), s.rid, wx.dgid);
+		pushFrame(f);
+		wx.next++;
+	}
+	if (wx.next >= wx.nFrames)
+	{
+		s.termMade = 1;
+	}
+}
+#endif
+
 static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, void *ctx)
 {
 	ysfFich_t f;
@@ -936,6 +1117,13 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	{
 		return;
 	}
+#if defined(WIRESX_ENABLED)
+	if (f.dt == YSF_DT_DATA_FR)
+	{
+		wxOnFrame(frame, &f);   /* кадри даних -- лише відповідь WIRES-X, не виклик (і без фільтра DG-ID: вузол відповідає на DG-ID 0) */
+		return;
+	}
+#endif
 	dgRx = ysfChannelDgRx(currentChannelData);
 	if ((dgRx != 0u) && (f.dgid != dgRx))
 	{
@@ -997,7 +1185,6 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	}
 }
 
-#define RX_MAGIC 0x59534631u   /* "YSF1" */
 
 /* АРП копії на кожну половину (32 мс) */
 static YSF_FAR void agcHalf(uint32_t hits, int32_t peak)
@@ -1297,6 +1484,13 @@ static inline bool ringHasRoom(void)
 	return ((s.prodBytes - s.consBytes) <= (TXRING_BYTES - YSF_FRAME_BYTES));
 }
 
+#if defined(WIRESX_ENABLED)
+static bool ringHasRoomFn(void)
+{
+	return ringHasRoom();
+}
+#endif
+
 /* Header (0 з idx 1) або терминатор. */
 static YSF_FAR void makeCsdFrame(uint8_t f[YSF_FRAME_BYTES], uint8_t fiType)
 {
@@ -1358,6 +1552,13 @@ static YSF_FAR void produce(void)
 	{
 		return;
 	}
+#if defined(WIRESX_ENABLED)
+	if (wx.st == YSF_WX_SENDING)
+	{
+		wxProduce();
+		return;
+	}
+#endif
 	/* Преамбула і header -- одразу (поки вони йдуть, мікрофон набирає перші 300 мс) */
 	if (s.framesMade == 0u)
 	{
@@ -1440,6 +1641,12 @@ static YSF_FAR void startTx(void)
 		s.dgTx = pr.dg;   /* Parrot відповідає в ту саму групу DG-ID, з якої прийшов виклик */
 	}
 #endif
+#if defined(WIRESX_ENABLED)
+	if (wx.st == YSF_WX_SENDING)
+	{
+		s.dgTx = wx.dgid; /* команди WIRES-X: DX -- 127, решта -- 0 */
+	}
+#endif
 	s.prodBytes = s.consBytes = 0;
 	s.framesMade = 0;
 	s.txN = 0;
@@ -1481,9 +1688,14 @@ static YSF_FAR void startTx(void)
 	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
 	s.lastIrqMs = nowMs();
 	s.mode = M_TX;
+	if (1
 #if defined(PARROT_ENABLED)
-	if (pr.st != PR_TX)
+			&& (pr.st != PR_TX)
 #endif
+#if defined(WIRESX_ENABLED)
+			&& (wx.st != YSF_WX_SENDING)
+#endif
+			)
 	{
 		soundReceiveData();               /* мікрофон: I2S на прийом у буфери звуку */
 	}
@@ -1507,6 +1719,14 @@ static YSF_FAR void finishTx(void)
 	s.mode = M_OFF;
 #if defined(PARROT_ENABLED)
 	pr.st = PR_IDLE;
+#endif
+#if defined(WIRESX_ENABLED)
+	if (wx.st == YSF_WX_SENDING)
+	{
+		wx.replyKind = WX_REPLY_NONE;
+		wx.t = nowMs();
+		wx.st = YSF_WX_WAITING;   /* далі прийом: відповідь вузла */
+	}
 #endif
 	HRC6000InitDigital();                 /* стан DMR, з якого копія стартує так само, як з каналу */
 }
@@ -1633,6 +1853,12 @@ YSF_FAR bool ysfModemTaskTick(void)
 				break;
 			}
 			rxProcess();
+#if defined(WIRESX_ENABLED)
+			if (wxTick())
+			{
+				break;
+			}
+#endif
 #if defined(PARROT_ENABLED)
 			if ((pr.st == PR_WAIT) && (s.callOpen == 0u) && (s.draining == 0u) &&
 					((nowMs() - pr.t) >= ((uint32_t)parrotDelayS() * 1000u + PARROT_OVER_GAP_MS)))

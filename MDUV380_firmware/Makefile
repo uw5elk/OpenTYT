@@ -141,6 +141,10 @@ DEFS += -DYSF_ENABLED -DENABLE_RODATA_AFTER_CODEC_LD
 ifeq ($(ENABLE_YSF_DIAG),1)
 DEFS += -DYSF_DIAG
 endif
+# WIRES-X (2026-12-25): керування вузлом з рації -- інфо, підключення за номером, від'єднання (екран за довгим 0 на каналі YSF)
+ifeq ($(ENABLE_WIRESX),1)
+DEFS += -DWIRESX_ENABLED
+endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
 endif
