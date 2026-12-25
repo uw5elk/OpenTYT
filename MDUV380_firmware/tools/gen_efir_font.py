@@ -1,38 +1,28 @@
 #!/usr/bin/env python3
 """Генератор шрифтів «Ефіру» (application/source/user_interface/efirFont.c).
 
-Растр з Liberation Mono Bold (SIL Open Font License 1.1, https://github.com/liberationfonts) у чотири моноширинні
-розміри: 9x18, 10x20, 12x24, 14x28. Набір -- ASCII 32..126 і українська кирилиця в cp1251 (як у font_8x16 прошивки).
-Запуск: python3 tools/gen_efir_font.py [шлях до LiberationMono-Bold.ttf] > application/source/user_interface/efirFont.c
+Бітмапи з Terminus Font Bold (SIL Open Font License 1.1, Copyright (c) 2010-2014 Dimitar Toshkov Zhekov), Unicode PCF
+з пакета xfonts-terminus: ter-u18b (10x18), ter-u20b (10x20), ter-u24b (12x24), ter-u28b (14x28). Terminus намальований
+під пікселі, тож лінії рівні. Набір -- ASCII 32..126 і українська кирилиця в cp1251 (як у font_8x16 прошивки).
+Запуск: python3 tools/gen_efir_font.py [тека з ter-u*b_unicode.pcf.gz] > application/source/user_interface/efirFont.c
 """
-import sys
-from PIL import Image, ImageDraw, ImageFont
+import sys, gzip, io, os
+from PIL import PcfFontFile
 
-TTF = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf'
-SIZES = [(9, 18, 15), (10, 20, 16), (12, 24, 20), (14, 28, 23)]   # клітинка W x H, кегль
-THR = 110
+DIR = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/X11/misc'
+SIZES = [18, 20, 24, 28]
+BOLDEN_MIN = 24   # з цього розміру (герой) кожен рядок ще й зсунутий на 1 px праворуч: вертикалі 3 px, вага як у цифр 16x32
 
 codes = list(range(32, 127)) + list(range(192, 256)) + [165, 170, 175, 178, 179, 180, 186, 191]
 codes.sort()
 
-def glyph(f, cw, ch, base, c):
-    im = Image.new('L', (cw * 2, ch), 0)
-    d = ImageDraw.Draw(im)
-    x = (cw - f.getlength(c)) / 2
-    d.text((x, base), c, font=f, fill=255, anchor='ls')
-    im = im.crop((0, 0, cw, ch))
-    rows = []
-    for y in range(ch):
-        v = 0
-        for xx in range(cw):
-            if im.getpixel((xx, y)) >= THR:
-                v |= 0x8000 >> xx
-        rows.append(v)
-    return rows
+def load(size):
+    p = os.path.join(DIR, 'ter-u%db_unicode.pcf.gz' % size)
+    return PcfFontFile.PcfFontFile(io.BytesIO(gzip.open(p).read()), 'cp1251')
 
 out = []
-out.append('/* Шрифти «Ефіру»: 10x20, 12x24, 14x28 з кирилицею (cp1251). ЗГЕНЕРОВАНО tools/gen_efir_font.py -- не правити руками.')
-out.append(' * Растр із Liberation Mono Bold, SIL Open Font License 1.1 (Copyright 2010 Google Corporation, 2012 Red Hat, Inc.). */')
+out.append('/* Шрифти «Ефіру»: Terminus Bold 10x18, 10x20, 12x24, 14x28 з кирилицею (cp1251). ЗГЕНЕРОВАНО tools/gen_efir_font.py --')
+out.append(' * не правити руками. Terminus Font: SIL Open Font License 1.1, Copyright (c) 2010-2014 Dimitar Toshkov Zhekov. */')
 out.append('#if defined(EFIR_ENABLED)')
 out.append('#include <stdint.h>')
 out.append('#include "user_interface/efirFont.h"')
@@ -44,19 +34,32 @@ out.append('static const uint8_t efirFontIndex[256] = {')
 for r in range(0, 256, 16):
     out.append('\t' + ', '.join('0x%02X' % v for v in idx[r:r + 16]) + ',')
 out.append('};')
-for cw, ch, em in SIZES:
-    f = ImageFont.truetype(TTF, em)
-    asc, desc = f.getmetrics()
-    base = (ch - (asc + desc)) // 2 + asc
+dims = []
+for size in SIZES:
+    ff = load(size)
+    g0 = ff.glyph[ord('A')]
+    cw, ch = g0[3].size
+    dims.append((cw, ch))
     out.append('')
     out.append('static const uint16_t efirFont%dx%d[%d][%d] = {' % (cw, ch, len(codes), ch))
     for c in codes:
-        rows = glyph(f, cw, ch, base, bytes([c]).decode('cp1251'))
+        g = ff.glyph[c]
+        assert g is not None and g[3].size == (cw, ch), (size, c)
+        im = g[3].convert('L')
+        rows = []
+        for y in range(ch):
+            v = 0
+            for x in range(cw):
+                if im.getpixel((x, y)) > 127:
+                    v |= 0x8000 >> x
+            if size >= BOLDEN_MIN:
+                v |= (v >> 1) & (0xFFFF << (16 - cw)) & 0xFFFF
+            rows.append(v)
         out.append('\t{ ' + ', '.join('0x%04X' % v for v in rows) + ' },   // %d' % c)
     out.append('};')
 out.append('')
 out.append('const efirFont_t efirFonts[EFIR_FONT_COUNT] = {')
-for cw, ch, em in SIZES:
+for cw, ch in dims:
     out.append('\t{ %d, %d, &efirFont%dx%d[0][0] },' % (cw, ch, cw, ch))
 out.append('};')
 out.append('')
