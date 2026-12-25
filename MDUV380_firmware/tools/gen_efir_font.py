@@ -16,7 +16,38 @@ BOLDEN_MIN = 24   # з цього розміру (герой) кожен ряд�
 codes = list(range(32, 127)) + list(range(192, 256)) + [165, 170, 175, 178, 179, 180, 186, 191] + [0x92, 0x96, 0x97, 0xAB, 0xBB, 0xB9]   # + ’ – — « » №
 codes.sort()
 
+TTF = os.environ.get('EFIR_TTF')   # шлях до TTF: растр із хінтингом без згладжування (замість Terminus)
+CELLS = {18: (10, 18), 20: (10, 20), 24: (12, 24), 28: (14, 28)}
+
+class TtfGlyphs:
+    def __init__(self, path, cw, ch):
+        from PIL import ImageFont, ImageDraw, Image
+        em = None
+        for e in range(6, 80):
+            f = ImageFont.truetype(path, e)
+            if round(f.getlength('M')) == cw:
+                em = e
+            if f.getlength('M') > cw + 0.5:
+                break
+        self.f = ImageFont.truetype(path, em)
+        asc, desc = self.f.getmetrics()
+        self.base = (ch - (asc + desc)) // 2 + asc
+        self.cw, self.ch = cw, ch
+        self.Image, self.ImageDraw = Image, ImageDraw
+        self.glyph = self
+
+    def __getitem__(self, b):
+        c = bytes([b]).decode('cp1251')
+        im = self.Image.new('L', (self.cw * 2, self.ch), 0)
+        d = self.ImageDraw.Draw(im)
+        d.fontmode = '1'   # хінтинг TrueType, без згладжування: рівні лінії в пікселях
+        d.text((0, self.base), c, font=self.f, fill=255, anchor='ls')
+        return ((self.cw, 0), None, None, im.crop((0, 0, self.cw, self.ch)))
+
 def load(size):
+    if TTF:
+        cw, ch = CELLS[size]
+        return TtfGlyphs(TTF, cw, ch)
     p = os.path.join(DIR, 'ter-u%db_unicode.pcf.gz' % size)
     return PcfFontFile.PcfFontFile(io.BytesIO(gzip.open(p).read()), 'cp1251')
 
@@ -52,7 +83,7 @@ for size in SIZES:
             for x in range(cw):
                 if im.getpixel((x, y)) > 127:
                     v |= 0x8000 >> x
-            if size >= BOLDEN_MIN:
+            if (TTF is None) and (size >= BOLDEN_MIN):
                 v |= (v >> 1) & (0xFFFF << (16 - cw)) & 0xFFFF
             rows.append(v)
         out.append('\t{ ' + ', '.join('0x%04X' % v for v in rows) + ' },   // %d' % c)
