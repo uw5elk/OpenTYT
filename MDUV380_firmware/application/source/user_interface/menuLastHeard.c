@@ -304,6 +304,13 @@ void menuLastHeardHandleEvent(uiEvent_t *ev)
 		}
 		else if ((currentMenu == MENU_LAST_HEARD) && KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
 		{
+#if defined(YSF_ENABLED)
+			if (LH_ITEM_IS_YSF(selectedItem))
+			{
+				soundSetMelody(MELODY_ERROR_BEEP);   /* YSF: TG чи приватного виклику для такого запису нема */
+				return;
+			}
+#endif
 			int timeslot = selectedItem->receivedTS;
 			uint32_t tgOrPC = ((BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) ? selectedItem->talkGroupOrPcId : ((PC_CALL_FLAG << 24) | selectedItem->id));
 
@@ -556,8 +563,20 @@ static void displayTalkerAlias(uint8_t y, char *text, uint32_t time, uint32_t no
 
 		snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u", tg);
 
+#if defined(YSF_ENABLED)
+		if (LH_ITEM_IS_YSF(item))
+		{
+			/* YSF: замість TG -- DG-ID абонента, слота нема */
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "YSF DG %u", (unsigned)(tg & 0xFFU));
+			displayPrintCore(0, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
+			displayTS = false;
+		}
+		else
+#endif
+		{
 		displayPrintCore(0, y, (isPC ? currentLanguage->pc : currentLanguage->tg), FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
 		displayPrintCore((2 * 8) + 4, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
+		}
 
 		// Display TS (if in RMO), in a reverse video box.
 		if (displayTS)

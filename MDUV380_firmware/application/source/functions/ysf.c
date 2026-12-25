@@ -9,6 +9,7 @@
 #include "functions/settings.h"
 #include "functions/trx.h"
 #include "user_interface/uiGlobals.h"
+#include "user_interface/uiUtilities.h"   // «Останні абоненти»: записи YSF
 
 static ysfCall_t s_call;
 static char      s_myCall[YSF_CALL_LEN + 1];
@@ -112,6 +113,10 @@ const char *ysfDtName(uint8_t dt)
 void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
 {
 	int n = 0;
+	bool wasActive = s_call.active;
+	char prev[YSF_CALL_LEN + 1];
+
+	memcpy(prev, s_call.call, sizeof(prev));
 
 	while ((n < YSF_CALL_LEN) && call[n] && (call[n] != ' '))
 	{
@@ -128,6 +133,10 @@ void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
 		s_call.posValid = false;   /* позиція -- лише з цього виклику */
 	}
 	s_call.active = true;
+	if ((s_call.call[0] != 0) && ((wasActive == false) || (strcmp(prev, s_call.call) != 0) || (s_call.dgid != dgid)))
+	{
+		lastHeardAddYsf(s_call.call, dgid);   /* «Останні абоненти» і «Ост. абонент» на екрані */
+	}
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   // екран «Ефір» перемалює рядки абонента
 }
 
@@ -138,6 +147,7 @@ void ysfRxSetPos(float lat, float lon)
 		s_call.lat = lat;
 		s_call.lon = lon;
 		s_call.posValid = true;
+		lastHeardSetYsfPos(s_call.call, (double)lat, (double)lon);
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
 	}
 }

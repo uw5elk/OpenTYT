@@ -240,6 +240,14 @@ LinkItem_t *lastHeardFindInList(uint32_t id);
 void lastHeardInitList(void);
 void lastHeardClearWorkingTAData(void);
 bool lastHeardListUpdate(uint8_t *dmrDataBuffer, bool forceOnHotspot);
+#if defined(YSF_ENABLED)
+/* YSF в «Останніх абонентах»: запис із позивним і DG-ID. id -- поза діапазоном DMR ID (24 біти), позначка в talkGroupOrPcId. */
+#define YSF_LH_FLAG          0x7E
+#define YSF_LH_ID_BASE       0xFE000000U
+#define LH_ITEM_IS_YSF(it)   ((((it)->talkGroupOrPcId) >> 24) == YSF_LH_FLAG)
+void lastHeardAddYsf(const char *call, uint8_t dgid);
+void lastHeardSetYsfPos(const char *call, double lat, double lon);
+#endif
 void lastHeardClearLastID(void);
 void uiUtilityDrawRSSIBarGraph(void);
 // Останній рядок (по 8px) для displayRenderRows() після оновлення RSSI: при

@@ -2005,6 +2005,12 @@ static void handleEvent(uiEvent_t *ev)
 		uint32_t tg = (LinkHead->talkGroupOrPcId & 0xFFFFFF);
 
 		// If Blue button is pressed during reception it sets the Tx TG to the incoming TG
+#if defined(YSF_ENABLED)
+		if (LH_ITEM_IS_YSF(LinkHead))
+		{
+			tg = trxTalkGroupOrPcId;   /* YSF: у записі DG-ID, а не TG */
+		}
+#endif
 		if (uiDataGlobal.isDisplayingQSOData && BUTTONCHECK_SHORTUP(ev, BUTTON_SK2) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
 				((trxTalkGroupOrPcId != tg) ||
 						((dmrMonitorCapturedTS != -1) && (dmrMonitorCapturedTS != trxGetDMRTimeSlot())) ||

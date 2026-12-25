@@ -1067,6 +1067,89 @@ void lastHeardClearWorkingTAData(void)
 	contactDefinedForTA = false;
 }
 
+#if defined(YSF_ENABLED)
+/* YSF: id запису з позивного (FNV-1a, 24 біти) -- той самий позивний завжди той самий запис */
+static uint32_t ysfLhId(const char *call)
+{
+	uint32_t h = 2166136261U;
+
+	while (*call)
+	{
+		h = (h ^ (uint8_t)*call++) * 16777619U;
+	}
+	return (YSF_LH_ID_BASE | (h & 0x00FFFFFFU));
+}
+
+void lastHeardAddYsf(const char *call, uint8_t dgid)
+{
+	if ((call == NULL) || (call[0] == 0) || (LinkHead == NULL))
+	{
+		return;
+	}
+
+	uint32_t id = ysfLhId(call);
+	LinkItem_t *item = lastHeardFindInList(id);
+
+	if (item == NULL)
+	{
+		/* новий: останній запис списку стає першим (як у DMR) */
+		item = LinkHead;
+		if (uiDataGlobal.lastHeardCount < NUM_LASTHEARD_STORED)
+		{
+			uiDataGlobal.lastHeardCount++;
+		}
+		while (item->next != NULL)
+		{
+			item = item->next;
+		}
+		(item->prev)->next = NULL;
+		LinkHead->prev = item;
+		item->next = LinkHead;
+		item->prev = NULL;
+		LinkHead = item;
+		memset(item->contact, 0, sizeof(item->contact));
+		memset(item->talkgroup, 0, sizeof(item->talkgroup));
+		memset(item->talkerAlias, 0, sizeof(item->talkerAlias));
+		snprintf(item->contact, sizeof(item->contact), "%s", call);
+		item->id = id;
+		item->receivedTS = 0;
+		item->dmrMode = DMR_MODE_DMO;
+		item->rxAGCGain = 0;
+	}
+	else if (item != LinkHead)
+	{
+		LinkItem_t *next = item->next;
+
+		item->prev->next = next;
+		if (next != NULL)
+		{
+			next->prev = item->prev;
+		}
+		item->next = LinkHead;
+		LinkHead->prev = item;
+		item->prev = NULL;
+		LinkHead = item;
+	}
+	item->talkGroupOrPcId = (((uint32_t)YSF_LH_FLAG << 24) | dgid);
+	snprintf(item->talkgroup, sizeof(item->talkgroup), "DG-ID %u", (unsigned)dgid);
+	item->locationLat = NAN;   /* позиція -- лише з цього виклику */
+	item->locationLon = NAN;
+	item->time = ticksGetMillis();
+	lastID = 0;   /* наступний виклик DMR -- як новий */
+}
+
+void lastHeardSetYsfPos(const char *call, double lat, double lon)
+{
+	LinkItem_t *item = ((call != NULL) && (call[0] != 0) && (LinkHead != NULL)) ? lastHeardFindInList(ysfLhId(call)) : NULL;
+
+	if (item != NULL)
+	{
+		item->locationLat = lat;
+		item->locationLon = lon;
+	}
+}
+#endif
+
 bool lastHeardListUpdate(uint8_t *dmrDataBuffer, bool forceOnHotspot)
 {
 	uint32_t talkGroupOrPcId = (dmrDataBuffer[0] << 24) + (dmrDataBuffer[3] << 16) + (dmrDataBuffer[4] << 8) + (dmrDataBuffer[5] << 0);
