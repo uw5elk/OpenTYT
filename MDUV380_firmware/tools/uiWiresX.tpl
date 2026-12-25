@@ -171,9 +171,9 @@ static WXU_FAR void card(void)
 {
 	if (w.req == RQ_DX)
 	{
-		iconTheme(wxIc_t_antenna, 24, 24, 2, 18, THEME_ITEM_FG_DEFAULT);
+		iconTheme(wxIc_t_antenna, 24, 24, 2, 15, THEME_ITEM_FG_DEFAULT);   /* малюнок -- рядки 2..22 значка: 17..37, до рядка вузла (40) лишається 2 px */
 		displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-		displayPrintCore(30, 22, U"Запит до вузла", FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+		displayPrintCore(30, 20, U"Запит до вузла", FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
 	}
 	else if (w.err != ER_NONE)
 	{
@@ -202,7 +202,7 @@ static WXU_FAR void card(void)
 		displayPrintCore(23, 21, (w.link == WX_ST_BUSY) ? U"Вузол зайнятий" : U"Не в кімнаті", FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
 	}
 
-	if (w.have && w.node[0] && (w.req != RQ_DX))   /* під час запиту -- лише «Запит до вузла»: значок антени 24 px зайняв би й цей рядок */
+	if (w.have && w.node[0])
 	{
 		iconTheme(IC(s_node), 3, 40, THEME_ITEM_FG_ZONE_NAME);
 		displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
