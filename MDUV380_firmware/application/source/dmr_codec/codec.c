@@ -1310,6 +1310,14 @@ void codecInitInternalBuffers(void)
 	memcpy(ambebuffer_encode_ecc, ambebuffer_encode_ecc_init, 0x0100);
 }
 
+#if defined(YSF_VW_ENABLED)
+/* VW (YSF) позичає ambebuffer_decode під стан свого декодера; перед наступним AMBE -- повернути початковий стан. */
+void codecRestoreDecodeBuffer(void)
+{
+	memcpy(ambebuffer_decode, ambebuffer_decode_init, 0x07ec);
+}
+#endif
+
 void codecInit(bool fromVoicePrompts)
 {
 	// Need to prevent the DMR side of the code initialising the codec and sound buffers when the voice prompts are playing

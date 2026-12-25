@@ -55,6 +55,10 @@
 #if defined(YSF_DIAG)
 #include "ysf_testvoice.h"
 #endif
+#if defined(YSF_VW_ENABLED)
+#include "../imbe/imbe.h"          /* VW: повношвидкісний кодек (RadioFoundry, MIT/ISC) */
+#include "../imbe/imbe_frame.h"
+#endif
 
 #if !defined(ENABLE_RODATA_AFTER_CODEC_LD)
 #error "YSF_ENABLED requires ENABLE_RODATA_AFTER_CODEC=1"
@@ -138,6 +142,9 @@ typedef struct
 	uint8_t    posHalf;              /* FN 6 цього циклу прийнято */
 #endif
 	uint8_t    pcm[8][64];       /* кільце звуку для FIFO: шматки по 32 відліки big endian (32 мс) */
+#if defined(YSF_VW_ENABLED)
+	int32_t    vwBuf[MBE_BUF_WORDS];   /* VW: робоча пам'ять синтезу (шум, сума виходу), 2 КБ */
+#endif
 #if defined(WIRESX_ENABLED)
 	wxRx_t     wx;               /* відповідь вузла WIRES-X, що збирається */
 	wxReply_t  wxReply;          /* розібрана відповідь (екран копіює, що треба, щойно стан YSF_WX_DONE) */
@@ -146,6 +153,20 @@ typedef struct
 
 _Static_assert(sizeof(ysfRxWork_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "ysf rx work does not fit ambebuffer_encode");
 _Static_assert(TXRING_BYTES <= CODEC_DECODE_CONFIG_DATA_LENGTH, "ysf tx ring does not fit ambebuffer_decode");
+
+#if defined(YSF_VW_ENABLED)
+/* VW: стан декодера живе в ambebuffer_decode (декодер AMBE під час виклику VW не працює); перед наступним AMBE --
+ * codecRestoreDecodeBuffer(). Робоча пам'ять синтезу -- rxw()->vwBuf. */
+typedef struct
+{
+	imbe_dec_state_t st;
+	mbe_params_t     pr;
+	mbe_state_t      ms;
+	mbe_frame_t      prev, cur;
+	imbe_mem_t       m;
+} vwDec_t;
+_Static_assert(sizeof(vwDec_t) <= CODEC_DECODE_CONFIG_DATA_LENGTH, "vw decoder does not fit ambebuffer_decode");
+#endif
 
 typedef struct
 {
@@ -157,6 +178,9 @@ typedef struct
 	uint8_t  agcQuiet;           /* половин підряд без насичення і з малим піком */
 	int8_t   savedEco;
 	uint32_t freqRx;
+#if defined(YSF_VW_ENABLED)
+	uint8_t  vwOn;               /* ambebuffer_decode зараз -- стан декодера VW (не AMBE) */
+#endif
 	uint8_t  toneIdx;            /* тон CTCSS ретранслятора на freqRx: номер + 1 (0 -- не знайдено); після своєї передачі не шукати знову */
 	volatile uint32_t lastIrqMs;
 	/* прийом */
@@ -828,6 +852,9 @@ static YSF_FAR void callEnd(void)
 
 static YSF_FAR void callClose(void)
 {
+#if defined(YSF_VW_ENABLED)
+	s.vwOn = 0;   /* хто б не брав кодек далі (підказка, «Переслухати», передача), він його перезапускає */
+#endif
 	if (s.callOpen || s.draining)
 	{
 		if (s.callOpen)
@@ -987,6 +1014,68 @@ static YSF_FAR void playVch(const uint8_t *frame)
 		fifoFeed();
 	}
 }
+
+#if defined(YSF_VW_ENABLED)
+static inline vwDec_t *vwd(void)
+{
+	return (vwDec_t *)(void *)ambebuffer_decode;
+}
+
+/* ambebuffer_decode -- знову декодеру AMBE (DN, підказки, «Переслухати») */
+static YSF_FAR void vwRelease(void)
+{
+	if (s.vwOn)
+	{
+		s.vwOn = 0;
+		codecRestoreDecodeBuffer();
+	}
+}
+
+/* Кадр VW: п'ять голосових кадрів по 20 мс (у першому після header -- лише 3 і 4, бо 0..2 займає CSD3).
+ * Кожен -- 144 біти коду P25 (байти 30 + 18 n кадру) -> 88 біт -> 160 відліків -> два буфери звуку по 80. */
+static YSF_FAR void playVw(const uint8_t *frame, bool first)
+{
+	if (voicePromptsIsPlaying() || soundMelodyIsPlaying())
+	{
+		return;
+	}
+	if (s.vwOn == 0u)
+	{
+		vwDec_t *v = vwd();
+
+		memset(v, 0, sizeof(*v));
+		v->m.s = &v->st;
+		v->m.p = &v->pr;
+		v->m.mbe.s = &v->ms;
+		v->m.mbe.prev = &v->prev;
+		v->m.mbe.cur = &v->cur;
+		v->m.mbe.buf = rxw()->vwBuf;
+		imbe_dec_init(&v->m);
+		s.vwOn = 1;
+	}
+	for (int n = (first ? 3 : 0); n < 5; n++)
+	{
+		uint8_t imbe[FEC_IMBE_BYTES];
+		uint8_t e = fec_imbe_get(&frame[30 + (18 * n)], imbe);
+
+		DIAG(d.vch++; d.vote += (uint32_t)(e & 15u));
+		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
+		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
+		{
+			int16_t pcm[MBE_FRAME_LEN];
+
+			(void)imbe_dec_frame(&vwd()->m, imbe, e, pcm);
+			for (int h = 0; h < 2; h++)
+			{
+				soundSetupBuffer();
+				memcpy((void *)currentWaveBuffer, &pcm[h * PCM_PER_BUF], PCM_PER_BUF * 2u);   /* little endian, як у codecDecode */
+				soundStoreBuffer();
+			}
+		}
+		fifoFeed();
+	}
+}
+#endif
 
 #if defined(WIRESX_ENABLED)
 static YSF_FAR void pushFrame(const uint8_t f[YSF_FRAME_BYTES]);
@@ -1217,8 +1306,18 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 					d.evmN++;
 				}
 #endif
+#if defined(YSF_VW_ENABLED)
+				vwRelease();
+#endif
 				playVch(frame);
 			}
+#if defined(YSF_VW_ENABLED)
+			else if (f.dt == YSF_DT_VOICE_FR)
+			{
+				DIAG(if (d.valid) { d.evmSum += evm; d.evmN++; });
+				playVw(frame, (f.fn == 0u) && (f.ft == 1u));
+			}
+#endif
 			break;
 		case YSF_FI_TERMINATOR:
 			callEnd();
@@ -1317,6 +1416,9 @@ static YSF_FAR void enterRx(void)
 	codecInitInternalBuffers();      /* кодеку -- свіжий стан декодера; таблиці кодера нам більше не потрібні */
 	soundInit();
 	memset(rxw(), 0, sizeof(ysfRxWork_t));
+#if defined(YSF_VW_ENABLED)
+	s.vwOn = 0;   /* codecInitInternalBuffers() вище вже повернув ambebuffer_decode декодеру AMBE */
+#endif
 	ysfDemodInit(&rxw()->demod);
 	if ((s.toneIdx != 0u) && (s.freqRx == currentRadioDevice->currentRxFrequency))
 	{

@@ -65,6 +65,9 @@ void codecInit(bool fromVoicePrompts);
 bool codecIsAvailable(void);
 void codecInitInternalBuffers(void);
 void codecDecode(uint8_t *indata_ptr, int numbBlocks);
+#if defined(YSF_VW_ENABLED)
+void codecRestoreDecodeBuffer(void);   /* після VW: стан декодера AMBE з нуля */
+#endif
 void codecEncode(uint8_t *outdata_ptr, int numbBlocks);
 void codecEncodeBlock(uint8_t *outdata_ptr);
 

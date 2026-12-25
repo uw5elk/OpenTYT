@@ -86,8 +86,8 @@ SECTIONS
   {
     . = ALIGN(4);
     __text_start = .;  /* R21 З1.1: межі коду для звіту про збій (відбір адрес повернення зі стека); лише символи, образ не змінюють */
-    *(EXCLUDE_FILE(*sfr_test.o) .text)    /* .text sections (code); SFR-TEST: код sfr_test.o -- за кодеком */
-    *(EXCLUDE_FILE(*sfr_test.o) .text*)   /* .text* sections (code) */
+    *(EXCLUDE_FILE(*sfr_test.o */imbe/*.o) .text)    /* .text sections (code); SFR-TEST: код sfr_test.o -- за кодеком; VW: кодек imbe теж */
+    *(EXCLUDE_FILE(*sfr_test.o */imbe/*.o) .text*)   /* .text* sections (code) */
     *(.glue_7)         /* glue arm to thumb code */
     *(.glue_7t)        /* glue thumb to arm code */
     *(.eh_frame)
@@ -158,6 +158,7 @@ SECTIONS
   {
     . = ALIGN(4);
     *sfr_test.o(.text .text*)
+    */imbe/*.o(.text .text*)   /* VW: повношвидкісний кодек (лише з ENABLE_YSF_VW=1; без нього файли порожні) */
     *(.sfr_test_text*)
     . = ALIGN(4);
   } >FLASH

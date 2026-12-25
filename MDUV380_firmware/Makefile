@@ -145,6 +145,10 @@ endif
 ifeq ($(ENABLE_WIRESX),1)
 DEFS += -DWIRESX_ENABLED
 endif
+# VW (2026-12-25): голос YSF повної швидкості, кодек з RadioFoundry (application/source/imbe, MIT/ISC), код за кодеком AMBE
+ifeq ($(ENABLE_YSF_VW),1)
+DEFS += -DYSF_VW_ENABLED
+endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
 endif
