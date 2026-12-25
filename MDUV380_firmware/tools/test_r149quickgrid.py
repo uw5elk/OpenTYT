@@ -44,17 +44,20 @@ def check(c, m):
         print("ПРОВАЛ: " + m)
 
 
+from ysf_strip import without_ysf  # noqa: E402
+
+
 def rd(p, enc="utf-8"):
     with open(p, encoding=enc) as f:
         return f.read()
 
 
-SH = rd(os.path.join(INC, "user_interface", "menuSystem.h"))
+SH = without_ysf(rd(os.path.join(INC, "user_interface", "menuSystem.h")))   # типова збірка: з YSF плитка 3 -- «Режим», скани -- у «0 Інші» (2026-12-25)
 SC = rd(os.path.join(UI, "menuSystem.c"))
-CH = rd(os.path.join(UI, "uiChannelMode.c"))
-VF = rd(os.path.join(UI, "uiVFOMode.c"))
+CH = without_ysf(rd(os.path.join(UI, "uiChannelMode.c")))   # типова збірка: з YSF плитка 3 -- «Режим», скани -- у «0 Інші» (2026-12-25)
+VF = without_ysf(rd(os.path.join(UI, "uiVFOMode.c")))   # типова збірка: з YSF плитка 3 -- «Режим», скани -- у «0 Інші» (2026-12-25)
 UT = rd(os.path.join(UI, "uiUtilities.c"))
-QG = rd(os.path.join(UI, "uiQuickGrid.c"))
+QG = without_ysf(rd(os.path.join(UI, "uiQuickGrid.c")))   # типова збірка: з YSF плитка 3 -- «Режим», скани -- у «0 Інші» (2026-12-25)
 QH = rd(os.path.join(INC, "user_interface", "quick_grid.h"))
 AM = rd(os.path.join(APP, "source", "applicationMain.c"))
 AP = rd(os.path.join(APP, "source", "functions", "aprs_mode.c"))

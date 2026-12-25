@@ -61,7 +61,12 @@ static const uint8_t qgIconMode[QG_ICON_BYTES] = {
 };
 #endif
 
+#if defined(QG_MODE_TILE)
+/* «Режим» (QG_T_SCAN) -- плитка 1, фільтр -- плитка 3 (його прохання 2026-12-25: «поміняй плитки 1 і 3 місцями»); колір іде з плиткою */
+enum { QG_T_SCAN = 0, QG_T_TSF, QG_T_FILTER, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG_T_VOX, QG_T_BRIGHT, QG_T_THEME, QG_TILES };
+#else
 enum { QG_T_FILTER = 0, QG_T_TSF, QG_T_SCAN, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG_T_VOX, QG_T_BRIGHT, QG_T_THEME, QG_TILES };
+#endif
 
 /* Геометрія (екран 160x128), у стилі плиток головного меню: статус-рядок 0..15; три ряди кольорових плиток 48x28 (крок 32 по вертикалі,
  * проміжок 5 -- місце для рамки вибраної); на плитці білий значок 16x16, цифра клавіші й значення; унизу -- назва вибраної плитки й «0 Інші». */
@@ -83,7 +88,11 @@ enum { QG_T_FILTER = 0, QG_T_TSF, QG_T_SCAN, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG
 
 /* Колір плитки за місцем (1..9). Дисплей рації сильно висвітлює середні тони (фото власника: 0x1D4ED8 виглядав блакитним), тому -- чисті
  * насичені кольори: другорядні складові 0, головна не вище ~0xC0. На рації вони світлішають до яскравих, а білий текст лишається контрастним. */
+#if defined(QG_MODE_TILE)
+static const uint32_t QG_TILE_RGB[QG_TILES] = { 0x6800B8U, 0x0034C8U, 0xB83000U, 0x004E44U, 0x005C18U, 0xB80010U, 0xA80060U, 0x2C18B0U, 0x703000U };
+#else
 static const uint32_t QG_TILE_RGB[QG_TILES] = { 0xB83000U, 0x0034C8U, 0x6800B8U, 0x004E44U, 0x005C18U, 0xB80010U, 0xA80060U, 0x2C18B0U, 0x703000U };
+#endif
 
 static bool    qgFromVfo;
 static uint8_t qgSel;          /* вибрана плитка; зберігається між відкриттями */

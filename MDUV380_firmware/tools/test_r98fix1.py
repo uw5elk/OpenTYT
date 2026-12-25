@@ -11,6 +11,7 @@
 import os, re, subprocess, sys, tempfile, shutil, random
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import test_r97 as T  # noqa  (pp, carve_fn, run_c, rd, APP, FW)
+from ysf_strip import without_ysf  # noqa: E402  (структура типової збірки, без гілок YSF)
 cmt = T.cmt
 FAILS = []; N = [0]
 
@@ -113,7 +114,7 @@ int main(void)
 
 def test_part_a(incs, cf):
     hdr = T.rd(os.path.join(INC, "user_interface", "menuSystem.h"))
-    items = enum_items(hdr, "CHANNEL_SCREEN_QUICK_MENU_ITEMS")
+    items = enum_items(without_ysf(hdr), "CHANNEL_SCREEN_QUICK_MENU_ITEMS")   # типова збірка; з YSF у кінці ще «Скан тонів» (2026-12-25)
     want = ["CH_SCREEN_QUICK_MENU_COPY2VFO", "CH_SCREEN_QUICK_MENU_COPY_FROM_VFO", "CH_SCREEN_QUICK_MENU_FILTER_FM", "CH_SCREEN_QUICK_MENU_FILTER_DMR",
             "CH_SCREEN_QUICK_MENU_DMR_CC_SCAN", "CH_SCREEN_QUICK_MENU_FILTER_DMR_TS", "CH_SCREEN_QUICK_MENU_TALKAROUND", "CH_SCREEN_QUICK_MENU_ROAMING",
             "CH_SCREEN_QUICK_MENU_AUDIO_MUTE", "CH_SCREEN_QUICK_MENU_DELETE", "CH_SCREEN_QUICK_MENU_ZONE_REMOVE", "CH_SCREEN_QUICK_MENU_DUAL_CHANNEL",

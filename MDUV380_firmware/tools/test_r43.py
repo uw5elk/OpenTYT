@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 import cps_csv as cc                     # noqa: E402
 import cps_link as cl                    # noqa: E402
 import test_cps_csv as tc                # noqa: E402
+from ysf_strip import without_ysf        # noqa: E402
 
 FAILS = []
 
@@ -218,8 +219,8 @@ MENU_MUTANTS = [
 
 def test_menu_structure():
     zone = read(os.path.join(APP, "source", "user_interface", "menuZoneList.c"))
-    chan = read(os.path.join(APP, "source", "user_interface", "uiChannelMode.c"))
-    hdr = read(os.path.join(APP, "include", "user_interface", "menuSystem.h"))
+    chan = without_ysf(read(os.path.join(APP, "source", "user_interface", "uiChannelMode.c")))   # типова збірка (з YSF «Скан тонів» стоїть після «Вийняти із зони»)
+    hdr = without_ysf(read(os.path.join(APP, "include", "user_interface", "menuSystem.h")))
     zp = zone_menu_problems(zone)
     cp = channel_menu_problems(chan, hdr)
     check(zp == [], "Z4b: menuZoneList.c -- дії над зоною, підтвердження видалення, порожні зони, «Нова зона»: %r" % zp)
