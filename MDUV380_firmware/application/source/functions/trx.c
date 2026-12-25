@@ -51,6 +51,9 @@
 #include <string.h>
 #if defined(SFR_ENABLED)
 #include "functions/sfr_test.h"
+#if defined(YSF_ENABLED)
+#include "functions/ysf_modem.h"
+#endif
 #endif
 
 
@@ -470,6 +473,9 @@ bool trxCheckDigitalSquelch(RadioDevice_t deviceId)
 				if (radioDevice->digitalSignalReceived)
 				{
 					radioDevice->digitalSignalReceived = false;
+#if defined(YSF_ENABLED)
+					if (ysfModemRxBusy() == false)   /* YSF: C4FM noise hovers at the threshold -- during a call the modem owns the LED */
+#endif
 					LedWrite(LED_GREEN, 0);
 				}
 

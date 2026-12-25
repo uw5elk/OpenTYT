@@ -1966,6 +1966,11 @@ bool ysfModemDiagText(char *buf, int len)
 }
 #endif
 
+bool ysfModemRxBusy(void)
+{
+	return (s.inYsf != 0u) && ((s.callOpen != 0u) || (s.draining != 0u));
+}
+
 bool ysfModemIsActive(void)
 {
 	return (s.inYsf != 0u);

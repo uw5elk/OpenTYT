@@ -490,17 +490,32 @@ static WXU_FAR void keys(uiEvent_t *ev)
 		}
 		return;
 	}
-	if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_PRESS(ev->keys, KEY_DOWN))
+	/* Як у головному меню: ▲/▼ -- змійкою по колонках (0, 3, 1, 4, 2, 5), валкодер (◄/►) -- по рядах, по одній плитці */
+	int step = 0;
+	bool column = false;
+
+	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_UP))
 	{
-		w.sel = (uint8_t)((w.sel + 1u) % T_COUNT);
-		if (w.err == ER_LATER)
-		{
-			w.err = ER_NONE;
-		}
+		step = (KEYCHECK_PRESS(ev->keys, KEY_DOWN) ? 1 : -1);
+		column = true;
 	}
-	else if (KEYCHECK_PRESS(ev->keys, KEY_LEFT) || KEYCHECK_PRESS(ev->keys, KEY_UP))
+	else if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_PRESS(ev->keys, KEY_LEFT))
 	{
-		w.sel = (uint8_t)((w.sel + T_COUNT - 1u) % T_COUNT);
+		step = (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) ? 1 : -1);
+	}
+	if (step != 0)
+	{
+		if (column)
+		{
+			int pos = ((w.sel % 3) * 2) + (w.sel / 3);   /* місце плитки в порядку «по колонках» */
+
+			pos = (pos + step + T_COUNT) % T_COUNT;
+			w.sel = (uint8_t)(((pos % 2) * 3) + (pos / 2));
+		}
+		else
+		{
+			w.sel = (uint8_t)((w.sel + T_COUNT + step) % T_COUNT);
+		}
 		if (w.err == ER_LATER)
 		{
 			w.err = ER_NONE;

@@ -18,6 +18,7 @@ bool ysfModemIsrSys(void);
 bool ysfModemIsrTimeslot(void);
 bool ysfModemIsrRfTx(void);
 bool ysfModemTaskTick(void);     // true -- канал YSF, DMR-тік не кличемо
+bool ysfModemRxBusy(void);       // іде прийом виклику YSF або догравання звуку (світлодіод тримає модем)
 bool ysfModemIsActive(void);     // чип зараз у режимі YSF (кодек і буфер кодера позичено)
 void ysfModemParrotAbort(void);  // Parrot: PTT оператора -- скасувати очікування або доробити повтор
 bool ysfModemParrotIsTransmitting(void);   // Parrot: іде передача повтору YSF
