@@ -2685,7 +2685,13 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		// AMS увімкнено (його прохання 2026-12-26: позначити в шапці): контуром, як DN/VW; поки грає FM -- залита зеленим
 		if (ysfChannelAms(currentChannelData))
 		{
-			x = efirHeaderChip(x, "AMS", THEME_ITEM_FG_CHANNEL_CONTACT, false, false);   // налаштування; що чути -- фішка режиму перед ним
+			// Підсвічена (зелена залита), коли приймається не той режим, що на передачу: FM або DN/VW абонента не як у каналі
+			// (його прохання 2026-12-26); інакше -- контур, просто «AMS увімкнено»
+			const ysfCall_t *rc = ysfRxCall();
+			bool other = ysfAmsFmOpen() ||
+					(rc->active && (rc->dt != YSF_DT_DATA) && ((rc->dt == YSF_DT_VW) != ysfChannelVw(currentChannelData)));
+
+			x = efirHeaderChip(x, "AMS", (other ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), other, false);
 		}
 #endif
 #if defined(YSF_GM_ENABLED)
