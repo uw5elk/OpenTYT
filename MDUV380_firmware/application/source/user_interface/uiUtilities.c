@@ -2669,6 +2669,12 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			{
 				x = efirHeaderChip(x, ((rc->dt == YSF_DT_VW) ? "VW" : "DN"), THEME_ITEM_FG_RSSI_BAR, true, false);
 			}
+#if defined(YSF_AMS_ENABLED)
+			else if (ysfAmsFmOpen())
+			{
+				x = efirHeaderChip(x, "FM", THEME_ITEM_FG_RSSI_BAR, true, false);   // AMS: зараз чути звичайний FM
+			}
+#endif
 			else
 			{
 				x = efirHeaderChip(x, (ysfChannelVw(currentChannelData) ? "VW" : "DN"), THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
@@ -2679,9 +2685,7 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		// AMS увімкнено (його прохання 2026-12-26: позначити в шапці): контуром, як DN/VW; поки грає FM -- залита зеленим
 		if (ysfChannelAms(currentChannelData))
 		{
-			bool fm = ysfAmsFmOpen();
-
-			x = efirHeaderChip(x, "AMS", (fm ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), fm, false);
+			x = efirHeaderChip(x, "AMS", THEME_ITEM_FG_CHANNEL_CONTACT, false, false);   // налаштування; що чути -- фішка режиму перед ним
 		}
 #endif
 #if defined(YSF_GM_ENABLED)

@@ -139,6 +139,7 @@ void ysfAmsFmSet(bool open)
 	{
 		s_amsFm = open;
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   /* екран -- одразу */
+		headerRowIsDirty = true;
 	}
 }
 #endif
@@ -278,6 +279,10 @@ void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
 	}
 	s_call.call[n] = 0;
 	s_call.dgid = dgid;
+	if ((wasActive == false) || (s_call.dt != dt))
+	{
+		headerRowIsDirty = true;   /* фішка режиму в шапці: DN / VW абонента -- одразу */
+	}
 	s_call.dt = dt;
 	s_call.lateEntry = lateEntry;
 	if (s_call.active == false)
@@ -340,6 +345,7 @@ void ysfRxEndCall(void)
 	{
 		s_call.active = false;
 		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		headerRowIsDirty = true;
 	}
 }
 #endif
