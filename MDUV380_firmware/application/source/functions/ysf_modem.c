@@ -158,6 +158,10 @@ typedef struct
 	wxRx_t     wx;               /* відповідь вузла WIRES-X, що збирається */
 	wxReply_t  wxReply;          /* розібрана відповідь (екран копіює, що треба, щойно стан YSF_WX_DONE) */
 #endif
+#if defined(YSF_GM_ENABLED)
+	char       gmCall[YSF_CALLSIGN_LEN + 1];   /* відправник передачі даних (CSD1 заголовка) */
+	uint8_t    gmDg;
+#endif
 } ysfRxWork_t;
 
 _Static_assert(sizeof(ysfRxWork_t) <= CODEC_ENCODE_CONFIG_DATA_LENGTH, "ysf rx work does not fit ambebuffer_encode");
@@ -287,6 +291,11 @@ static struct
 	volatile uint8_t st;         /* YSF_WX_* */
 	uint32_t t;                  /* запит покладено / передачу скінчено / останній кадр відповіді */
 	uint8_t  replyKind;          /* WX_REPLY_* останньої розібраної відповіді */
+#if defined(YSF_GM_ENABLED)
+	uint8_t  gmSend;             /* у передачі -- маяк Group Monitor (відповіді не чекаємо) */
+	uint8_t  gmOn;               /* екран GM відкрито */
+	uint32_t gmLastMs;           /* останній маяк (або відкриття екрана) */
+#endif
 } wx;
 #endif
 
@@ -1320,6 +1329,66 @@ static YSF_FAR void pushFrame(const uint8_t f[YSF_FRAME_BYTES]);
 static YSF_FAR void startTx(void);
 static bool ringHasRoomFn(void);
 
+#if defined(YSF_GM_ENABLED)
+/* Group Monitor: коротка передача даних -- заголовок (CSD1: відправник), FN 0, FN 1.. повідомлення, термінатор. Той самий
+ * збирач, що й для відповідей WIRES-X (поза запитом він вільний). Не маяк (текст, кімнати, чужі дані) -- мовчки геть. */
+static YSF_FAR void gmOnFrame(const uint8_t frame[120], const ysfFich_t *f)
+{
+	ysfRxWork_t *w = rxw();
+	wxRx_t *rx = &w->wx;
+	uint8_t dgRx = ysfChannelDgRx(currentChannelData);
+
+	if ((dgRx != 0u) && (f->dgid != dgRx))
+	{
+		return;
+	}
+	switch (f->fi)
+	{
+		case YSF_FI_HEADER:
+			wxRxStart(rx);
+			w->gmCall[0] = 0;
+			w->gmDg = f->dgid;
+			if (ysfReadCsd(frame, 1, w->csd, w->surv))
+			{
+				int n = 0;
+
+				while ((n < YSF_CALLSIGN_LEN) && (w->csd[10 + n] > ' ') && (w->csd[10 + n] < 0x7Fu))
+				{
+					w->gmCall[n] = (char)w->csd[10 + n];
+					n++;
+				}
+				w->gmCall[n] = 0;
+			}
+			break;
+		case YSF_FI_COMMS:
+			if ((rx->active != 0u) && (f->fn <= 3u))   /* маяк -- до 60 байт; довше -- не маяк */
+			{
+				uint8_t d1[20], d2[20];
+				bool o1 = ysfReadCsd(frame, 1, d1, w->surv);
+				bool o2 = ysfReadCsd(frame, 2, d2, w->surv);
+
+				wxRxComms(rx, f->bn, f->fn, d1, o1, d2, o2);
+			}
+			break;
+		case YSF_FI_TERMINATOR:
+			if ((rx->active != 0u) && (rx->frames != 0u) && (w->gmCall[0] != 0))
+			{
+				wxGm_t g;
+
+				rx->active = 0;
+				if (wxGmParse(rx->buf, rx->len, &g))
+				{
+					ysfGmHeard(w->gmCall, w->gmDg, g.hasPos, (float)g.lat * 1e-7f, (float)g.lon * 1e-7f);
+				}
+			}
+			rx->active = 0;
+			break;
+		default:
+			break;
+	}
+}
+#endif
+
 static YSF_FAR void wxOnFrame(const uint8_t frame[120], const ysfFich_t *f)
 {
 	wxRx_t *rx = &rxw()->wx;
@@ -1419,6 +1488,62 @@ void ysfModemWxCancel(void)
 	}
 }
 
+#if defined(YSF_GM_ENABLED)
+#define GM_PERIOD_MS  30000u
+#define GM_FIRST_MS   3000u    /* перший маяк -- за 3 с після відкриття екрана */
+
+YSF_FAR void ysfModemGmBeacon(bool on)
+{
+	if (on && (wx.gmOn == 0u))
+	{
+		wx.gmLastMs = nowMs() - (GM_PERIOD_MS - GM_FIRST_MS);
+	}
+	wx.gmOn = on ? 1u : 0u;
+}
+
+YSF_FAR void ysfModemGmBeaconNow(void)
+{
+	if (wx.gmOn)
+	{
+		wx.gmLastMs = nowMs() - GM_PERIOD_MS;
+	}
+}
+
+YSF_FAR int16_t ysfModemGmNextS(void)
+{
+	uint32_t el = nowMs() - wx.gmLastMs;
+
+	if ((wx.gmOn == 0u) || (ysfMyCall()[0] == 0))
+	{
+		return -1;
+	}
+	return (int16_t)((el >= GM_PERIOD_MS) ? 0 : (((GM_PERIOD_MS - el) + 999u) / 1000u));
+}
+
+/* Екран GM відкрито й настав час: маяк у ту саму чергу, що й запити WIRES-X (передасть wxTick, коли канал вільний). */
+static YSF_FAR void gmTick(void)
+{
+	if ((wx.gmOn == 0u) || (wx.st != YSF_WX_IDLE) || ((nowMs() - wx.gmLastMs) < GM_PERIOD_MS) || (ysfMyCall()[0] == 0)
+#if defined(YSF_AMS_ENABLED)
+			|| (s.fm != 0u)
+#endif
+			)
+	{
+		return;
+	}
+	wx.seq++;
+	wx.len = (uint8_t)wxGmMake(wx.req, wx.seq);
+	wx.nFrames = (uint8_t)wxFrameCount(wx.len);
+	wx.next = 0;
+	wx.dgid = ysfChannelDgTx(currentChannelData);
+	wx.expect = WX_REPLY_NONE;
+	wx.gmSend = 1;
+	wx.t = nowMs();
+	__DMB();
+	wx.st = YSF_WX_QUEUED;
+}
+#endif
+
 /* Задача, прийом: покладений запит -- у передачу, коли канал вільний; очікування відповіді -- тайм-аут. */
 static YSF_FAR bool wxTick(void)
 {
@@ -1434,6 +1559,15 @@ static YSF_FAR bool wxTick(void)
 		}
 		if ((now - wx.t) > WX_BUSY_MS)
 		{
+#if defined(YSF_GM_ENABLED)
+			if (wx.gmSend)
+			{
+				wx.gmSend = 0;          /* канал зайнятий: цей маяк пропускаємо, наступний -- за період */
+				wx.gmLastMs = now;
+				wx.st = YSF_WX_IDLE;
+				return false;
+			}
+#endif
 			wx.st = YSF_WX_BUSY;
 		}
 	}
@@ -1492,6 +1626,13 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 #if defined(WIRESX_ENABLED)
 	if (f.dt == YSF_DT_DATA_FR)
 	{
+#if defined(YSF_GM_ENABLED)
+		if (wx.st != YSF_WX_WAITING)
+		{
+			gmOnFrame(frame, &f);   /* поза запитом WIRES-X: може бути маяк Group Monitor (з фільтром DG-ID, як голос) */
+			return;
+		}
+#endif
 		wxOnFrame(frame, &f);   /* кадри даних -- лише відповідь WIRES-X, не виклик (і без фільтра DG-ID: вузол відповідає на DG-ID 0) */
 		return;
 	}
@@ -2317,6 +2458,14 @@ static YSF_FAR void finishTx(void)
 		wx.replyKind = WX_REPLY_NONE;
 		wx.t = nowMs();
 		wx.st = YSF_WX_WAITING;   /* далі прийом: відповідь вузла */
+#if defined(YSF_GM_ENABLED)
+		if (wx.gmSend)
+		{
+			wx.gmSend = 0;
+			wx.gmLastMs = wx.t;
+			wx.st = YSF_WX_IDLE;  /* маяк: відповіді нема */
+		}
+#endif
 	}
 #endif
 	HRC6000InitDigital();                 /* стан DMR, з якого копія стартує так само, як з каналу */
@@ -2449,6 +2598,9 @@ YSF_FAR bool ysfModemTaskTick(void)
 				break;
 			}
 			rxProcess();
+#if defined(YSF_GM_ENABLED)
+			gmTick();
+#endif
 #if defined(WIRESX_ENABLED)
 			if (wxTick())
 			{

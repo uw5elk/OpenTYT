@@ -1191,6 +1191,14 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 #endif
 					case CH_DETAILS_DMR_FORCE_DMO:
 						leftSide = currentLanguage->dmr_force_dmo;
+#if defined(YSF_GM_ENABLED)
+						if (CH_IS_YSF(&tmpChannel))
+						{
+							leftSide = "GM";   // YSF: на місці «DMO» -- свій маяк Group Monitor
+							rightSideConst = (ysfChannelGm(&tmpChannel) ? currentLanguage->on : currentLanguage->off);
+						}
+						else
+#endif
 						if (CH_NOT_DMR(&tmpChannel))
 						{
 							rightSideConst = currentLanguage->n_a;
@@ -1991,6 +1999,12 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #endif
 				case CH_DETAILS_DMR_FORCE_DMO:
+#if defined(YSF_GM_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetGm(&tmpChannel, true);
+					}
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_FORCE_DMO, 1);// Set Channel DMR Force DMO Bit
@@ -2314,6 +2328,12 @@ static void handleEvent(uiEvent_t *ev)
 					break;
 #endif
 				case CH_DETAILS_DMR_FORCE_DMO:
+#if defined(YSF_GM_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetGm(&tmpChannel, false);
+					}
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						codeplugChannelSetFlag(&tmpChannel, CHANNEL_FLAG_FORCE_DMO, 0);// Clear Channel DMR Force DMO Bit

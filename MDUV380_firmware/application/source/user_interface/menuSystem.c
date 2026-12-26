@@ -148,6 +148,9 @@ menuDataGlobal_t menuDataGlobal =
 #if defined(WIRESX_ENABLED)
 				[MENU_WIRESX] = NULL,// WIRES-X: екран керування вузлом (малює uiWiresX); явний індекс, як і вище
 #endif
+#if defined(YSF_GM_ENABLED)
+				[MENU_YSF_GM] = NULL,// Group Monitor (малює uiGm); явний індекс, як і вище
+#endif
 		}
 };
 
@@ -243,6 +246,9 @@ static menuFunctionData_t menuFunctions[] =
 #endif
 #if defined(WIRESX_ENABLED)
 		{ uiWiresX,                 NULL, NULL, 0 },// WIRES-X: екран керування вузлом
+#endif
+#if defined(YSF_GM_ENABLED)
+		{ uiGm,                     NULL, NULL, 0 },// Group Monitor
 #endif
 };
 

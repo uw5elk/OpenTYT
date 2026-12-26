@@ -1139,6 +1139,19 @@ LH_YSF_FAR void lastHeardAddYsf(const char *call, uint8_t dgid)
 	lastID = 0;   /* наступний виклик DMR -- як новий */
 }
 
+#if defined(YSF_GM_ENABLED)
+/* Group Monitor: як виклик, але підпис «GM DG-ID n» -- це маяк, не голос */
+LH_YSF_FAR void lastHeardAddYsfGm(const char *call, uint8_t dgid)
+{
+	lastHeardAddYsf(call, dgid);
+	if ((LinkHead != NULL) && (LinkHead->id == ysfLhId(call)))
+	{
+		snprintf(LinkHead->talkgroup, sizeof(LinkHead->talkgroup), "GM DG-ID %u", (unsigned)dgid);
+		LinkHead->receivedTS = LH_YSF_GM_MARK;   /* лишається й після голосу: екран GM показує учасника далі */
+	}
+}
+#endif
+
 LH_YSF_FAR void lastHeardSetYsfPos(const char *call, double lat, double lon)
 {
 	LinkItem_t *item = ((call != NULL) && (call[0] != 0) && (LinkHead != NULL)) ? lastHeardFindInList(ysfLhId(call)) : NULL;
@@ -2656,6 +2669,13 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 			bool fm = ysfAmsFmOpen();
 
 			x = efirHeaderChip(x, "AMS", (fm ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), fm, false);
+		}
+#endif
+#if defined(YSF_GM_ENABLED)
+		// Свій маяк Group Monitor увімкнено: контуром, як AMS
+		if (ysfChannelGm(currentChannelData))
+		{
+			x = efirHeaderChip(x, "GM", THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
 		}
 #endif
 #if defined(PARROT_ENABLED)

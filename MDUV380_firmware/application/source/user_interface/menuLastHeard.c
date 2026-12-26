@@ -25,6 +25,9 @@
  * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  */
+#if defined(YSF_GM_ENABLED)
+#include "functions/lc_distance.h"   /* GM: відстань до учасника групи */
+#endif
 #include "user_interface/uiGlobals.h"
 #include "user_interface/menu_grid.h"   /* R140: KNOB_LIST_* -- валкодер у списках */
 #include "user_interface/menuSystem.h"
@@ -412,6 +415,28 @@ static void promptsInit(bool isFirstRun)
 	}
 }
 
+#if defined(YSF_GM_ENABLED)
+/* Group Monitor: «GM DG n» і відстань (маяк найчастіше несе позицію) -- хто з групи поруч і як далеко. Код -- після кодека. */
+static __attribute__((section(".sfr_test_text"), noinline)) bool lhGmLabel(char *buffer, const LinkItem_t *item, uint32_t tg)
+{
+	char dist[LC_DIST_LABEL_SIZE];
+
+	if (strncmp(item->talkgroup, "GM", 2) != 0)
+	{
+		return false;
+	}
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "GM DG %u", (unsigned)(tg & 0xFFU));
+	if (lcDistText(dist, sizeof(dist), settingsLocationIsValid(), settingsLocationGetLatitude(), settingsLocationGetLongitude(),
+			item->locationLat, item->locationLon))
+	{
+		size_t l = strlen(buffer);
+
+		snprintf(&buffer[l], (SCREEN_LINE_BUFFER_SIZE - l), " %s", dist);
+	}
+	return true;
+}
+#endif
+
 static void displayTalkerAlias(uint8_t y, char *text, uint32_t time, uint32_t now, uint32_t TGorPC, size_t maxLen, bool displayDetails, bool itemIsSelected, bool isFirstRun, LinkItem_t * item)
 {
 	char timeBuffer[SCREEN_LINE_BUFFER_SIZE];
@@ -567,6 +592,9 @@ static void displayTalkerAlias(uint8_t y, char *text, uint32_t time, uint32_t no
 		if (LH_ITEM_IS_YSF(item))
 		{
 			/* YSF: замість TG -- DG-ID абонента, слота нема */
+#if defined(YSF_GM_ENABLED)
+			if (lhGmLabel(buffer, item, tg) == false)
+#endif
 			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "YSF DG %u", (unsigned)(tg & 0xFFU));
 			displayPrintCore(0, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, itemIsSelected);
 			displayTS = false;

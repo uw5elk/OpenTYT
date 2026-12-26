@@ -64,6 +64,12 @@ void        ysfMyCallReload(void);
 
 void        ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry);   // рушій прийому (і віртуальна рація)
 void        ysfRxEndCall(void);
+#if defined(YSF_GM_ENABLED)
+/* Свій маяк Group Monitor: rxGroupList каналу YSF (список прийому DMR там не потрібен; при зміні режиму на YSF -- 0, тобто вимк) */
+bool        ysfChannelGm(const CodeplugChannel_t *ch);
+void        ysfChannelSetGm(CodeplugChannel_t *ch, bool on);
+void        ysfGmHeard(const char *call, uint8_t dgid, bool hasPos, float lat, float lon);   /* маяк Group Monitor -> «Останні абоненти» */
+#endif
 
 #endif
 #endif

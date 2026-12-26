@@ -7,6 +7,7 @@
 #include <string.h>
 #include "functions/ysf_wiresx.h"
 #include "functions/ysf_frame.h"
+#include "functions/ysf_pos.h"
 
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL %s\n", m); fails++; } } while (0)
@@ -147,6 +148,28 @@ static void testReplies(void)
 
 int main(void)
 {
+	/* Group Monitor: маяк з позицією (тіло як у голосі DN, рід 0x47) і без неї; голос, кімнати й текст -- не маяк */
+	{
+		uint8_t m[24], n[8] = { 0x01, 0x47, 0x61, 0x5F, 0x2B, 0x03, 0 };
+		wxGm_t g;
+		int32_t lat = 504501000, lon = 305234000;
+
+		memset(m, 0, sizeof(m));
+		ysfPosPut(lat, lon, 3, m);
+		m[1] = 0x47;
+		m[19] = sum8(m, 19);
+		CHECK(wxGmParse(m, 24, &g) && g.hasPos && g.type == 0x62 && g.model == 0x2B, "GM: маяк з позицією");
+		CHECK((g.lat > lat - 2000) && (g.lat < lat + 2000) && (g.lon > lon - 2000) && (g.lon < lon + 2000), "GM: позиція");
+		n[6] = sum8(n, 6);
+		CHECK(wxGmParse(n, 8, &g) && !g.hasPos && g.type == 0x61, "GM: маяк без позиції");
+		n[1] = 0x22; n[6] = sum8(n, 6);
+		CHECK(!wxGmParse(n, 8, &g), "GM: голос DN -- не маяк");
+		n[1] = 0x47; n[2] = 0x65; n[6] = sum8(n, 6);
+		CHECK(!wxGmParse(n, 8, &g), "GM: текстове повідомлення -- не маяк");
+		n[2] = 0x61; n[6] ^= 1;
+		CHECK(!wxGmParse(n, 8, &g), "GM: зіпсована сума");
+	}
+
 	testRequests();
 	testReplies();
 	if (fails) { printf("test_ysf_wiresx: %d FAIL\n", fails); return 1; }

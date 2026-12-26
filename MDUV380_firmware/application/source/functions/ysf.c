@@ -305,6 +305,35 @@ void ysfRxSetPos(float lat, float lon)
 	}
 }
 
+#if defined(YSF_GM_ENABLED)
+bool ysfChannelGm(const CodeplugChannel_t *ch)
+{
+	return ((ch != NULL) && ((ch->rxGroupList & 0x01U) != 0U));
+}
+
+void ysfChannelSetGm(CodeplugChannel_t *ch, bool on)
+{
+	ch->rxGroupList = (uint8_t)(on ? 1U : 0U);
+}
+
+/* Маяк Group Monitor: учасник групи поруч. Лише «Останні абоненти» (позивний, «GM DG-ID n», відстань), без екрана виклику. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
+#endif
+void ysfGmHeard(const char *call, uint8_t dgid, bool hasPos, float lat, float lon)
+{
+	if ((call == NULL) || (call[0] == 0))
+	{
+		return;
+	}
+	lastHeardAddYsfGm(call, dgid);
+	if (hasPos)
+	{
+		lastHeardSetYsfPos(call, (double)lat, (double)lon);
+	}
+}
+#endif
+
 void ysfRxEndCall(void)
 {
 	if (s_call.active)

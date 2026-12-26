@@ -31,7 +31,12 @@ uint8_t ysfModemWxState(void);
 const wxReply_t *ysfModemWxReply(void);   // відповідь при YSF_WX_DONE (інакше NULL); скопіювати одразу -- буфер прийому
 uint16_t ysfModemWxFrames(void);          // кадрів відповіді вже прийнято (для довгого списку)
 void ysfModemWxCancel(void);              // скасувати очікування (передачу, що йде, доробить)
-wxReply_t *ysfModemWxBuf(void);           // буфер розібраної відповіді: екран тримає в ньому список кімнат (і обране / останні); NULL -- прийом перезапущено або йде збирання
+wxReply_t *ysfModemWxBuf(void);
+#if defined(YSF_GM_ENABLED)
+void ysfModemGmBeacon(bool on);           // екран Group Monitor відкрито: свій маяк кожні 30 с (закрито -- не передавати)
+int16_t ysfModemGmNextS(void);
+void ysfModemGmBeaconNow(void);           // маяк одразу (зелена на екрані GM)            // секунд до маяка; -1 -- маяк вимкнено або нема позивного
+#endif           // буфер розібраної відповіді: екран тримає в ньому список кімнат (і обране / останні); NULL -- прийом перезапущено або йде збирання
 #endif
 #if defined(YSF_VW_ENABLED) && defined(ENABLE_CALL_REPLAY)
 /* «Переслухати»: група VW з кільця (два кадри IMBE) -> буфери звуку; тиша 60 мс; кінець (повернути буфер декодеру AMBE) */

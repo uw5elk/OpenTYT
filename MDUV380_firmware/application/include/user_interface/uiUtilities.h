@@ -244,9 +244,13 @@ bool lastHeardListUpdate(uint8_t *dmrDataBuffer, bool forceOnHotspot);
 /* YSF в «Останніх абонентах»: запис із позивним і DG-ID. id -- поза діапазоном DMR ID (24 біти), позначка в talkGroupOrPcId. */
 #define YSF_LH_FLAG          0x7E
 #define YSF_LH_ID_BASE       0xFE000000U
+#define LH_YSF_GM_MARK       0xA5U   /* receivedTS запису YSF: учасник чутий маяком Group Monitor (слота в YSF нема) */
 #define LH_ITEM_IS_YSF(it)   ((((it)->talkGroupOrPcId) >> 24) == YSF_LH_FLAG)
 void lastHeardAddYsf(const char *call, uint8_t dgid);
 void lastHeardSetYsfPos(const char *call, double lat, double lon);
+#if defined(YSF_GM_ENABLED)
+void lastHeardAddYsfGm(const char *call, uint8_t dgid);
+#endif
 #endif
 void lastHeardClearLastID(void);
 void uiUtilityDrawRSSIBarGraph(void);

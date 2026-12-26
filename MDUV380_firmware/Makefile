@@ -153,6 +153,10 @@ endif
 ifeq ($(ENABLE_YSF_AMS),1)
 DEFS += -DYSF_AMS_ENABLED
 endif
+# Group Monitor (2026-12-26): маяки учасників групи (FT1D тощо) -- в «Останніх абонентах» з позначкою GM і відстанню. Потрібен ENABLE_WIRESX (збирач даних)
+ifeq ($(ENABLE_YSF_GM),1)
+DEFS += -DYSF_GM_ENABLED
+endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
 endif

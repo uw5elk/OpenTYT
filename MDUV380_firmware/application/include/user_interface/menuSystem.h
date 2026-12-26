@@ -462,6 +462,9 @@ enum MENU_SCREENS
 #if defined(WIRESX_ENABLED)
 	MENU_WIRESX,              // WIRES-X: екран керування вузлом (довге 0 на каналі YSF). ПІСЛЯ межі швидких клавіш
 #endif
+#if defined(YSF_GM_ENABLED)
+	MENU_YSF_GM,              // Group Monitor: учасники групи і свій маяк (довге * на каналі YSF). ПІСЛЯ межі швидких клавіш
+#endif
 	NUM_MENU_ENTRIES
 };
 
@@ -650,6 +653,10 @@ menuStatus_t uiQuickGrid(uiEvent_t *ev, bool isFirstRun);     /* R149: швид�
 #if defined(WIRESX_ENABLED)
 menuStatus_t uiWiresX(uiEvent_t *ev, bool isFirstRun);        /* WIRES-X: екран керування вузлом (uiWiresX.c) */
 void uiWiresXOpen(void);
+#endif
+#if defined(YSF_GM_ENABLED)
+menuStatus_t uiGm(uiEvent_t *ev, bool isFirstRun);            /* Group Monitor (uiGm.c) */
+void uiGmOpen(void);
 #endif
 #endif
 #if defined(HAS_COLOURS)

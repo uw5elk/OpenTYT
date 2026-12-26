@@ -4,6 +4,7 @@
 #if defined(WIRESX_ENABLED) || !defined(STM32F405xx)   /* прошивка -- лише з ENABLE_WIRESX=1; хост-тест -- завжди */
 #include "functions/ysf_wiresx.h"
 #include "functions/ysf_frame.h"
+#include "functions/ysf_pos.h"   /* тіло позиції в маяку Group Monitor */
 #include <string.h>
 
 #if defined(STM32F405xx)
@@ -322,6 +323,50 @@ static WX_FAR uint16_t num3(const uint8_t *p)
 		v = (uint16_t)(v * 10u + (p[i] - '0'));
 	}
 	return v;
+}
+
+WX_FAR int wxGmMake(uint8_t out[WX_REQ_MAX], uint8_t seq)
+{
+	memset(out, 0, WX_REQ_MAX);
+	out[0] = seq;
+	out[1] = 0x47u;
+	out[2] = 0x61u;
+	out[3] = 0x5Fu;
+	out[4] = 0x2Bu;
+	out[5] = '0';
+	out[6] = 0x03u;
+	out[7] = sum8(out, 7);
+	return 8;
+}
+
+WX_FAR bool wxGmParse(const uint8_t *msg, int len, wxGm_t *out)
+{
+	int end = -1;
+
+	memset(out, 0, sizeof(*out));
+	if ((len < 7) || (msg[1] != 0x47u) || (msg[3] != 0x5Fu) || (msg[2] < 0x61u) || (msg[2] > 0x64u))
+	{
+		return false;
+	}
+	for (int i = len - 2; i >= 5; i--)
+	{
+		if ((msg[i] == 0x03u) && (sum8(msg, i + 1) == msg[i + 1]))
+		{
+			end = i;
+			break;
+		}
+	}
+	if (end < 0)
+	{
+		return false;
+	}
+	out->type = msg[2];
+	out->model = msg[4];
+	if (((msg[2] == 0x62u) || (msg[2] == 0x64u)) && (end >= 17))
+	{
+		out->hasPos = ysfPosBody(msg, &out->lat, &out->lon);
+	}
+	return true;
 }
 
 WX_FAR bool wxParse(const uint8_t *msg, int len, wxReply_t *out)

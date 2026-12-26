@@ -104,8 +104,7 @@ POS_FAR void ysfPosPut(int32_t lat, int32_t lon, uint8_t seq, uint8_t out[YSF_PO
 
 POS_FAR bool ysfPosGet(const uint8_t m[YSF_POS_BYTES], int32_t *lat, int32_t *lon)
 {
-	uint32_t dig[6], la, lo, d, mn, h;
-	bool flag[6], whole = false;
+	bool whole = false;
 
 	if ((m[1] != KIND_VOICE) || ((m[2] != TYPE_POS) && (m[2] != TYPE_POS2)) || (m[3] != TYPE_END))
 	{
@@ -120,6 +119,15 @@ POS_FAR bool ysfPosGet(const uint8_t m[YSF_POS_BYTES], int32_t *lat, int32_t *lo
 	{
 		return false;
 	}
+	return ysfPosBody(m, lat, lon);
+}
+
+/* Тіло позиції (байти 5..16, Mic-E) -- однакове у голосі DN і в маяку Group Monitor. */
+POS_FAR bool ysfPosBody(const uint8_t *m, int32_t *lat, int32_t *lon)
+{
+	uint32_t dig[6], la, lo, d, mn, h;
+	bool flag[6];
+
 	for (int i = 0; i < 6; i++)
 	{
 		uint8_t c = m[AT_LAT + i];

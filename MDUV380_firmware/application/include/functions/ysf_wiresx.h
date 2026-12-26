@@ -93,4 +93,20 @@ bool wxRxFinish(wxRx_t *rx, wxReply_t *out);
 /* Розібрати готове повідомлення (з кінцевим 0x03 і сумою). */
 bool wxParse(const uint8_t *msg, int len, wxReply_t *out);
 
+/* Group Monitor (2026-12-26): маяк учасника групи -- коротка передача даних (DT 1), повідомлення роду 0x47 (ysf-app.md 2-4
+ * RadioFoundry). Тип 0x61 / 0x63 -- без позиції, 0x62 / 0x64 -- з позицією (тіло Mic-E у байтах 5..16), 0x65 -- текстове
+ * повідомлення (не маяк: false). */
+typedef struct
+{
+	uint8_t type;
+	uint8_t model;                          /* байт моделі відправника */
+	bool    hasPos;
+	int32_t lat, lon;                       /* 1e-7 градуса */
+} wxGm_t;
+
+bool wxGmParse(const uint8_t *msg, int len, wxGm_t *out);
+/* Свій маяк без позиції: seq, 0x47, 0x61, 0x5F, модель (портативна 2), '0', 0x03, сума (ysf-app.md 3: «`0` with no position»). Повертає 8;
+ * out доповнено нулями до 20 байт (кадр FN 1 бере 20). */
+int wxGmMake(uint8_t out[WX_REQ_MAX], uint8_t seq);
+
 #endif
