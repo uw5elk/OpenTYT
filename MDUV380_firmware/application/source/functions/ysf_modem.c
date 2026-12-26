@@ -43,6 +43,7 @@
 #include "functions/settings.h"
 #include "functions/rxPowerSaving.h"
 #include "functions/voicePrompts.h"
+#include "functions/volume_low.h"
 #include "hardware/AT1846S.h"
 #include "interfaces/dac.h"
 #include "dmr_codec/codec.h"
@@ -207,7 +208,10 @@ typedef struct
 	uint8_t  draining;           /* виклик скінчився, буфери звуку ще догравають */
 	uint32_t lastGoodMs;
 	uint32_t drainMs;
-	uint16_t gainQ8;             /* підсилення звуку прийому, 256 = 1: DN тихіший за VW (виміряно lvl1, 26.12) */
+	uint16_t gainQ8;             /* підсилення звуку прийому, 256 = 1: VW і FM опущені до рівня DN (26.12) */
+#if defined(VOLUME_LOW)
+	uint16_t vlGain;             /* поточний множник ручки внизу (Q15), рампою до volumeLowDmrGainQ15 */
+#endif
 #if defined(YSF_AMS_ENABLED)
 	uint32_t anyFrameMs;         /* остання синхронізація YSF (будь-який DG-ID, будь-які дані) */
 	uint8_t  fm;                 /* AMS: 0 -- тиша, 1 -- несуча є, звук набирається без динаміка, 2 -- грає FM */
@@ -577,11 +581,11 @@ static YSF_FAR void takeHalf(void)
 
 #define PCM_CHUNKS      8u
 
-/* Вирівнювання гучності (26.12, пробні збірки на рації): lvl1 -- DN -32 / -15 дБ, VW -25 / -4; lvl2 (DN уже +7 дБ) -- DN -29 / -5,
- * VW -23 / 0, тобто VW доходить до повної шкали. Тож VW -3 дБ (x 0,71), DN +6 дБ (x 2,0): обидва ~ -27 дБ, піки нижче -3. FM (AMS) -- ще ні. */
-#define YSF_GAIN_DN     512u
-#define YSF_GAIN_VW     182u
-#define YSF_GAIN_FM     256u
+/* Вирівнювання гучності (26.12, пробні збірки на рації): lvl1 -- DN -32 / -15 дБ, VW -25 / -4; на слух DMR -- «як DN», FM найгучніший.
+ * Його рішення (26.12): тихі не підтягувати, а гучні опускати до DN / DMR. DN -- як є, VW -7 дБ (x 0,45), FM (AMS) поки -6 дБ (x 0,5), уточнити вимірюванням. */
+#define YSF_GAIN_DN     256u
+#define YSF_GAIN_VW     115u
+#define YSF_GAIN_FM     128u
 
 /* Звук у FIFO пише лише переривання: тік FreeRTOS кожну 1 мс (vApplicationTickHook) і переривання копії перед
  * читанням половини RAM. Задача тільки перекладає декодований голос у кільце rxw()->pcm на 32 мс. Діагностика
@@ -676,7 +680,13 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 			v = (int16_t)((x > 32767) ? 32767 : ((x < -32768) ? -32768 : x));
 		}
 #if defined(YSF_LEVEL)
-		audioLevelSample(v);
+		audioLevelSample(v);   /* до ручки гучності -- рівні режимів порівнянні за будь-якої ручки */
+#endif
+#if defined(VOLUME_LOW)
+		/* Ручка внизу: те саме цифрове ослаблення, що в DMR (soundRefillData, «Мін.гучність», до -36 дБ у мінімумі). Без нього YSF у мінімумі
+		 * гучніший за DMR -- лише регістр 0x37. Рампа -- без клацань при повороті. */
+		s.vlGain = vlRamp(s.vlGain, volumeLowDmrGainQ15);
+		v = vlApply(v, s.vlGain);
 #endif
 #if defined(YSF_DIAG)
 		{

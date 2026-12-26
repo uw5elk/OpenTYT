@@ -419,7 +419,7 @@ bool soundRefillData(uint32_t bufNum)
 #if defined(YSF_LEVEL)
 				if ((voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
 				{
-					audioLevelDmrSample(i2s_Tx_Buffer[bufNum][j][2 * i]);   /* пробна збірка: рівень DMR, як іде в динамік */
+					audioLevelDmrSample((int16_t)(swapper.byte16 * dmrRxAgcGain));   /* пробна збірка: рівень DMR до ручки гучності (як YSF) -- ослаблення «Мін.гучність» не рахуємо */
 				}
 #endif
 
