@@ -577,10 +577,10 @@ static YSF_FAR void takeHalf(void)
 
 #define PCM_CHUNKS      8u
 
-/* Вирівнювання гучності (26.12, пробна збірка lvl1 на рації): середній рівень мови DN -32 дБ, пік -15; VW -25 / -4. DN підсилюємо
- * на 7 дБ (x 2,24) до рівня VW: пік DN тоді ~ -8 дБ, без обмеження. FM (AMS) -- ще не виміряно. */
-#define YSF_GAIN_DN     573u
-#define YSF_GAIN_VW     256u
+/* Вирівнювання гучності (26.12, пробні збірки на рації): lvl1 -- DN -32 / -15 дБ, VW -25 / -4; lvl2 (DN уже +7 дБ) -- DN -29 / -5,
+ * VW -23 / 0, тобто VW доходить до повної шкали. Тож VW -3 дБ (x 0,71), DN +6 дБ (x 2,0): обидва ~ -27 дБ, піки нижче -3. FM (AMS) -- ще ні. */
+#define YSF_GAIN_DN     512u
+#define YSF_GAIN_VW     182u
 #define YSF_GAIN_FM     256u
 
 /* Звук у FIFO пише лише переривання: тік FreeRTOS кожну 1 мс (vApplicationTickHook) і переривання копії перед

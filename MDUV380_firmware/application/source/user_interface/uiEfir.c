@@ -1033,9 +1033,9 @@ static void drawState(void)
 		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
 	}
 #if defined(YSF_LEVEL)
-	else if ((s_rxStartMs == 0U) && audioLevelText(line, sizeof(line)))
+	else if (audioLevelText(line, sizeof(line)))
 	{
-		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку останнього прийому (DN / VW / FM / DMR), і після виклику DMR
+		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку прийому (DN / VW / FM / DMR) -- наживо й після, на місці часу прийому
 	}
 #endif
 	else if (s_qso && s_tail[0])
