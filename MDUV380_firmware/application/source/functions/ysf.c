@@ -123,6 +123,9 @@ bool ysfChannelAms(const CodeplugChannel_t *ch)
 	return ((ch != NULL) && ((ch->contact & YSF_CH_AMS_OFF_BIT) == 0U));
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
+#endif
 void ysfChannelSetAms(CodeplugChannel_t *ch, bool on)
 {
 	ch->contact = (uint16_t)(on ? (ch->contact & (uint16_t)~YSF_CH_AMS_OFF_BIT) : (ch->contact | YSF_CH_AMS_OFF_BIT));
@@ -133,6 +136,9 @@ bool ysfAmsFmOpen(void)
 	return s_amsFm;
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
+#endif
 void ysfAmsFmSet(bool open)
 {
 	if (s_amsFm != open)
@@ -316,6 +322,9 @@ bool ysfChannelGm(const CodeplugChannel_t *ch)
 	return ((ch != NULL) && ((ch->rxGroupList & 0x01U) != 0U));
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
+#endif
 void ysfChannelSetGm(CodeplugChannel_t *ch, bool on)
 {
 	ch->rxGroupList = (uint8_t)(on ? 1U : 0U);
