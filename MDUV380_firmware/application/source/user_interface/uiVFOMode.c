@@ -4182,6 +4182,9 @@ static void vfoSweepDrawLastFound(bool render)
 static void vfoSweepStartListening(uint32_t f)
 {
 	vfoSweepListening = true;
+#if defined(YSF_ENABLED)
+	uiVFOModeSweepHeardSet(SWEEP_HEARD_NONE, 0);   /* нова частота -- мода ще невідома */
+#endif
 	vfoSweepListenFreq = f;
 	vfoSweepLastFoundFreq = f;
 	vfoSweepListenStartMs = ticksGetMillis();   // R125: для макс. часу
@@ -6318,6 +6321,28 @@ uint8_t uiVFOModeSweepDwellPasses(void)
 {
 	return vfoSweepDwellPasses;
 }
+
+#if defined(YSF_ENABLED)
+/* Спектр: яку моду чути на сигналі, де огляд зупинився (його прохання 2026-12-26: автовизначення мод). Ставить розпізнавач; показує шапка. */
+static uint8_t vfoSweepHeard = SWEEP_HEARD_NONE;
+static uint8_t vfoSweepHeardDt = 0;
+
+void uiVFOModeSweepHeardSet(uint8_t mode, uint8_t dt)
+{
+	if ((mode != vfoSweepHeard) || (dt != vfoSweepHeardDt))
+	{
+		vfoSweepHeard = mode;
+		vfoSweepHeardDt = dt;
+		headerRowIsDirty = true;
+	}
+}
+
+uint8_t uiVFOModeSweepHeard(uint8_t *dt)
+{
+	*dt = vfoSweepHeardDt;
+	return (vfoSweepListening ? vfoSweepHeard : SWEEP_HEARD_NONE);
+}
+#endif
 #endif
 
 

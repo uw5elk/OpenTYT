@@ -240,6 +240,11 @@ uint32_t uiVFOModeSweepSpan(void);
 bool uiVFOModeSweepRange(uint32_t *lo, uint32_t *hi);   // R125-SPECTRUM: «Від–До» -- true і межі
 bool uiVFOModeSweepIsAutoScrolling(void);
 uint8_t uiVFOModeSweepDwellPasses(void);
+#if defined(YSF_ENABLED)
+enum { SWEEP_HEARD_NONE = 0, SWEEP_HEARD_FM, SWEEP_HEARD_DMR, SWEEP_HEARD_YSF };
+void uiVFOModeSweepHeardSet(uint8_t mode, uint8_t dt);   /* спектр: розпізнана мода сигналу, який слухаємо (dt -- YSF_DT_*) */
+uint8_t uiVFOModeSweepHeard(uint8_t *dt);                 /* SWEEP_HEARD_NONE, коли не слухаємо або ще не розпізнано */
+#endif
 /* R120-SPECTRUM: PTT під час прослуховування в спектрі -- VFO на цю частоту (перед uiVFOModeStopScanning). */
 void uiVFOModeSweepAdoptListenFreq(void);
 #endif
