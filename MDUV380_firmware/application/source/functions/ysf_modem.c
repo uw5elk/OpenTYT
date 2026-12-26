@@ -52,6 +52,7 @@
 #include "interfaces/interrupts.h"
 #include "io/LEDs.h"
 #include "user_interface/uiGlobals.h"
+#include "user_interface/menuSystem.h"
 #if defined(ENABLE_CALL_REPLAY)
 #include "functions/callReplay.h"
 #endif
@@ -2771,6 +2772,19 @@ bool ysfModemDiagText(char *buf, int len)
 	return true;
 }
 #endif
+
+/* Прийом YSF (DN / VW / FM через AMS) будить підсвітку, як FM у trx.c: динамік щойно ввімкнено на RF. З головного циклу. */
+YSF_FAR void ysfModemLightTick(void)
+{
+	static bool hearPrev = false;
+	const bool hear = (ysfIsCurrent() && ((audioAmpGetStatus() & AUDIO_AMP_CHANNEL_RF) != 0));
+
+	if (hear && (hearPrev == false))
+	{
+		displayLightTrigger(false);
+	}
+	hearPrev = hear;
+}
 
 bool ysfModemRxBusy(void)
 {

@@ -29,6 +29,7 @@
 
 #include "functions/sfr_test.h"   // SFR-UI: sfrUserTick()
 #include "functions/parrot.h"     // Parrot
+#include "functions/ysf_modem.h"  // YSF: ysfModemLightTick() -- прийом будить підсвітку
 #if defined(EFIR_ENABLED)
 #include "user_interface/uiEfir.h"   // «Ефір»: смуга гучності
 #endif
@@ -1752,6 +1753,9 @@ void applicationMainTask(void)
 		}
 #endif
 
+#if defined(YSF_ENABLED)
+		ysfModemLightTick();   // YSF: прийом будить підсвітку, як FM (код -- за кодеком)
+#endif
 		if (((nonVolatileSettings.backlightMode == BACKLIGHT_MODE_AUTO)
 				|| (nonVolatileSettings.backlightMode == BACKLIGHT_MODE_BUTTONS)
 				|| (nonVolatileSettings.backlightMode == BACKLIGHT_MODE_SQUELCH)) && (menuDataGlobal.lightTimer > 0))
