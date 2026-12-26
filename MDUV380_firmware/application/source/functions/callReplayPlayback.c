@@ -22,7 +22,11 @@
 #include "functions/callReplay.h"
 #include "crypto/dmr_aes_hook.h"             /* dmrAesEnsureCustomDataRegion() */
 #include "dmr_codec/codec.h"          /* codecDecode/codecInit, тягне HR-C6000.h (AMBE_AUDIO_LENGTH) */
-#include "functions/sound.h"          /* wavbuffer_count, audioAmp*, soundTick*, FreeRTOS task.h */
+#include "functions/sound.h"
+#if defined(YSF_VW_ENABLED)
+#define CR_VW 1
+#include "functions/ysf_modem.h"   /* VW (2026-12-26): групи YSF повної швидкості в кільці */
+#endif          /* wavbuffer_count, audioAmp*, soundTick*, FreeRTOS task.h */
 #include "functions/trx.h"            /* trxTransmissionEnabled/trxIsTransmitting/trxCarrierDetected */
 #include "functions/voicePrompts.h"   /* voicePromptsIsPlaying() -- не зривати чужий звук */
 #include "functions/rxPowerSaving.h"  /* rxPowerSavingSetState(ECOPHASE_POWERSAVE_INACTIVE) -- фікс хлопків, дивись callReplayStart() */
@@ -334,6 +338,9 @@ static void callReplayStopInternal(void)
 	callReplayPlay.active = false;
 	audioAmpDisable(AUDIO_AMP_CHANNEL_PROMPT);
 	soundTerminateSound();
+#if defined(CR_VW)
+	ysfVwReplayEnd();
+#endif
 	codecInit(true);
 	taskEXIT_CRITICAL();
 
@@ -415,6 +422,13 @@ void callReplayTick(void)
 	{
 		if (callReplayPlay.pauseRemaining > 0U)
 		{
+#if defined(CR_VW)
+			if (ysfVwReplayActive())
+			{
+				ysfVwReplaySilence();   /* VW: тиша без декодера AMBE (його буфер зараз у декодера VW) */
+			}
+			else
+#endif
 			codecDecode((uint8_t *)callReplaySilenceGroup, 3);
 			callReplayPlay.pauseRemaining--;
 		}
@@ -435,7 +449,19 @@ void callReplayTick(void)
 			}
 			else
 			{
+#if defined(CR_VW)
+				if (callReplayRawGroupIsVw(phys))
+				{
+					ysfVwReplayGroup(group);   /* YSF VW: два кадри IMBE */
+				}
+				else
+				{
+					ysfVwReplayEnd();          /* після VW -- буфер знову декодеру AMBE */
+					codecDecode((uint8_t *)group, 3);
+				}
+#else
 				codecDecode((uint8_t *)group, 3);
+#endif
 				callReplayPlay.index++;
 				callReplayPlay.boundaryHandled = false;
 			}

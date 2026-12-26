@@ -54,6 +54,11 @@ _Static_assert(((CALL_REPLAY_GROUPS * CALL_REPLAY_GROUP_BYTES) + CALL_REPLAY_APR
 /* CCM-INIT-FILE(callReplayInit, callReplayBorrowReset) -- applicationMain.c викликає їх на старті */
 static __attribute__((section(".ccmram"))) uint8_t callReplayOverBit[(CALL_REPLAY_GROUPS + 7U) / 8U];
 static __attribute__((section(".ccmram"))) callReplayCaptureState_t callReplayCap;
+#if defined(YSF_VW_ENABLED)
+/* VW (2026-12-26): група з двох кадрів IMBE (YSF повної швидкості) замість трьох AMBE -- позначка на групу, як «over» */
+static __attribute__((section(".ccmram"))) uint8_t callReplayVwBit[(CALL_REPLAY_GROUPS + 7U) / 8U];   /* CCM-INIT(callReplayInit) */
+static bool callReplayNextVw;
+#endif
 /* Перемикач "Запис RX" -- окремо від callReplayCap вище: callReplayInit() обнуляє
  * КІЛЬЦЕ, але НЕ цей прапорець (він переживає повторні callReplayInit()-виклики
  * з callReplaySetRecordingEnabled(false), дивись callReplay.h). Значення одразу
@@ -92,6 +97,9 @@ void callReplayInit(void)
 	callReplayCap.lastCaptureMs = 0U;
 	callReplayCap.hasCaptured = false;
 	memset(callReplayOverBit, 0, sizeof(callReplayOverBit));
+#if defined(YSF_VW_ENABLED)
+	memset(callReplayVwBit, 0, sizeof(callReplayVwBit));
+#endif
 	callReplayRecordingEnabled = true; // типове значення; applicationMain.c одразу
 	                                    // після цього синхронізує реальне (флеш)
 }
@@ -179,6 +187,16 @@ void callReplayCaptureTick(const uint8_t group[CALL_REPLAY_GROUP_BYTES], bool ae
 	{
 		callReplayBitClear(callReplayOverBit, idx);
 	}
+#if defined(YSF_VW_ENABLED)
+	if (callReplayNextVw)
+	{
+		callReplayBitSet(callReplayVwBit, idx);
+	}
+	else
+	{
+		callReplayBitClear(callReplayVwBit, idx);
+	}
+#endif
 
 	callReplayCap.writeIdx = (uint16_t)((idx + 1U) % CALL_REPLAY_GROUPS);
 	if (callReplayCap.count < CALL_REPLAY_GROUPS)
@@ -315,6 +333,20 @@ void callReplayRelease(void)
 bool callReplayIsBorrowed(void)
 {
 	return callReplayBorrowed;
+}
+#endif
+
+#if defined(YSF_VW_ENABLED)
+void callReplayCaptureTickVw(const uint8_t group[CALL_REPLAY_GROUP_BYTES], uint32_t nowMs)
+{
+	callReplayNextVw = true;
+	callReplayCaptureTick(group, false, nowMs);
+	callReplayNextVw = false;
+}
+
+bool callReplayRawGroupIsVw(uint16_t physIdx)
+{
+	return (physIdx < CALL_REPLAY_GROUPS) && callReplayBitGet(callReplayVwBit, physIdx);
 }
 #endif
 

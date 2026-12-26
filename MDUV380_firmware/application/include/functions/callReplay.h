@@ -179,6 +179,14 @@ bool  callReplayIsBorrowed(void);
  * (callReplayRawGroupAt()), не перераховуючи його заново. */
 uint16_t callReplayOldestPhysIndex(void);
 void     callReplayRawGroupAt(uint16_t physIdx, const uint8_t **outGroup, bool *outIsOverStart);
+#if defined(YSF_VW_ENABLED)
+/* VW (2026-12-26): група YSF повної швидкості -- два кадри IMBE: [0..10] кадр, [11] помилки FEC, [12..22] кадр, [23] помилки.
+ * Пишеться як звичайна група, але з позначкою VW; відтворення й Parrot розрізняють за callReplayRawGroupIsVw(). */
+#define CALL_REPLAY_VW_FRAMES     2U
+#define CALL_REPLAY_VW_STRIDE     12U
+void     callReplayCaptureTickVw(const uint8_t group[CALL_REPLAY_GROUP_BYTES], uint32_t nowMs);
+bool     callReplayRawGroupIsVw(uint16_t physIdx);
+#endif
 
 /* Відтворення -- апаратний контекст (main loop, поруч із voicePromptsTick()).
  * Реалізація -- functions/callReplayPlayback.c, окремо від чистого кільця вище

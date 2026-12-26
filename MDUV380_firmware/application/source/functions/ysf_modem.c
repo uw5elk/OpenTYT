@@ -1033,6 +1033,82 @@ static inline vwDec_t *vwd(void)
 }
 
 /* ambebuffer_decode -- знову декодеру AMBE (DN, підказки, «Переслухати») */
+/* Декодер VW: стан -- в ambebuffer_decode, робоча пам'ять синтезу -- rxw()->vwBuf (ambebuffer_encode). */
+static YSF_FAR void vwDecStart(void)
+{
+	vwDec_t *v = vwd();
+
+	memset(v, 0, sizeof(*v));
+	v->m.s = &v->st;
+	v->m.p = &v->pr;
+	v->m.mbe.s = &v->ms;
+	v->m.mbe.prev = &v->prev;
+	v->m.mbe.cur = &v->cur;
+	v->m.mbe.buf = rxw()->vwBuf;
+	imbe_dec_init(&v->m);
+}
+
+static YSF_FAR void vwPcmOut(const int16_t pcm[MBE_FRAME_LEN])
+{
+	for (int h = 0; h < 2; h++)
+	{
+		soundSetupBuffer();
+		if (pcm != NULL)
+		{
+			memcpy((void *)currentWaveBuffer, &pcm[h * PCM_PER_BUF], PCM_PER_BUF * 2u);   /* little endian, як у codecDecode */
+		}
+		else
+		{
+			memset((void *)currentWaveBuffer, 0, PCM_PER_BUF * 2u);
+		}
+		soundStoreBuffer();
+	}
+}
+
+#if defined(ENABLE_CALL_REPLAY)
+/* «Переслухати» (callReplayPlayback.c): група VW з кільця -> два кадри по 20 мс у буфери звуку. Модем у цей час вимкнено
+ * (M_OFF), тож ambebuffer_decode / ambebuffer_encode вільні; перед наступною групою AMBE -- ysfVwReplayEnd(). */
+static uint8_t s_replayVw;
+
+void ysfVwReplayGroup(const uint8_t *g)
+{
+	if (s_replayVw == 0u)
+	{
+		vwDecStart();
+		s_replayVw = 1;
+	}
+	for (unsigned k = 0; k < CALL_REPLAY_VW_FRAMES; k++)
+	{
+		int16_t pcm[MBE_FRAME_LEN];
+
+		(void)imbe_dec_frame(&vwd()->m, &g[CALL_REPLAY_VW_STRIDE * k], g[(CALL_REPLAY_VW_STRIDE * k) + FEC_IMBE_BYTES], pcm);
+		vwPcmOut(pcm);
+	}
+}
+
+void ysfVwReplaySilence(void)
+{
+	for (unsigned k = 0; k < 3u; k++)   /* 60 мс, як група тиші AMBE */
+	{
+		vwPcmOut(NULL);
+	}
+}
+
+void ysfVwReplayEnd(void)
+{
+	if (s_replayVw)
+	{
+		s_replayVw = 0;
+		codecRestoreDecodeBuffer();
+	}
+}
+
+bool ysfVwReplayActive(void)
+{
+	return (s_replayVw != 0u);
+}
+#endif
+
 static YSF_FAR void vwRelease(void)
 {
 	if (s.vwOn)
@@ -1052,22 +1128,33 @@ static YSF_FAR void playVw(const uint8_t *frame, bool first)
 	}
 	if (s.vwOn == 0u)
 	{
-		vwDec_t *v = vwd();
-
-		memset(v, 0, sizeof(*v));
-		v->m.s = &v->st;
-		v->m.p = &v->pr;
-		v->m.mbe.s = &v->ms;
-		v->m.mbe.prev = &v->prev;
-		v->m.mbe.cur = &v->cur;
-		v->m.mbe.buf = rxw()->vwBuf;
-		imbe_dec_init(&v->m);
+		vwDecStart();
 		s.vwOn = 1;
 	}
 	for (int n = (first ? 3 : 0); n < 5; n++)
 	{
 		uint8_t imbe[FEC_IMBE_BYTES];
 		uint8_t e = fec_imbe_get(&frame[30 + (18 * n)], imbe);
+
+#if defined(ENABLE_CALL_REPLAY)
+		/* у кільце «Переслухати» -- по два кадри IMBE на групу з позначкою VW: звідти їх бере «Переслухати» і Parrot */
+		memcpy(&capGrp[CALL_REPLAY_VW_STRIDE * capN], imbe, FEC_IMBE_BYTES);
+		capGrp[(CALL_REPLAY_VW_STRIDE * capN) + FEC_IMBE_BYTES] = e;
+		if (++capN >= CALL_REPLAY_VW_FRAMES)
+		{
+			capN = 0;
+			memset(&capGrp[CALL_REPLAY_VW_STRIDE * CALL_REPLAY_VW_FRAMES], 0, CALL_REPLAY_GROUP_BYTES - (CALL_REPLAY_VW_STRIDE * CALL_REPLAY_VW_FRAMES));
+#if defined(PARROT_ENABLED)
+			if (pr.st != PR_HEAR)
+			{
+				pr.st = PR_HEAR;
+				pr.start = replayWriteIdx();
+				pr.dg = ysfRxCall()->dgid;
+			}
+#endif
+			callReplayCaptureTickVw(capGrp, ticksGetMillis());
+		}
+#endif
 
 		DIAG(d.vch++; d.vote += (uint32_t)(e & 15u));
 		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
@@ -1076,12 +1163,7 @@ static YSF_FAR void playVw(const uint8_t *frame, bool first)
 			int16_t pcm[MBE_FRAME_LEN];
 
 			(void)imbe_dec_frame(&vwd()->m, imbe, e, pcm);
-			for (int h = 0; h < 2; h++)
-			{
-				soundSetupBuffer();
-				memcpy((void *)currentWaveBuffer, &pcm[h * PCM_PER_BUF], PCM_PER_BUF * 2u);   /* little endian, як у codecDecode */
-				soundStoreBuffer();
-			}
+			vwPcmOut(pcm);
 		}
 		fifoFeed();
 	}
@@ -1784,7 +1866,33 @@ static YSF_FAR void vwProduce(uint8_t f[YSF_FRAME_BYTES])
 {
 	uint8_t need = (s.vwFrame == 0u) ? 2u : 5u;
 
-	while ((s.vchN < need) && (s.ending == 0u) && (wavbuffer_count >= 2))
+#if defined(PARROT_ENABLED)
+	/* Parrot VW: кадри IMBE -- прямо з кільця «Переслухати» (без перекодування), темп задає кільце передачі */
+	while ((pr.st == PR_TX) && (s.vchN < need) && (s.ending == 0u))
+	{
+		const uint8_t *g = NULL;
+		bool over;
+
+		if (pr.pos >= pr.n)
+		{
+			s.ending = 1;
+			break;
+		}
+		callReplayRawGroupAt((uint16_t)((pr.start + pr.pos) % CALL_REPLAY_GROUPS), &g, &over);
+		memcpy(s.vwq[s.vchN], &g[CALL_REPLAY_VW_STRIDE * pr.sub], IMBE_BYTES);
+		s.vchN++;
+		if (++pr.sub >= CALL_REPLAY_VW_FRAMES)
+		{
+			pr.sub = 0;
+			pr.pos++;
+		}
+	}
+#endif
+	while ((s.vchN < need) && (s.ending == 0u) && (wavbuffer_count >= 2)
+#if defined(PARROT_ENABLED)
+			&& (pr.st != PR_TX)
+#endif
+			)
 	{
 		int16_t pcm[MBE_FRAME_LEN];
 
@@ -1940,13 +2048,13 @@ static YSF_FAR void startTx(void)
 	s.fn = 0;
 	s.vchN = 0;
 #if defined(YSF_VW_ENABLED)
-	/* VW -- лише голос з мікрофона: Parrot повторює кадри AMBE з «Переслухати», команди WIRES-X -- кадри даних */
+	/* VW -- голос з мікрофона або повтор Parrot виклику VW (кадри IMBE з «Переслухати»); команди WIRES-X -- кадри даних */
 	s.vw = (uint8_t)(ysfChannelVw(currentChannelData) ? 1u : 0u);
 	s.vwFrame = 0;
 #if defined(PARROT_ENABLED)
 	if (pr.st == PR_TX)
 	{
-		s.vw = 0;
+		s.vw = (uint8_t)(callReplayRawGroupIsVw((uint16_t)(pr.start % CALL_REPLAY_GROUPS)) ? 1u : 0u);   /* Parrot відповідає тим самим режимом, DN чи VW */
 	}
 #endif
 #if defined(WIRESX_ENABLED)

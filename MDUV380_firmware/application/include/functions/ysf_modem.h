@@ -33,6 +33,13 @@ uint16_t ysfModemWxFrames(void);          // кадрів відповіді в�
 void ysfModemWxCancel(void);              // скасувати очікування (передачу, що йде, доробить)
 wxReply_t *ysfModemWxBuf(void);           // буфер розібраної відповіді: екран тримає в ньому список кімнат (і обране / останні); NULL -- прийом перезапущено або йде збирання
 #endif
+#if defined(YSF_VW_ENABLED) && defined(ENABLE_CALL_REPLAY)
+/* «Переслухати»: група VW з кільця (два кадри IMBE) -> буфери звуку; тиша 60 мс; кінець (повернути буфер декодеру AMBE) */
+void ysfVwReplayGroup(const uint8_t *g);
+void ysfVwReplaySilence(void);
+void ysfVwReplayEnd(void);
+bool ysfVwReplayActive(void);
+#endif
 #if defined(YSF_DIAG)
 bool ysfModemDiagText(char *buf, int len);   // лічильники звуку прийому за останній виклик (діагностична збірка)
 #endif
