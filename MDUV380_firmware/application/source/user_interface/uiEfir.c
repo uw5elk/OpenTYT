@@ -1032,6 +1032,12 @@ static void drawState(void)
 		snprintf(line, sizeof(line), EFIR_SQL_LEVEL_FMT, (5 * (squelchSetting() - 1)));   // щойно змінений SQL -- замість спливаючого вікна
 		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
 	}
+#if defined(YSF_LEVEL)
+	else if ((s_rxStartMs == 0U) && audioLevelText(line, sizeof(line)))
+	{
+		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку останнього прийому (DN / VW / FM / DMR), і після виклику DMR
+	}
+#endif
 	else if (s_qso && s_tail[0])
 	{
 		copyText(line, s_tail);                                        // виклик: хвіст TA / імені, «=> TG»
@@ -1049,12 +1055,7 @@ static void drawState(void)
 	{
 		// виклик без хвоста і без звуку (чужий TG) -- порожньо
 	}
-#if defined(YSF_LEVEL)
-	else if (audioLevelText(line, sizeof(line)))
-	{
-		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку останнього прийому (DN / VW / FM / DMR)
-	}
-#endif
+
 	else if ((s_screen == EFIR_SCREEN_VFO) && (s_vfo.kind == EFIR_VFO_PLAIN) && ((tx != rx) || s_vfoTxSel))
 	{
 		char t[16];

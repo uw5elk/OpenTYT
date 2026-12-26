@@ -207,6 +207,7 @@ typedef struct
 	uint8_t  draining;           /* виклик скінчився, буфери звуку ще догравають */
 	uint32_t lastGoodMs;
 	uint32_t drainMs;
+	uint16_t gainQ8;             /* підсилення звуку прийому, 256 = 1: DN тихіший за VW (виміряно lvl1, 26.12) */
 #if defined(YSF_AMS_ENABLED)
 	uint32_t anyFrameMs;         /* остання синхронізація YSF (будь-який DG-ID, будь-які дані) */
 	uint8_t  fm;                 /* AMS: 0 -- тиша, 1 -- несуча є, звук набирається без динаміка, 2 -- грає FM */
@@ -576,6 +577,12 @@ static YSF_FAR void takeHalf(void)
 
 #define PCM_CHUNKS      8u
 
+/* Вирівнювання гучності (26.12, пробна збірка lvl1 на рації): середній рівень мови DN -32 дБ, пік -15; VW -25 / -4. DN підсилюємо
+ * на 7 дБ (x 2,24) до рівня VW: пік DN тоді ~ -8 дБ, без обмеження. FM (AMS) -- ще не виміряно. */
+#define YSF_GAIN_DN     573u
+#define YSF_GAIN_VW     256u
+#define YSF_GAIN_FM     256u
+
 /* Звук у FIFO пише лише переривання: тік FreeRTOS кожну 1 мс (vApplicationTickHook) і переривання копії перед
  * читанням половини RAM. Задача тільки перекладає декодований голос у кільце rxw()->pcm на 32 мс. Діагностика
  * ysf1-diag на рації (24.12): коли FIFO підживлювала задача, паузи доходили до 9-10 мс (розбирання кадру голосу до
@@ -661,6 +668,12 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 				s.fifoPos = 0;
 				soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
 			}
+		}
+		if (s.gainQ8 != 256u)
+		{
+			int32_t x = ((int32_t)v * (int32_t)s.gainQ8) >> 8;   /* вирівнювання гучності режимів (див. YSF_GAIN_*) */
+
+			v = (int16_t)((x > 32767) ? 32767 : ((x < -32768) ? -32768 : x));
 		}
 #if defined(YSF_LEVEL)
 		audioLevelSample(v);
@@ -984,6 +997,7 @@ static YSF_FAR void amsHalf(void)
 				audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
 				LedWrite(LED_GREEN, 1);
 				ysfAmsFmSet(true);
+				s.gainQ8 = YSF_GAIN_FM;
 #if defined(YSF_LEVEL)
 				audioLevelStart("FM");
 #endif
@@ -1051,6 +1065,7 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 
 	/* позивний не затирається порожнім (пізній вхід до FN1) */
 	ysfRxSetCall(((call[0] == 0) && c->active) ? c->call : call, dgid, dt, late);
+	s.gainQ8 = (dt == YSF_DT_VOICE_FR) ? YSF_GAIN_VW : YSF_GAIN_DN;   /* і коли абонент перейшов DN <-> VW посеред виклику */
 	if (s.callOpen == 0)
 	{
 		s.callOpen = 1;
@@ -1860,6 +1875,7 @@ static YSF_FAR void enterRx(void)
 	{
 		s.toneIdx = 0u;
 	}
+	s.gainQ8 = 256u;
 	s.magic = RX_MAGIC;
 #if defined(PARROT_ENABLED)
 	pr.st = PR_IDLE;   /* інший канал, підказка, кінець повтору -- записане не повторюємо */
