@@ -257,7 +257,7 @@ const char *ysfDtName(uint8_t dt)
 		case YSF_DT_VW:
 			return "VW";
 		case YSF_DT_VD1:
-			return "V/D1";
+			return "DN";   /* V/D mode 1: Yaesu теж пишуть «DN» (його вибір 2026-12-26) */
 		default:
 			return "Data";
 	}

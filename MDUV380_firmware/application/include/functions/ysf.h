@@ -58,7 +58,7 @@ void        ysfModeStep(bool vfo, int dir);   /* FM -> DMR -> YSF по колу 
 
 bool        ysfIsCurrent(void);         // поточний канал / VFO -- YSF
 const ysfCall_t *ysfRxCall(void);       // стан прийому (active == false -- тиша)
-const char *ysfDtName(uint8_t dt);      // «DN», «VW», «V/D1», «Data»
+const char *ysfDtName(uint8_t dt);      // «DN» (V/D 1 і 2), «VW», «Data»
 const char *ysfMyCall(void);            // свій позивний (назва рації в кодплагу, як для APRS); "" -- не задано
 void        ysfMyCallReload(void);
 
