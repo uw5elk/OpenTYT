@@ -57,11 +57,11 @@ KH_FAR int16_t uiKeyHint(int16_t x, int16_t y, khKey_t k, khAct_t a)
 	/* значки -- по центру рядка 9 px */
 	if (k == KH_K_GREEN)
 	{
-		drawRgb(ki, x, (int16_t)(y + 2), KH_RGB_GREEN);
+		drawRgb(ki, x, (int16_t)(y + 1), KH_RGB_GREEN);   /* клавіша -- суцільний прямокутник її кольору */
 	}
 	else if (k == KH_K_RED)
 	{
-		drawRgb(ki, x, (int16_t)(y + 2), KH_RGB_RED);
+		drawRgb(ki, x, (int16_t)(y + 1), KH_RGB_RED);
 	}
 	else
 	{

@@ -153,7 +153,7 @@ static WXU_FAR void keyHint(int x, bool green, const uint8_t *b, int iw, int ih,
 	}
 	else
 	{
-		iconRgb(IC(k_red), x, y + 2, RGB_RED);
+		iconRgb(IC(k_red), x, y + 1, RGB_RED);
 	}
 	x += 13;
 	iconTheme(IC(arrow), x, y + 1, THEME_ITEM_FG_DECORATION);
