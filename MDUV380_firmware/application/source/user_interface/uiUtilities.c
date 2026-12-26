@@ -2649,6 +2649,15 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 		// буде реалізовано обидва режими»). Контуром -- це налаштування, а не стан.
 		x = efirHeaderChip(x, (ysfChannelVw(currentChannelData) ? "VW" : "DN"), THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
 #endif
+#if defined(YSF_AMS_ENABLED)
+		// AMS увімкнено (його прохання 2026-12-26: позначити в шапці): контуром, як DN/VW; поки грає FM -- залита зеленим
+		if (ysfChannelAms(currentChannelData))
+		{
+			bool fm = ysfAmsFmOpen();
+
+			x = efirHeaderChip(x, "AMS", (fm ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_CHANNEL_CONTACT), fm, false);
+		}
+#endif
 #if defined(PARROT_ENABLED)
 		if (parrotShowLabel())
 		{
