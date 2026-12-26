@@ -60,6 +60,15 @@ static const uint8_t qgIconMode[QG_ICON_BYTES] = {
 	0x00, 0x00, 0xFF, 0xFF, 0xE1, 0x87, 0xE1, 0x87, 0xE1, 0x87, 0xE1, 0x87, 0xFF, 0xFF, 0x00, 0x00,
 	0x00, 0x00, 0x08, 0x10, 0x0C, 0x30, 0xFE, 0x7F, 0x0C, 0x30, 0x08, 0x10, 0x00, 0x00, 0x00, 0x00
 };
+/* Плитки DG-ID у YSF (його прохання 2026-12-26: «іконки відповідні»): рамка з «DG» і стрілка -- угору (передача) / донизу (прийом) */
+#define QG_ICON_DGTX   (QG_ICON_COUNT + 1)
+#define QG_ICON_DGRX   (QG_ICON_COUNT + 2)
+static const uint8_t qgIconDg[2][QG_ICON_BYTES] = {
+	{ 0xFE, 0x7F, 0x01, 0x80, 0x39, 0x8E, 0x49, 0x81, 0x49, 0x8D, 0x49, 0x89, 0x39, 0x86, 0x01, 0x80,
+	  0xFE, 0x7F, 0x00, 0x00, 0x80, 0x01, 0xC0, 0x03, 0xE0, 0x07, 0xF0, 0x0F, 0x80, 0x01, 0x80, 0x01 },
+	{ 0xFE, 0x7F, 0x01, 0x80, 0x39, 0x8E, 0x49, 0x81, 0x49, 0x8D, 0x49, 0x89, 0x39, 0x86, 0x01, 0x80,
+	  0xFE, 0x7F, 0x00, 0x00, 0x80, 0x01, 0x80, 0x01, 0xF0, 0x0F, 0xE0, 0x07, 0xC0, 0x03, 0x80, 0x01 }
+};
 #endif
 
 #if defined(QG_MODE_TILE)
@@ -67,6 +76,19 @@ static const uint8_t qgIconMode[QG_ICON_BYTES] = {
 enum { QG_T_SCAN = 0, QG_T_TSF, QG_T_FILTER, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG_T_VOX, QG_T_BRIGHT, QG_T_THEME, QG_TILES };
 #else
 enum { QG_T_FILTER = 0, QG_T_TSF, QG_T_SCAN, QG_T_COPY, QG_T_SWAP, QG_T_TALK, QG_T_VOX, QG_T_BRIGHT, QG_T_THEME, QG_TILES };
+#endif
+
+#if defined(QG_MODE_TILE)
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))   /* вибір значка -- за кодеком (запас до кодека) */
+#endif
+static const uint8_t *qgIconBits(uint8_t i)
+{
+	return ((i == QG_ICON_MODE) ? qgIconMode : ((i == QG_ICON_DGTX) ? qgIconDg[0] : ((i == QG_ICON_DGRX) ? qgIconDg[1] : qgIcons[i])));
+}
+#define QG_ICON_BITS(i) qgIconBits(i)
+#else
+#define QG_ICON_BITS(i) (qgIcons[(i)])
 #endif
 
 /* Геометрія (екран 160x128), у стилі плиток головного меню: статус-рядок 0..15; три ряди кольорових плиток 48x28 (крок 32 по вертикалі,
@@ -523,6 +545,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
+				*icon = QG_ICON_DGRX;
 				qgYsfTileText(t, label, val, cap);   /* YSF: плитка 3 -- DG-ID RX */
 			}
 			else
@@ -544,7 +567,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				*icon = QG_ICON_SLOT;
+				*icon = QG_ICON_DGTX;
 				qgYsfTileText(t, label, val, cap);   /* YSF: плитка 2 -- DG-ID TX */
 			}
 			else
@@ -791,7 +814,7 @@ static void qgDrawTile(int t)
 		displaySetForegroundAndBackgroundColours(displayConvertRGB888ToNative(QG_RGB_TEXT), tile);
 	}
 #if defined(QG_MODE_TILE)
-	displayDrawXBitmap(x + 4, y + 2, ((icon == QG_ICON_MODE) ? qgIconMode : qgIcons[icon]), QG_ICON_SIZE, QG_ICON_SIZE, true);
+	displayDrawXBitmap(x + 4, y + 2, QG_ICON_BITS(icon), QG_ICON_SIZE, QG_ICON_SIZE, true);
 #else
 	displayDrawXBitmap(x + 4, y + 2, qgIcons[icon], QG_ICON_SIZE, QG_ICON_SIZE, true);
 #endif
