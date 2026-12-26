@@ -214,6 +214,7 @@ typedef struct
 #endif
 #if defined(YSF_AMS_ENABLED)
 	uint32_t anyFrameMs;         /* остання синхронізація YSF (будь-який DG-ID, будь-які дані) */
+	uint32_t ficOkMs;            /* останній кадр YSF з цілим FICH (CRC): справжній C4FM, а не випадковий збіг синхронізації в голосі FM */
 	uint8_t  fm;                 /* AMS: 0 -- тиша, 1 -- несуча є, звук набирається без динаміка, 2 -- грає FM */
 	uint8_t  fmHalves;           /* половин копії від початку несучої (стан 1) / без несучої поспіль (стан 2) */
 #endif
@@ -582,9 +583,10 @@ static YSF_FAR void takeHalf(void)
 #define PCM_CHUNKS      8u
 
 /* Вирівнювання гучності (26.12, пробні збірки на рації): lvl1 -- DN -32 / -15 дБ, VW -25 / -4; на слух DMR -- «як DN», FM найгучніший.
- * Його рішення (26.12): тихі не підтягувати, а гучні опускати до DN / DMR. DN -- як є, VW -7 дБ (x 0,45), FM (AMS) поки -6 дБ (x 0,5), уточнити вимірюванням. */
+ * Його рішення (26.12): тихі не підтягувати, а гучні опускати до DN / DMR. DN -- як є, VW -7 дБ (x 0,45), FM (AMS) поки -6 дБ (x 0,5), уточнити вимірюванням.
+ * lvl5 (поріг мови нижчий, рівні до ручки): DN -36 / -15, VW -34 / -10 (уже з -7), DMR -32 / -4. VW ще -2 дБ: разом -9 дБ (x 0,355). */
 #define YSF_GAIN_DN     256u
-#define YSF_GAIN_VW     115u
+#define YSF_GAIN_VW     91u
 #define YSF_GAIN_FM     128u
 
 /* Звук у FIFO пише лише переривання: тік FreeRTOS кожну 1 мс (vApplicationTickHook) і переривання копії перед
@@ -921,7 +923,7 @@ static YSF_FAR void callEnd(void)
  * Відкриття: несуча (шумодав каналу) без синхронізації YSF протягом AMS_HOLD половин (~190 мс). Цей час звук уже набирається
  * в буфери без динаміка: початок фрази не губиться, а початок передачі C4FM (до першого sync) не тріщить у динаміку. */
 #define AMS_HOLD        6u          /* половин по 32 мс */
-#define AMS_MISS        2u          /* половин без несучої до закриття */
+#define AMS_MISS        8u          /* половин без несучої до закриття (~256 мс): шумодав за шумом блимає на гучному голосі FM -- з 2 (64 мс) звук рвався, lvl5 */
 #define AMS_NO_SYNC_MS  400u        /* стільки після останнього sync YSF -- ще не FM */
 #define AMS_GAIN        0.375f      /* x g3e: копія ~ 1/g3e; 1 кГц на повній девіації -> ~ 12000 */
 
@@ -973,7 +975,11 @@ static YSF_FAR void amsHalf(void)
 {
 	bool want = false;
 
-	if (ysfChannelAms(currentChannelData) && (s.callOpen == 0u) && ((nowMs() - s.anyFrameMs) > AMS_NO_SYNC_MS) &&
+	/* Поки FM грає (стан 2), демодулятор час від часу «знаходить» синхронізацію в самому голосі FM (lvl5, рація: звук рвався, шапка -- DN).
+	 * Тож у стані 2 FM зупиняє лише кадр з цілим FICH; на відкриття (стани 0, 1) -- як було, будь-яка синхронізація: слабкий C4FM не грати як FM. */
+	const uint32_t syncMs = ((s.fm == 2u) ? s.ficOkMs : s.anyFrameMs);
+
+	if (ysfChannelAms(currentChannelData) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
 			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
 	{
 		want = trxCarrierDetected(RADIO_DEVICE_PRIMARY);
@@ -1661,6 +1667,9 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	{
 		return;
 	}
+#if defined(YSF_AMS_ENABLED)
+	s.ficOkMs = s.anyFrameMs;   /* FICH цілий: справжній YSF */
+#endif
 #if defined(WIRESX_ENABLED)
 	if (f.dt == YSF_DT_DATA_FR)
 	{
