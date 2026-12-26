@@ -1037,6 +1037,15 @@ static void drawState(void)
 	{
 		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку прийому (DN / VW / FM / DMR) -- наживо й після, на місці часу прийому
 	}
+	else if ((s_rxStartMs != 0U) && (trxGetMode() == RADIO_MODE_DIGITAL)
+#if defined(YSF_ENABLED)
+			&& (ysfIsCurrent() == false)
+#endif
+			)
+	{
+		audioLevelDmrDiag(line, sizeof(line));   // пробна збірка: DMR чути, а рівня ще нема -- чи доходять відліки і який пік
+		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
+	}
 #endif
 	else if (s_qso && s_tail[0])
 	{

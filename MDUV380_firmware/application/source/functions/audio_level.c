@@ -11,7 +11,7 @@
 
 #define AL_FAR __attribute__((section(".sfr_test_text")))   /* код за кодеком */
 #define AL_WIN      256u     /* 32 мс */
-#define AL_SPEECH   150u     /* середнє |x| вікна мови, ~ -47 дБ */
+#define AL_SPEECH   40u      /* середнє |x| вікна мови, ~ -58 дБ (lvl3: зі 150 у DMR не набиралось вікон -- цифровий рівень DMR нижчий) */
 
 static struct
 {
@@ -25,6 +25,9 @@ static struct
 	uint8_t  have;
 	uint32_t dmrMs;          /* останній відлік DMR */
 } al;
+
+static volatile uint32_t s_dmrN;     /* діагностика: усього відліків DMR від увімкнення */
+static volatile uint16_t s_dmrPk;    /* пік поточного прийому DMR */
 
 AL_FAR void audioLevelStart(const char *kind)
 {
@@ -67,12 +70,25 @@ AL_FAR void audioLevelDmrSample(int16_t v)
 {
 	uint32_t now = ticksGetMillis();
 
+	uint16_t a = (uint16_t)((v < 0) ? -(int32_t)v : v);
+
 	if ((now - al.dmrMs) > 600u)
 	{
 		audioLevelStart("DMR");
+		s_dmrPk = 0;
 	}
 	al.dmrMs = now;
+	s_dmrN++;
+	if (a > s_dmrPk)
+	{
+		s_dmrPk = a;
+	}
 	audioLevelSample(v);
+}
+
+AL_FAR void audioLevelDmrDiag(char *buf, int len)
+{
+	snprintf(buf, (size_t)len, "DMR n%lu pk%u w%u", (unsigned long)(s_dmrN / 1000u), (unsigned)s_dmrPk, (unsigned)al.win);
 }
 
 AL_FAR bool audioLevelText(char *buf, int len)
