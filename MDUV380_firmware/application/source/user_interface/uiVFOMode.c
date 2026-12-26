@@ -2325,6 +2325,13 @@ static void handleEvent(uiEvent_t *ev)
 					}
 				}
 			}
+#if defined(YSF_GM_ENABLED)
+			else if (KEYCHECK_LONGDOWN(ev->keys, KEY_STAR) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_STAR) == false) &&
+					(uiVFOModeSweepScanning(true) == false) && uiGmLongStar(BUTTONCHECK_DOWN(ev, BUTTON_SK2) != 0))
+			{
+				return;   /* Group Monitor: довге * у VFO YSF, як на каналі (його прохання 2026-12-26: керування YSF у VFO таке саме) */
+			}
+#endif
 			else if ((uiVFOModeSweepScanning(true) == false) && KEYCHECK_LONGDOWN(ev->keys, KEY_STAR))
 			{
 				if ((trxGetMode() == RADIO_MODE_DIGITAL)

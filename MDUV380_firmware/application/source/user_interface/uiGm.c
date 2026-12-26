@@ -231,6 +231,17 @@ GMU_FAR void uiGmOpen(void)
 	menuSystemPushNewMenu(MENU_YSF_GM);
 }
 
+/* Довге * на каналі чи VFO: true -- це YSF (і не SK2), Group Monitor відкрито. Спільне для обох екранів (його прохання 2026-12-26: у VFO -- як на каналі). */
+GMU_FAR bool uiGmLongStar(bool sk2)
+{
+	if (sk2 || (ysfIsCurrent() == false))
+	{
+		return false;
+	}
+	uiGmOpen();
+	return true;
+}
+
 static GMU_FAR void gmClose(void)
 {
 	ysfModemGmBeacon(false);

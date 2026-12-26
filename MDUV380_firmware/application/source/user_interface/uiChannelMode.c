@@ -2105,11 +2105,10 @@ static void handleEvent(uiEvent_t *ev)
 			}
 		}
 #if defined(YSF_GM_ENABLED)
-		else if (ysfIsCurrent() && KEYCHECK_LONGDOWN(ev->keys, KEY_STAR) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_STAR) == false) &&
-				(BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))
+		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_STAR) && (KEYCHECK_LONGDOWN_REPEAT(ev->keys, KEY_STAR) == false) &&
+				uiGmLongStar(BUTTONCHECK_DOWN(ev, BUTTON_SK2) != 0))
 		{
-			uiGmOpen();   /* Group Monitor: довге * на каналі YSF (коротке * -- DN/VW, таймслота в YSF нема) */
-			return;
+			return;   /* Group Monitor: довге * на каналі YSF (коротке * -- DN/VW, таймслота в YSF нема) */
 		}
 #endif
 		else if (KEYCHECK_LONGDOWN(ev->keys, KEY_STAR) && (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0))

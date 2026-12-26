@@ -658,6 +658,7 @@ bool uiWiresXHashKey(bool sk2);   /* # на екрані каналу / VFO: tru
 #if defined(YSF_GM_ENABLED)
 menuStatus_t uiGm(uiEvent_t *ev, bool isFirstRun);            /* Group Monitor (uiGm.c) */
 void uiGmOpen(void);
+bool uiGmLongStar(bool sk2);   /* довге * на каналі / VFO: true -- YSF, Group Monitor відкрито */
 #endif
 #endif
 #if defined(HAS_COLOURS)
