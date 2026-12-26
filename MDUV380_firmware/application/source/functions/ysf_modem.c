@@ -27,6 +27,9 @@
 
 #if defined(YSF_ENABLED)
 #include <string.h>
+#if defined(YSF_LEVEL)
+#include "functions/audio_level.h"
+#endif
 #include <stdio.h>
 #include "main.h"
 #include "FreeRTOS.h"
@@ -641,6 +644,7 @@ static YSF_FAR void fifoLevelUpdate(void)
 
 /* Наступні 32 відліки з буферів codecDecode (80 відліків, little endian) у b, big endian; буфер звільняється,
  * коли прочитано весь. Лише задача. */
+
 static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 {
 	for (uint32_t i = 0; i < FIFO_CHUNK; i++)
@@ -658,6 +662,9 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 				soundRetrieveBuffer();   /* буфер прочитано -- звільнити */
 			}
 		}
+#if defined(YSF_LEVEL)
+		audioLevelSample(v);
+#endif
 #if defined(YSF_DIAG)
 		{
 			uint16_t a = (uint16_t)((v < 0) ? -(int32_t)v : v);
@@ -977,6 +984,9 @@ static YSF_FAR void amsHalf(void)
 				audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
 				LedWrite(LED_GREEN, 1);
 				ysfAmsFmSet(true);
+#if defined(YSF_LEVEL)
+				audioLevelStart("FM");
+#endif
 			}
 			break;
 		default:
@@ -1044,6 +1054,9 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 	if (s.callOpen == 0)
 	{
 		s.callOpen = 1;
+#if defined(YSF_LEVEL)
+		audioLevelStart((dt == YSF_DT_VOICE_FR) ? "VW" : "DN");
+#endif
 #if defined(YSF_AMS_ENABLED)
 		amsDrop();   /* виклик YSF -- FM, що набрався чи грав, геть (буфери звуку чистить soundInit нижче) */
 #endif

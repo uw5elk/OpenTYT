@@ -20,6 +20,9 @@
  * Той самий стиль на інших екранах (2026-12-23): VFO -- ввід частоти, межі скану, скан (рядки A..інфо свої, efirSetVfoExtra);
  * «Подвійний прийом» = Dual Watch -- дві картки (efirDwCard); шапки «Подвійного прийому» і спектра -- у uiUtilities.c.
  */
+#if defined(YSF_LEVEL)
+#include "functions/audio_level.h"
+#endif
 #include "user_interface/uiEfir.h"
 #include "user_interface/efirFont.h"
 
@@ -1046,6 +1049,12 @@ static void drawState(void)
 	{
 		// виклик без хвоста і без звуку (чужий TG) -- порожньо
 	}
+#if defined(YSF_LEVEL)
+	else if (audioLevelText(line, sizeof(line)))
+	{
+		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку останнього прийому (DN / VW / FM / DMR)
+	}
+#endif
 	else if ((s_screen == EFIR_SCREEN_VFO) && (s_vfo.kind == EFIR_VFO_PLAIN) && ((tx != rx) || s_vfoTxSel))
 	{
 		char t[16];
