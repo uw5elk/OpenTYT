@@ -954,7 +954,9 @@ static YSF_FAR void takePos(const uint8_t *frame, uint8_t fn, uint8_t ft)
 }
 #endif
 
-static YSF_FAR void playVch(const uint8_t *frame)
+/* V/D mode 1 (DT 0): у кожному блоці -- 72 біти DCH, далі один кадр AMBE+2 72 біти у форматі DMR, без вибілювання
+ * (корисне навантаження + 18 b + 9). Тож кадр іде на декодер як є, без перетворення 49 -> 72. */
+static YSF_FAR void playVch(const uint8_t *frame, bool vd1)
 {
 	if (voicePromptsIsPlaying() || soundMelodyIsPlaying())
 	{
@@ -980,10 +982,18 @@ static YSF_FAR void playVch(const uint8_t *frame)
 				tv = (uint16_t)((tv + 1u) % YSF_TEST_VOICE_N);
 			}
 		}
-#else
-		(void)ysfReadVch(frame, b, p);
 #endif
-		ysfAmbe49To72(p, ambe);
+		if (vd1)
+		{
+			memcpy(ambe, &frame[30 + (18 * b) + 9], 9);
+		}
+		else
+		{
+#if !defined(YSF_DIAG)
+			(void)ysfReadVch(frame, b, p);
+#endif
+			ysfAmbe49To72(p, ambe);
+		}
 #if defined(ENABLE_CALL_REPLAY)
 		memcpy(&capGrp[9u * capN], ambe, 9u);
 		if (++capN >= 3u)
@@ -1377,6 +1387,15 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 					call[YSF_CALLSIGN_LEN] = 0;
 				}
 			}
+			else if ((f.dt == YSF_DT_VD1) && (f.fn == 0u))
+			{
+				/* V/D mode 1: DCH кадру FN 0 -- це CSD1 (призначення, джерело), закодований як у header */
+				if (ysfReadCsd(frame, 1, rxw()->csd, rxw()->surv))
+				{
+					memcpy(call, &rxw()->csd[10], YSF_CALLSIGN_LEN);
+					call[YSF_CALLSIGN_LEN] = 0;
+				}
+			}
 			callOpenOrUpdate(call, f.dgid, f.dt, (ysfRxCall()->active == false));
 #if defined(LC_POS_YSF)
 			if ((f.dt == YSF_DT_VD2) && ((f.fn == 6u) || (f.fn == 7u)))
@@ -1407,7 +1426,14 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 #if defined(YSF_VW_ENABLED)
 				vwRelease();
 #endif
-				playVch(frame);
+				playVch(frame, false);
+			}
+			else if (f.dt == YSF_DT_VD1)
+			{
+#if defined(YSF_VW_ENABLED)
+				vwRelease();
+#endif
+				playVch(frame, true);   /* V/D mode 1: голос як у DN, але кадри AMBE вже в форматі DMR */
 			}
 #if defined(YSF_VW_ENABLED)
 			else if (f.dt == YSF_DT_VOICE_FR)

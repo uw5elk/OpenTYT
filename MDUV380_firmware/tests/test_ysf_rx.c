@@ -184,6 +184,42 @@ int main(void)
 	}
 	CHECK(bad == 0, "golay <= 3 помилки");
 
+	/* 1b. V/D mode 1 (DT 0): DCH -- CSD1 у першій половині кожного блоку, голос -- 9 байт AMBE формату DMR у другій,
+	 * без вибілювання; FICH з DT 0 читається, CSD1 читається тим самим ysfReadCsd(.., 1, ..), що й у header */
+	{
+		uint8_t f[120], csd1[20], other[20], got[20], ambe[5][9];
+		uint16_t surv[180];
+		ysfFich_t fi = { 0 }, g;
+		int ge, ok = 1;
+
+		memset(f, 0, sizeof(f));
+		memcpy(csd1, "ALL       UW5ELK    ", 20);
+		memset(other, 0x5A, sizeof(other));
+		fi.fi = YSF_FI_COMMS;
+		fi.cs = 2;
+		fi.fn = 0;
+		fi.ft = 2;
+		fi.dt = YSF_DT_VD1;
+		fi.dgid = 7;
+		ysfWriteSyncFich(f, &fi);
+		ysfWriteCsd(f, csd1, other);
+		for (int b = 0; b < 5; b++)
+		{
+			for (int k = 0; k < 9; k++)
+			{
+				ambe[b][k] = (uint8_t)rnd();
+			}
+			memcpy(&f[30 + 18 * b + 9], ambe[b], 9);   /* на місці другої половини -- голос */
+		}
+		CHECK(ysfReadFich(f, &g, &ge) && g.dt == YSF_DT_VD1 && g.fi == YSF_FI_COMMS && g.dgid == 7, "V/D1: FICH");
+		CHECK(ysfReadCsd(f, 1, got, surv) && memcmp(got, csd1, 20) == 0, "V/D1: DCH = CSD1, позивний");
+		for (int b = 0; b < 5; b++)
+		{
+			ok &= (memcmp(&f[30 + 18 * b + 9], ambe[b], 9) == 0);
+		}
+		CHECK(ok, "V/D1: голос не зачеплено DCH");
+	}
+
 	/* 2. FICH / CSD / DCH з помилками */
 	buildFrames();
 	{
