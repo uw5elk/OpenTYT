@@ -59,6 +59,8 @@
 #define QG_TSCC           "Фільтр TS/CC"
 #define QG_YSF_SHORT      "YSF"
 #define QG_WHY_YSF        "Не для YSF"
+#define QG_DGID_TX        "DG-ID TX"   /* YSF 2026-12-26: плитка 2 */
+#define QG_DGID_RX        "DG-ID RX"   /* YSF: плитка 3 */
 #define QG_SEC            "с"
 #define QG_MIN            "хв"
 #define QG_HOUR           "год"

@@ -729,6 +729,24 @@ WXU_FAR void uiWiresXOpen(void)
 	menuSystemPushNewMenu(MENU_WIRESX);
 }
 
+/* Його прохання 2026-12-26: у YSF # відкриває WIRES-X (раніше -- довге 0; набір TG/контакту DMR у YSF нічого не дає). SK2 + # (контакти DMR) у YSF не діє. */
+WXU_FAR bool uiWiresXHashKey(bool sk2)
+{
+	if (ysfIsCurrent() == false)
+	{
+		return false;
+	}
+	if (sk2)
+	{
+		soundSetMelody(MELODY_ERROR_BEEP);
+	}
+	else
+	{
+		uiWiresXOpen();
+	}
+	return true;
+}
+
 static WXU_FAR void wxClose(void)
 {
 	keypadAlphaEnable = false;

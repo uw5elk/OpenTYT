@@ -156,10 +156,11 @@ void ysfAmsFmSet(bool open)
 static struct
 {
 	int16_t  key;                 /* номер каналу; VFO -- -1 - номер VFO; -32768 -- нічого не збережено */
-	uint8_t  haveDmr, haveYsf;
+	uint8_t  haveDmr, haveYsf, haveFm;
 	uint16_t dmrContact, ysfContact;
 	uint8_t  dmrRxGroup;
-} s_modeKeep = { -32768, 0, 0, 0, 0, 0 };
+	uint8_t  fmWide;              /* смуга FM цього каналу, коли з FM пішли (повернення -- та сама) */
+} s_modeKeep = { -32768, 0, 0, 0, 0, 0, 0, 0 };
 
 #if defined(STM32F405xx)
 __attribute__((section(".sfr_test_text")))   /* рідко: код за кодеком */
@@ -174,7 +175,7 @@ void ysfModeStep(bool vfo, int dir)
 	if (s_modeKeep.key != key)
 	{
 		s_modeKeep.key = key;
-		s_modeKeep.haveDmr = s_modeKeep.haveYsf = 0;
+		s_modeKeep.haveDmr = s_modeKeep.haveYsf = s_modeKeep.haveFm = 0;
 	}
 	if (now == 1)
 	{
@@ -189,6 +190,8 @@ void ysfModeStep(bool vfo, int dir)
 	}
 	if (now == 0)
 	{
+		s_modeKeep.fmWide = (codeplugChannelGetFlag(ch, CHANNEL_FLAG_BW_25K) != 0) ? 1U : 0U;
+		s_modeKeep.haveFm = 1;
 		codeplugChannelSetFlag(ch, CHANNEL_FLAG_BW_25K, 0);   /* як у налаштуваннях каналу: FM -> цифра */
 	}
 
@@ -196,6 +199,8 @@ void ysfModeStep(bool vfo, int dir)
 	{
 		ysfChannelSet(ch, false);
 		ch->chMode = RADIO_MODE_ANALOG;
+		/* Смуга FM (його прохання 2026-12-26: «типово FM, а не FMN»): канал, що був FM, -- як був; цифровий канал -- 25 кГц (FM) */
+		codeplugChannelSetFlag(ch, CHANNEL_FLAG_BW_25K, (s_modeKeep.haveFm ? s_modeKeep.fmWide : 1U));
 		if (s_modeKeep.haveDmr)
 		{
 			ch->contact = s_modeKeep.dmrContact;   /* FM їх не читає, але канал знову стане DMR як був */

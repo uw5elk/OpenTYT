@@ -2221,6 +2221,12 @@ static void handleEvent(uiEvent_t *ev)
 			}
 			else if (KEYCHECK_SHORTUP(ev->keys, KEY_HASH))
 			{
+#if defined(WIRESX_ENABLED)
+				if (uiWiresXHashKey(BUTTONCHECK_DOWN(ev, BUTTON_SK2) != 0))   /* YSF у VFO: # -- WIRES-X, як на каналі */
+				{
+					return;
+				}
+#endif
 				if (BUTTONCHECK_DOWN(ev, BUTTON_SK2))
 				{
 					menuSystemPushNewMenu(MENU_CONTACT_QUICKLIST);

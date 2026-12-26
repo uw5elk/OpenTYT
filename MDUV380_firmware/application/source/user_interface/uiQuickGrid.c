@@ -54,6 +54,7 @@
  * Стає на місце «Скан CC/тонів»; скан CC і скан тонів -- у «0 Інші» (його рішення: функції не прибирати, а переносити туди). */
 #define QG_MODE_TILE
 #include "functions/ysf.h"
+#include "user_interface/languages/ysf_ua.h"   /* YSF_DGID_ALL: «Усі» на плитці DG-ID RX */
 #define QG_ICON_MODE   QG_ICON_COUNT    /* свій значок (не в quickgrid_icons.h: та таблиця спільна з типовою збіркою) */
 static const uint8_t qgIconMode[QG_ICON_BYTES] = {
 	0x00, 0x00, 0xFF, 0xFF, 0xE1, 0x87, 0xE1, 0x87, 0xE1, 0x87, 0xE1, 0x87, 0xFF, 0xFF, 0x00, 0x00,
@@ -174,6 +175,58 @@ static void qgVfoDirty(void)
 		settingsSetVFODirty();
 	}
 }
+
+#if defined(QG_MODE_TILE)
+/* YSF (його прохання 2026-12-26): плитка 2 -- DG-ID TX, плитка 3 -- DG-ID RX (0 -- усі). Фільтри DMR/FM і TS у YSF не діють, тож ці плитки були сірі.
+ * Значення 0..99 по колу (з 0 униз -- одразу 99); як і інші плитки, на каналі діє до переходу на інший канал, у VFO -- зберігається.
+ * Код рідкий -- за кодеком (запас до кодека). */
+#if defined(STM32F405xx)
+#define QG_YSF_FAR __attribute__((section(".sfr_test_text"), noinline))
+#else
+#define QG_YSF_FAR
+#endif
+
+static QG_YSF_FAR void qgYsfTileText(int t, const char **label, char *val, size_t cap)
+{
+	uint8_t dg = (t == QG_T_TSF) ? ysfChannelDgTx(currentChannelData) : ysfChannelDgRx(currentChannelData);
+
+	*label = (t == QG_T_TSF) ? QG_DGID_TX : QG_DGID_RX;
+	if ((t != QG_T_TSF) && (dg == 0U))
+	{
+		snprintf(val, cap, "%s", YSF_DGID_ALL);
+	}
+	else
+	{
+		snprintf(val, cap, "%u", (unsigned)dg);
+	}
+}
+
+static QG_YSF_FAR bool qgYsfChange(int t, int dir)
+{
+	uint8_t v = (t == QG_T_TSF) ? ysfChannelDgTx(currentChannelData) : ysfChannelDgRx(currentChannelData);
+
+	v = (uint8_t)((dir > 0) ? ((v >= YSF_DGID_MAX) ? 0U : (v + 1U)) : ((v == 0U) ? YSF_DGID_MAX : (v - 1U)));
+	if (t == QG_T_TSF)
+	{
+		ysfChannelSetDgTx(currentChannelData, v);
+	}
+	else
+	{
+		ysfChannelSetDgRx(currentChannelData, v);
+	}
+	qgVfoDirty();
+	return true;
+}
+
+static QG_YSF_FAR void qgYsfAnnounce(int t)
+{
+	char num[8];
+
+	snprintf(num, sizeof(num), "%u", (unsigned)((t == QG_T_TSF) ? ysfChannelDgTx(currentChannelData) : ysfChannelDgRx(currentChannelData)));
+	voicePromptsAppendString((t == QG_T_TSF) ? "DG ID TX" : "DG ID RX");
+	voicePromptsAppendString(num);
+}
+#endif
 
 /* Субтон передачі: CTCSS -> DCS -> DCS інв. (як у «Деталях каналу», без кільця); від «Немає» вгору -- перший CTCSS, з першого CTCSS вниз -- «Немає».
  * Якщо прийом мав той самий тон (режим «тон на прийом і передачу»), прийом іде слідом. */
@@ -470,8 +523,7 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				*label = QG_FILTER_DMR;
-				qgSetDim(val, cap, QG_YSF_SHORT, QG_WHY_YSF, dim);
+				qgYsfTileText(t, label, val, cap);   /* YSF: плитка 3 -- DG-ID RX */
 			}
 			else
 #endif
@@ -492,9 +544,8 @@ static void qgTileText(int t, const char **label, uint8_t *icon, char *val, size
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				*label = QG_TSF;
 				*icon = QG_ICON_SLOT;
-				qgSetDim(val, cap, QG_YSF_SHORT, QG_WHY_YSF, dim);
+				qgYsfTileText(t, label, val, cap);   /* YSF: плитка 2 -- DG-ID TX */
 			}
 			else
 #endif
@@ -844,7 +895,7 @@ static bool qgChange(int t, int dir)
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				return false;
+				return qgYsfChange(t, dir);
 			}
 #endif
 			return qgFilterStep(dir);
@@ -853,7 +904,7 @@ static bool qgChange(int t, int dir)
 #if defined(QG_MODE_TILE)
 			if (qgIsYsf())
 			{
-				return false;
+				return qgYsfChange(t, dir);
 			}
 #endif
 			if (digital)
@@ -1088,6 +1139,13 @@ static void qgAnnounce(int t, bool withTitle)
 	switch (t)
 	{
 		case QG_T_FILTER:
+#if defined(QG_MODE_TILE)
+			if (qgIsYsf())
+			{
+				qgYsfAnnounce(t);
+				break;
+			}
+#endif
 			voicePromptsAppendLanguageString(digital ? currentLanguage->dmr_filter : currentLanguage->filter);
 			if (digital ? (nonVolatileSettings.dmrDestinationFilter == DMR_DESTINATION_FILTER_NONE) : (nonVolatileSettings.analogFilterLevel == ANALOG_FILTER_NONE))
 			{
@@ -1101,6 +1159,13 @@ static void qgAnnounce(int t, bool withTitle)
 			break;
 
 		case QG_T_TSF:
+#if defined(QG_MODE_TILE)
+			if (qgIsYsf())
+			{
+				qgYsfAnnounce(t);
+				break;
+			}
+#endif
 			if (digital)
 			{
 				voicePromptsAppendLanguageString(currentLanguage->dmr_ts_filter);
