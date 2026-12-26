@@ -1543,6 +1543,19 @@ void efirFinish(bool qso)
 	info[0] = 0;
 	hero[0] = 0;
 
+#if defined(YSF_AMS_ENABLED)
+	if (ysfIsCurrent() && ysfAmsFmOpen() && (ysfRxCall()->active == false) && (s_txSecs < 0) && (s_details == false))
+	{
+		// AMS: на YSF-каналі чути звичайний FM -- позивного нема, герой -- «FM», інфо -- «AMS» (час прийому -- у рядку стану)
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		printNameRow(0, aRight, s_channel, false);
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_CONTACT_INFO, THEME_ITEM_BG);
+		printHero("FM", false);
+		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
+		printLeft(0, DISPLAY_SIZE_X, EFIR_Y_INFO, "AMS", FONT_SIZE_3, 8, FONT_SIZE_3_HEIGHT, false);
+		goto lower;
+	}
+#endif
 #if defined(YSF_ENABLED)
 	if (ysfIsCurrent() && ysfRxCall()->active && (s_txSecs < 0) && (s_details == false))
 	{

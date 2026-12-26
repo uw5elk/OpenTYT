@@ -46,6 +46,14 @@ void        ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg);
 void        ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg);
 bool        ysfChannelVw(const CodeplugChannel_t *ch);         /* передача VW (повна швидкість), інакше DN; без YSF_VW_ENABLED -- завжди false */
 void        ysfChannelSetVw(CodeplugChannel_t *ch, bool vw);
+#if defined(YSF_AMS_ENABLED)
+/* AMS (2026-12-26): на YSF-каналі чути й звичайний FM. Типово увімкнено; біт 15 contact -- «AMS вимкнено» (DG-ID прийому
+ * 0..99 займає біти 8..14). Стара прошивка бачить такий байт як DG-ID > 99 і бере «усі». */
+bool        ysfChannelAms(const CodeplugChannel_t *ch);
+void        ysfChannelSetAms(CodeplugChannel_t *ch, bool on);
+bool        ysfAmsFmOpen(void);                     /* зараз грає FM (рушій прийому), для екрана */
+void        ysfAmsFmSet(bool open);
+#endif
 void        ysfModeStep(bool vfo, int dir);   /* FM -> DMR -> YSF по колу на поточному каналі/VFO (плитка «Режим», SK2 + *) */
 
 bool        ysfIsCurrent(void);         // поточний канал / VFO -- YSF

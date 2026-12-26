@@ -149,6 +149,10 @@ endif
 ifeq ($(ENABLE_YSF_VW),1)
 DEFS += -DYSF_VW_ENABLED
 endif
+# AMS (2026-12-26): на каналі YSF чути й звичайний FM (звук із копії приймача, без перемикання чипа)
+ifeq ($(ENABLE_YSF_AMS),1)
+DEFS += -DYSF_AMS_ENABLED
+endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)
 endif

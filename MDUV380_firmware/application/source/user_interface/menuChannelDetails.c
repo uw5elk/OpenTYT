@@ -894,6 +894,14 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						break;
 					case CH_DETAILS_CONTACT:
 						leftSide = currentLanguage->contact;
+#if defined(YSF_AMS_ENABLED)
+						if (CH_IS_YSF(&tmpChannel))
+						{
+							leftSide = "AMS";   // YSF: на місці контакту DMR -- чути й звичайний FM на цьому каналі
+							rightSideConst = (ysfChannelAms(&tmpChannel) ? currentLanguage->on : currentLanguage->off);
+						}
+						else
+#endif
 						if (CH_IS_DMR(&tmpChannel))
 						{
 							if (tmpChannel.contact == 0)
@@ -1883,6 +1891,13 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_CONTACT:
+#if defined(YSF_AMS_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetAms(&tmpChannel, (ysfChannelAms(&tmpChannel) == false));   // AMS увімк <-> вимк
+					}
+					else
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = SAFE_MIN((tmpChannel.contact + 1), CODEPLUG_CONTACTS_MAX);
@@ -2192,6 +2207,13 @@ static void handleEvent(uiEvent_t *ev)
 					}
 					break;
 				case CH_DETAILS_CONTACT:
+#if defined(YSF_AMS_ENABLED)
+					if (CH_IS_YSF(&tmpChannel))
+					{
+						ysfChannelSetAms(&tmpChannel, (ysfChannelAms(&tmpChannel) == false));   // AMS увімк <-> вимк
+					}
+					else
+#endif
 					if (CH_IS_DMR(&tmpChannel))
 					{
 						tmpVal = tmpChannel.contact;

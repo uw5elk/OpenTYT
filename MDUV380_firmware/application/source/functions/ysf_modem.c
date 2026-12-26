@@ -146,6 +146,14 @@ typedef struct
 #if defined(YSF_VW_ENABLED)
 	int32_t    vwBuf[MBE_BUF_WORDS];   /* VW: робоча пам'ять синтезу (шум, сума виходу), 2 КБ */
 #endif
+#if defined(YSF_AMS_ENABLED)
+	struct
+	{
+		float   dc, h1, h2, de;      /* постійна складова, ФВЧ 300 Гц (тон CTCSS геть), деемфазис 750 мкс */
+		int16_t buf[PCM_PER_BUF];    /* шматок до повного буфера звуку */
+		uint8_t n;
+	} fm;
+#endif
 #if defined(WIRESX_ENABLED)
 	wxRx_t     wx;               /* відповідь вузла WIRES-X, що збирається */
 	wxReply_t  wxReply;          /* розібрана відповідь (екран копіює, що треба, щойно стан YSF_WX_DONE) */
@@ -192,6 +200,11 @@ typedef struct
 	uint8_t  draining;           /* виклик скінчився, буфери звуку ще догравають */
 	uint32_t lastGoodMs;
 	uint32_t drainMs;
+#if defined(YSF_AMS_ENABLED)
+	uint32_t anyFrameMs;         /* остання синхронізація YSF (будь-який DG-ID, будь-які дані) */
+	uint8_t  fm;                 /* AMS: 0 -- тиша, 1 -- несуча є, звук набирається без динаміка, 2 -- грає FM */
+	uint8_t  fmHalves;           /* половин копії від початку несучої (стан 1) / без несучої поспіль (стан 2) */
+#endif
 	uint8_t  fifoOn;             /* звук іде у FIFO «prompt tone» HR-C6000 */
 	uint8_t  fifoPrimed;
 	uint8_t  fifoPos;            /* відлік у поточному буфері звуку (0..79) */
@@ -861,10 +874,129 @@ static YSF_FAR void callEnd(void)
 	}
 }
 
+#if defined(YSF_AMS_ENABLED)
+/* ---------- AMS: звичайний FM на каналі YSF ----------
+ * Копія приймача -- той самий вихід дискримінатора 8 кГц, з якого демодулятор шукає C4FM. Тож FM граємо з неї ж, програмно:
+ * без постійної складової, ФВЧ 300 Гц (тон CTCSS, як фільтр FM-приймача), деемфазис 750 мкс, у ті самі буфери звуку й FIFO,
+ * що й голос YSF. Чип не перемикаємо, тож C4FM ловиться далі й одразу перебиває FM.
+ * Відкриття: несуча (шумодав каналу) без синхронізації YSF протягом AMS_HOLD половин (~190 мс). Цей час звук уже набирається
+ * в буфери без динаміка: початок фрази не губиться, а початок передачі C4FM (до першого sync) не тріщить у динаміку. */
+#define AMS_HOLD        6u          /* половин по 32 мс */
+#define AMS_MISS        2u          /* половин без несучої до закриття */
+#define AMS_NO_SYNC_MS  400u        /* стільки після останнього sync YSF -- ще не FM */
+#define AMS_GAIN        0.375f      /* x g3e: копія ~ 1/g3e; 1 кГц на повній девіації -> ~ 12000 */
+
+static YSF_FAR void amsDrop(void)
+{
+	if (s.fm != 0u)
+	{
+		s.fm = 0;
+		ysfAmsFmSet(false);
+	}
+	s.fmHalves = 0;
+}
+
+static YSF_FAR void amsSamples(const int16_t *x, int n)
+{
+	ysfRxWork_t *w = rxw();
+	float k = AMS_GAIN * (float)s.g3e;
+
+	for (int i = 0; i < n; i++)
+	{
+		float v = (float)x[i];
+
+		w->fm.dc += (v - w->fm.dc) * (1.0f / 512.0f);
+		v -= w->fm.dc;
+		/* ФВЧ Баттерворта 2-го порядку, 300 Гц при 8 кГц (транспонована пряма форма II) */
+		float y = (0.8464581f * v) + w->fm.h1;
+
+		w->fm.h1 = (-1.6929162f * v) + (1.6692009f * y) + w->fm.h2;
+		w->fm.h2 = (0.8464581f * v) - (0.7166315f * y);
+		w->fm.de += (y - w->fm.de) * 0.1535183f;
+		float o = w->fm.de * k;
+
+		w->fm.buf[w->fm.n++] = (int16_t)((o > 32000.0f) ? 32000 : ((o < -32000.0f) ? -32000 : (int32_t)o));
+		if (w->fm.n >= PCM_PER_BUF)
+		{
+			w->fm.n = 0;
+			if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 1)
+			{
+				soundSetupBuffer();
+				memcpy((void *)currentWaveBuffer, w->fm.buf, PCM_PER_BUF * 2u);   /* little endian, як у codecDecode */
+				soundStoreBuffer();
+			}
+		}
+	}
+}
+
+/* Раз на половину копії (32 мс), до демодулятора: чи це FM, який треба чути. */
+static YSF_FAR void amsHalf(void)
+{
+	bool want = false;
+
+	if (ysfChannelAms(currentChannelData) && (s.callOpen == 0u) && ((nowMs() - s.anyFrameMs) > AMS_NO_SYNC_MS) &&
+			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
+	{
+		want = trxCarrierDetected(RADIO_DEVICE_PRIMARY);
+	}
+	switch (s.fm)
+	{
+		case 0:
+			if (want && (s.draining == 0u))
+			{
+				soundInit();
+				memset(&rxw()->fm, 0, sizeof(rxw()->fm));
+				s.fm = 1;
+				s.fmHalves = 0;
+			}
+			break;
+		case 1:
+			if (want == false)
+			{
+				amsDrop();      /* несуча коротка або це був C4FM: набране -- геть */
+				soundInit();
+			}
+			else if (++s.fmHalves >= AMS_HOLD)
+			{
+				s.fm = 2;
+				s.fmHalves = 0;
+				s.draining = 0;
+				if (s.fifoOn == 0u)
+				{
+					fifoEnable(true);
+				}
+				audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
+				LedWrite(LED_GREEN, 1);
+				ysfAmsFmSet(true);
+			}
+			break;
+		default:
+			if (want)
+			{
+				s.fmHalves = 0;
+			}
+			else if (++s.fmHalves >= AMS_MISS)
+			{
+				amsDrop();
+				s.draining = 1;   /* догравати набране, далі -- soundOff() у drainTick */
+				s.drainMs = nowMs();
+			}
+			break;
+	}
+}
+#endif
+
 static YSF_FAR void callClose(void)
 {
 #if defined(YSF_VW_ENABLED)
 	s.vwOn = 0;   /* хто б не брав кодек далі (підказка, «Переслухати», передача), він його перезапускає */
+#endif
+#if defined(YSF_AMS_ENABLED)
+	if (s.fm != 0u)
+	{
+		amsDrop();
+		soundOff();
+	}
 #endif
 	if (s.callOpen || s.draining)
 	{
@@ -903,6 +1035,9 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 	if (s.callOpen == 0)
 	{
 		s.callOpen = 1;
+#if defined(YSF_AMS_ENABLED)
+		amsDrop();   /* виклик YSF -- FM, що набрався чи грав, геть (буфери звуку чистить soundInit нижче) */
+#endif
 #if defined(ENABLE_CALL_REPLAY)
 		capN = 0;
 #endif
@@ -1347,6 +1482,9 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	(void)evm;
 	(void)fromLock;
 	(void)ctx;
+#if defined(YSF_AMS_ENABLED)
+	s.anyFrameMs = nowMs();   /* синхронізація YSF є: це не FM */
+#endif
 	if (ysfReadFich(frame, &f, &ge) == false)
 	{
 		return;
@@ -1515,9 +1653,18 @@ static YSF_FAR void rxProcess(void)
 			}
 		}
 		agcHalf(hits, pk);
+#if defined(YSF_AMS_ENABLED)
+		amsHalf();
+#endif
 		for (uint32_t q = 0; q < HALF_SAMPLES; q += 64u)   /* по 8 мс: між шматками -- підживити FIFO */
 		{
 			fifoFeed();
+#if defined(YSF_AMS_ENABLED)
+			if (s.fm != 0u)
+			{
+				amsSamples(&x[q], 64);   /* до демодулятора: той не міняє x */
+			}
+#endif
 			ysfDemodPush(&rxw()->demod, &x[q], 64, onFrame, NULL);
 		}
 		s.toneIdx = (uint8_t)(ysfToneGet(&rxw()->demod.tone) + 1);
@@ -1536,6 +1683,13 @@ static YSF_FAR void rxProcess(void)
 
 static YSF_FAR void enterRx(void)
 {
+#if defined(YSF_AMS_ENABLED)
+	if (s.fm != 0u)
+	{
+		amsDrop();
+		soundOff();   /* інша частота: FM, що грав, -- геть разом із динаміком */
+	}
+#endif
 	chipQuiet();
 	codecInitInternalBuffers();      /* кодеку -- свіжий стан декодера; таблиці кодера нам більше не потрібні */
 	soundInit();
@@ -2418,6 +2572,12 @@ bool ysfModemDiagText(char *buf, int len)
 
 bool ysfModemRxBusy(void)
 {
+#if defined(YSF_AMS_ENABLED)
+	if ((s.inYsf != 0u) && (s.fm == 2u))
+	{
+		return true;   /* AMS: грає FM -- скан і подвійний прийом стоять, як на виклику */
+	}
+#endif
 	return (s.inYsf != 0u) && ((s.callOpen != 0u) || (s.draining != 0u));
 }
 

@@ -90,9 +90,17 @@ uint8_t ysfChannelDgTx(const CodeplugChannel_t *ch)
 	return ((v <= YSF_DGID_MAX) ? v : 0U);
 }
 
+#if defined(YSF_AMS_ENABLED)
+#define YSF_CH_AMS_OFF_BIT 0x8000U
+#define YSF_CH_DG_RX_MASK  0x7FU
+#else
+#define YSF_CH_AMS_OFF_BIT 0x0000U
+#define YSF_CH_DG_RX_MASK  0xFFU
+#endif
+
 uint8_t ysfChannelDgRx(const CodeplugChannel_t *ch)
 {
-	uint8_t v = (uint8_t)(ch->contact >> 8);
+	uint8_t v = (uint8_t)((ch->contact >> 8) & YSF_CH_DG_RX_MASK);
 
 	return ((v <= YSF_DGID_MAX) ? v : 0U);
 }
@@ -104,8 +112,36 @@ void ysfChannelSetDgTx(CodeplugChannel_t *ch, uint8_t dg)
 
 void ysfChannelSetDgRx(CodeplugChannel_t *ch, uint8_t dg)
 {
-	ch->contact = (uint16_t)((ch->contact & 0x00FFU) | ((uint16_t)((dg <= YSF_DGID_MAX) ? dg : 0U) << 8));
+	ch->contact = (uint16_t)((ch->contact & (0x00FFU | YSF_CH_AMS_OFF_BIT)) | ((uint16_t)((dg <= YSF_DGID_MAX) ? dg : 0U) << 8));
 }
+
+#if defined(YSF_AMS_ENABLED)
+static bool s_amsFm;
+
+bool ysfChannelAms(const CodeplugChannel_t *ch)
+{
+	return ((ch != NULL) && ((ch->contact & YSF_CH_AMS_OFF_BIT) == 0U));
+}
+
+void ysfChannelSetAms(CodeplugChannel_t *ch, bool on)
+{
+	ch->contact = (uint16_t)(on ? (ch->contact & (uint16_t)~YSF_CH_AMS_OFF_BIT) : (ch->contact | YSF_CH_AMS_OFF_BIT));
+}
+
+bool ysfAmsFmOpen(void)
+{
+	return s_amsFm;
+}
+
+void ysfAmsFmSet(bool open)
+{
+	if (s_amsFm != open)
+	{
+		s_amsFm = open;
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   /* екран -- одразу */
+	}
+}
+#endif
 
 /* Швидке перемикання режиму (плитка «Режим» і SK2 + *, 2026-12-25): FM -> DMR -> YSF по колу (dir < 0 -- назад). Як і досі SK2 + *,
  * зміна діє до переходу на інший канал і в кодплаг не пишеться; у VFO лишається у VFO. TG/список прийому DMR і DG-ID YSF живуть
