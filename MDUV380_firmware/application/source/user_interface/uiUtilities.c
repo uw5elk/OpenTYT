@@ -2660,7 +2660,20 @@ static void efirRenderHeader(bool forceBatteryDisplay)
 #if defined(YSF_VW_ENABLED)
 		// Голос передачі: тепер, коли є обидва, підписуємо обидва (його рішення 2026-12-24: «будемо підписувати, коли
 		// буде реалізовано обидва режими»). Контуром -- це налаштування, а не стан.
-		x = efirHeaderChip(x, (ysfChannelVw(currentChannelData) ? "VW" : "DN"), THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
+		{
+			// Під час прийому -- режим абонента (V/D 1 і 2 -- «DN», як у Yaesu), зелена залита; у тиші -- налаштування
+			// передачі каналу контуром (його прохання 2026-12-26: «в шапці правильно показувало при прийомі DN або VW»)
+			const ysfCall_t *rc = ysfRxCall();
+
+			if (rc->active && (rc->dt != YSF_DT_DATA))
+			{
+				x = efirHeaderChip(x, ((rc->dt == YSF_DT_VW) ? "VW" : "DN"), THEME_ITEM_FG_RSSI_BAR, true, false);
+			}
+			else
+			{
+				x = efirHeaderChip(x, (ysfChannelVw(currentChannelData) ? "VW" : "DN"), THEME_ITEM_FG_CHANNEL_CONTACT, false, false);
+			}
+		}
 #endif
 #if defined(YSF_AMS_ENABLED)
 		// AMS увімкнено (його прохання 2026-12-26: позначити в шапці): контуром, як DN/VW; поки грає FM -- залита зеленим
