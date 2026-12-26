@@ -6,7 +6,7 @@
 поводиться як custom_data.read_block/write_block, але над байтами). У рацію зміни йдуть однією дією «Записати в рацію» (doc_actions).
 
 Що входить у документ (DOC_TYPES) і чому саме це:
-  9 RCTL_CONFIG, 13 APRS_MODE_CFG, 14 APRS_BEACON_CFG, 15 ROAM_CFG, 16 ROAM_NAMES, 17 VOLUME_LOW_CFG, 19 TONE_REPLY_CFG (R100), 22 POS_CELLS (R132) -- малі блоки НАЛАШТУВАНЬ з фіксованою довжиною, які
+  9 RCTL_CONFIG, 13 APRS_MODE_CFG, 14 APRS_BEACON_CFG, 15 ROAM_CFG, 16 ROAM_NAMES, 17 VOLUME_LOW_CFG, 19 TONE_REPLY_CFG (R100), 22 POS_CELLS (R132), 24 WIRESX_ROOMS (YSF) -- малі блоки НАЛАШТУВАНЬ з фіксованою довжиною, які
   пише лише CPS/CHIRP/прошивка при зміні меню; їх безпечно писати разом із кодплагом (однакова довжина, sector-safe групове стирання,
   звірка читанням, страхова копія області).
 Що НЕ входить (лишається в групі «Сервіс», зі своїми кнопками):
@@ -30,8 +30,10 @@ TYPE_ROAM_NAMES = 16
 TYPE_VOLUME_LOW_CFG = 17      # R78: «Мін.гучність» -- 1 байт налаштування (прошивка пише з меню «Опції рації»)
 TYPE_POS_CELLS = 22           # R132-POSCELLS: «Позиції» -- 8 комірок «Моя позиція», 130 Б (tools/pos_cells_cfg.py; прошивка пише з «APRS -> Налаштування -> Позиція»)
 TYPE_TONE_REPLY_CFG = 19      # R100: «Тон-відгук» -- 8 Б (tools/tone_reply_cfg.py; прошивка пише з меню «Тон-відгук»)
+TYPE_WIRESX_ROOMS = 24        # YSF 2026-12-26: кімнати WIRES-X -- 319 Б (tools/wiresx_rooms_cfg.py; прошивка пише з екрана WIRES-X)
 
-DOC_TYPES = (TYPE_RCTL_CONFIG, TYPE_APRS_MODE_CFG, TYPE_APRS_BEACON_CFG, TYPE_ROAM_CFG, TYPE_ROAM_NAMES, TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG, TYPE_POS_CELLS)
+DOC_TYPES = (TYPE_RCTL_CONFIG, TYPE_APRS_MODE_CFG, TYPE_APRS_BEACON_CFG, TYPE_ROAM_CFG, TYPE_ROAM_NAMES, TYPE_VOLUME_LOW_CFG, TYPE_TONE_REPLY_CFG, TYPE_POS_CELLS,
+             TYPE_WIRESX_ROOMS)
 
 # Назви для діалогу «що зміниться»: у термінах користувача, без внутрішніх назв блоків.
 DOC_TITLES = {

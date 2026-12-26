@@ -120,7 +120,7 @@ def test_gui():
                 check(tree.parent(key) == parent, "дерево: %s лежить у %r" % (key, parent))
         all_items = list(tree.get_children()) + [c for g in tree.get_children() for c in tree.get_children(g)]
         check(len(all_items) == len(EXPECTED), "дерево: рівно %d пунктів (є %d)" % (len(EXPECTED), len(all_items)))
-        check(sum(len(s[2]) for s in SECTIONS) == 24 and "poscells" in app._defs, "SECTIONS: 24 пункти меню + вкладка «Позиції» (R151: «Позиції» -- вкладка «APRS і позицій»; R132: +Позиції, R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
+        check(sum(len(s[2]) for s in SECTIONS) == 24 and "poscells" in app._defs and "wiresx" in app._defs, "SECTIONS: 24 пункти меню + вкладки «Позиції» і «Кімнати WIRES-X» (YSF: WIRES-X -- вкладка «Каналів»; R151: «Позиції» -- вкладка «APRS і позицій»; R132: +Позиції, R100: +Тон-відгук, R59: +Роумінг, R28: +теми екрана, R30: +усі налаштування, R31: +база позивних, R35: +заставка, мелодія, супутники; R49: -підказки, -самоперевірка)")
 
         # --- стан 1: рації нема ---
         app.conn.mark_absent()

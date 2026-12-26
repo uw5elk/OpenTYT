@@ -388,8 +388,8 @@ def pick_dialog(parent, title, name_prompt, items, limit, check=None, ok="Ств
 
 
 def new_channel_dialog(parent, title, check=None, base_label=None):
-    """Назва нового каналу + тип (аналоговий / цифровий). base_label -- підпис вибраного каналу: з'являється прапорець «взяти за основу»
-    (тоді тип береться з нього). Повертає (назва, цифровий?, за_основою?) або None."""
+    """Назва нового каналу + тип (аналоговий / цифровий DMR / YSF). base_label -- підпис вибраного каналу: з'являється прапорець «взяти за основу»
+    (тоді тип береться з нього). Повертає (назва, тип, за_основою?) або None; тип -- False (FM), True (DMR) або "Y" (YSF)."""
     win = _small_window(parent, title)
     result = {"value": None}
     var = tk.StringVar()
@@ -408,18 +408,20 @@ def new_channel_dialog(parent, title, check=None, base_label=None):
     r1.pack(anchor="w", padx=8, pady=2)
     r2 = ttk.Radiobutton(box, text="Цифровий (DMR)", variable=kind, value="digital")
     r2.pack(anchor="w", padx=8, pady=2)
+    r3 = ttk.Radiobutton(box, text="Цифровий (YSF, C4FM)", variable=kind, value="ysf")
+    r3.pack(anchor="w", padx=8, pady=2)
     autowrap(ttk.Label(body, text="Частоти RX/TX нового каналу -- типові (145,50000 МГц): змініть їх у формі.", wraplength=380, justify="left",
                        foreground=gt.P["muted"]), body).pack(anchor="w", pady=2)
     if base_label:
         ttk.Checkbutton(body, text="Узяти значення з вибраного каналу: %s (тип береться з нього)" % base_label, variable=use_base,
-                        command=lambda: [w.config(state="disabled" if use_base.get() else "normal") for w in (r1, r2)]).pack(anchor="w", pady=4)
+                        command=lambda: [w.config(state="disabled" if use_base.get() else "normal") for w in (r1, r2, r3)]).pack(anchor="w", pady=4)
     bar = ttk.Frame(win)
     bar.pack(fill="x", padx=12, pady=(4, 12))
 
     def finish(value):
         result["value"] = value
         win.destroy()
-    ok_btn = ttk.Button(bar, text="Створити", command=lambda: finish((var.get(), kind.get() == "digital", bool(use_base.get()))))
+    ok_btn = ttk.Button(bar, text="Створити", command=lambda: finish((var.get(), {"analog": False, "digital": True, "ysf": "Y"}[kind.get()], bool(use_base.get()))))
     ok_btn.pack(side="right", padx=(8, 0))
     ttk.Button(bar, text="Скасувати", command=lambda: finish(None)).pack(side="right")
 

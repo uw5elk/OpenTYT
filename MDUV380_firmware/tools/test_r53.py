@@ -139,7 +139,10 @@ def resolve(img):
         out["groups"][cc.readable_text(r[:16])] = (ln, [cname(v) for v in mem], bytes(r[16 + 2 * len(mem):]))
     out["channels"] = {}
     for n, r in img.channels():
-        out["channels"][chn[n]] = (zeroed(r), cname(r[cc.O_CONTACT] | (r[cc.O_CONTACT + 1] << 8)), gname(r[cc.O_GROUP]))
+        if cc.is_ysf(r):         # YSF (2026-12-26): поле contact -- DG-ID/VW/AMS, group -- GM; не посилання, мають лишитись байт-у-байт
+            out["channels"][chn[n]] = (bytes(r), "ysf", "ysf")
+        else:
+            out["channels"][chn[n]] = (zeroed(r), cname(r[cc.O_CONTACT] | (r[cc.O_CONTACT + 1] << 8)), gname(r[cc.O_GROUP]))
     n80 = img.zone_format()
     out["zones"] = {}
     for b, r in img.zones():

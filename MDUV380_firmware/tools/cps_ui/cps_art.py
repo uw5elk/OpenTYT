@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """cps_art.py -- ЗГЕНЕРОВАНО tools/cps_art_gen.py, руками не правити. Значки розділів і логотип (PNG, base64)."""
 
-SECTION_ICONS = {'basic': 'idcard', 'general': 'sliders', 'channels': 'list', 'roam': 'roam', 'vfo': 'dial', 'zones': 'grid', 'contacts': 'users', 'tglists': 'tg', 'dtmf': 'keypad', 'poscells': 'pin', 'aprs': 'aprs', 'rctl': 'remote', 'tonereply': 'tone', 'csv': 'csv', 'conn': 'radio', 'flash': 'chip', 'shot': 'camera', 'backup': 'box', 'dmrdb': 'db', 'satellites': 'sat', 'themes': 'brush', 'splash': 'image', 'melody': 'music', 'aes': 'key', 'allsettings': 'gear'}
+SECTION_ICONS = {'basic': 'idcard', 'general': 'sliders', 'channels': 'list', 'roam': 'roam', 'vfo': 'dial', 'zones': 'grid', 'contacts': 'users', 'tglists': 'tg', 'dtmf': 'keypad', 'poscells': 'pin', 'aprs': 'aprs', 'wiresx': 'remote', 'rctl': 'remote', 'tonereply': 'tone', 'csv': 'csv', 'conn': 'radio', 'flash': 'chip', 'shot': 'camera', 'backup': 'box', 'dmrdb': 'db', 'satellites': 'sat', 'themes': 'brush', 'splash': 'image', 'melody': 'music', 'aes': 'key', 'allsettings': 'gear'}
 
 ICONS = {
     'aprs': {

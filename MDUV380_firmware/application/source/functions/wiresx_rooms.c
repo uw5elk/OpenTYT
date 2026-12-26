@@ -9,6 +9,7 @@
 
 #if defined(STM32F405xx)
 #include "functions/codeplug.h"
+#include "crypto/dmr_aes_hook.h"
 #define WXR_FAR __attribute__((section(".sfr_test_text")))
 #else
 #define WXR_FAR
@@ -174,6 +175,7 @@ WXR_FAR void wxrLoad(uint8_t blk[WXR_BYTES])
 
 WXR_FAR bool wxrSave(uint8_t blk[WXR_BYTES])
 {
+	(void)dmrAesEnsureCustomDataRegion();   /* без магії «OpenGD77» (новий кодплаг) запис мовчки не відбувся б -- як у Parrot і «Тон-відгуку» */
 	return codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_WIRESX_ROOMS, blk, WXR_BYTES);
 }
 #endif

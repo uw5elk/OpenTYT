@@ -11,12 +11,17 @@ import gui_theme as gt
 import table_edit as te
 import vfo_edit as ve
 
-from .p_channels import CTCSS, NONE_LABEL, TYPE_LABELS
+from .p_channels import CTCSS, KIND_TYPE, NONE_LABEL, TYPE_LABELS
 from .panel import HINT_NO_DOC, Panel
 
 LABELS = {"Channel Type": "Тип", "Rx Frequency": "RX, МГц", "Tx Frequency": "TX, МГц", "Bandwidth (kHz)": "Смуга, кГц (аналог)",
           "RX Tone": "Тон RX (None / CTCSS / DCS)", "TX Tone": "Тон TX (None / CTCSS / DCS)", "Squelch": "Шумодав",
-          "Colour Code": "Колір-код (0..15)", "Timeslot": "Таймслот", "Contact": "Контакт", "TG List": "Список прийому", "Power": "Потужність"}
+          "Colour Code": "Колір-код (0..15)", "Timeslot": "Таймслот", "Contact": "Контакт", "TG List": "Список прийому", "Power": "Потужність",
+          "DG-ID TX": "YSF: DG-ID TX (0..99)", "DG-ID RX": "YSF: DG-ID RX (0 -- усі)", "YSF Voice": "YSF: голос передачі",
+          "AMS": "YSF: AMS (чути й FM)", "GM": "YSF: GM (свій маяк Group Monitor)"}
+# YSF-поля зі списком: підпис у формі <-> текст колонки CSV
+CHOICES = {"YSF Voice": {"DN (стандартний)": "DN", "VW (повна швидкість)": "VW"}, "AMS": {"Увімкнено": "Yes", "Вимкнено": "No"},
+           "GM": {"Увімкнено": "Yes", "Вимкнено": "No"}}
 
 
 class VfoPanel(Panel):
@@ -38,6 +43,7 @@ class VfoPanel(Panel):
         self._loaded = {}
         self._loading = False
         self._digital = False
+        self._kind = "A"
         self.body = ttk.Frame(self)
         self.body.pack(fill="x", padx=12, pady=4)
         sel = ttk.Frame(self.body)
@@ -57,8 +63,13 @@ class VfoPanel(Panel):
             ttk.Label(row, text=LABELS[col], width=30).pack(side="left")
             var = self.vars[col]
             if col == "Channel Type":
-                w = ttk.Combobox(row, textvariable=var, values=[TYPE_LABELS["Analogue"], TYPE_LABELS["Digital"]], state="readonly", width=24)
+                w = ttk.Combobox(row, textvariable=var, values=[TYPE_LABELS["Analogue"], TYPE_LABELS["Digital"], TYPE_LABELS["YSF"]], state="readonly",
+                                 width=24)
                 w.bind("<<ComboboxSelected>>", lambda _e: self._on_type())
+            elif col in ("DG-ID TX", "DG-ID RX"):
+                w = ttk.Spinbox(row, textvariable=var, from_=0, to=99, width=8)
+            elif col in CHOICES:
+                w = ttk.Combobox(row, textvariable=var, values=list(CHOICES[col]), state="readonly", width=24)
             elif col == "Bandwidth (kHz)":
                 w = ttk.Combobox(row, textvariable=var, values=["12%s5" % sep, "25"], state="readonly", width=24)
             elif col in ("RX Tone", "TX Tone"):
@@ -110,12 +121,15 @@ class VfoPanel(Panel):
         img = d.image
         vals = ve.vfo_values(img, n, self.dp)
         refs = ve.vfo_refs(img, n)
-        self._digital = vals["Channel Type"].strip().casefold().startswith("dig")
+        self._kind = cc.kind_of_type_text(vals["Channel Type"])
+        self._digital = self._kind == "D"
         self._loading = True
         try:
             for col in ve.VFO_COLUMNS:
                 if col == "Channel Type":
-                    self.vars[col].set(TYPE_LABELS["Digital" if self._digital else "Analogue"])
+                    self.vars[col].set(TYPE_LABELS[KIND_TYPE[self._kind]])
+                elif col in CHOICES:
+                    self.vars[col].set({v: k for k, v in CHOICES[col].items()}.get(vals[col], ""))
                 elif col in ve.REF_COLUMNS:
                     opts = te.ref_options(img, ve.REF_COLUMNS[col])
                     labels = {k: lab for k, lab in opts}
@@ -159,10 +173,12 @@ class VfoPanel(Panel):
         for col in ve.VFO_COLUMNS:
             if col == "Channel Type" or self._value(col) == self._loaded.get(col):
                 continue
-            if not te.applicable(col, self._digital):
+            if not te.applicable(col, self._kind):
                 continue
             if col in ve.REF_COLUMNS:
                 refs[col] = self._ref_numbers.get(col, {}).get(self._value(col), 0)
+            elif col in CHOICES:
+                ch[col] = CHOICES[col].get(self._value(col), "")
             else:
                 ch[col] = self._value(col)
         return ch, refs
@@ -170,8 +186,8 @@ class VfoPanel(Panel):
     def _refresh_buttons(self):
         d = self.doc
         for col, w in self.widgets.items():
-            ok = d is not None and (col == "Channel Type" or te.applicable(col, self._digital))
-            ftype_ro = col in ("Channel Type", "Bandwidth (kHz)", "Timeslot", "Power") or col in ve.REF_COLUMNS
+            ok = d is not None and (col == "Channel Type" or te.applicable(col, self._kind))
+            ftype_ro = col in ("Channel Type", "Bandwidth (kHz)", "Timeslot", "Power") or col in ve.REF_COLUMNS or col in CHOICES
             w.config(state=("readonly" if ftype_ro else "normal") if ok else "disabled")
         if getattr(self, "_loading", False):
             return
@@ -200,11 +216,11 @@ class VfoPanel(Panel):
     def _on_type(self):
         if self._loading:
             return
-        digital = self.vars["Channel Type"].get() == TYPE_LABELS["Digital"]
-        if digital == self._digital:
+        kind = {TYPE_LABELS[t]: k for k, t in KIND_TYPE.items()}.get(self.vars["Channel Type"].get(), "A")
+        if kind == self._kind:
             return
         n = self.which.get()
-        if not self._run(lambda img: ve.vfo_edit(img, n, {"Channel Type": "Digital" if digital else "Analogue"}, self.dp)):
+        if not self._run(lambda img: ve.vfo_edit(img, n, {"Channel Type": KIND_TYPE[kind]}, self.dp)):
             self.on_document_changed()
 
     def _on_apply(self):

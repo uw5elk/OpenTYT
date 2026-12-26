@@ -31,7 +31,7 @@ HARDWARE_BANDS = ((12700000, 17800000), (19000000, 28200000), (38000000, 5640000
 
 # колонки, що показуються для VFO (порядок = порядок у формі)
 VFO_COLUMNS = ("Channel Type", "Rx Frequency", "Tx Frequency", "Bandwidth (kHz)", "RX Tone", "TX Tone", "Squelch", "Colour Code", "Timeslot",
-               "Contact", "TG List", "Power")
+               "Contact", "TG List", "Power", "DG-ID TX", "DG-ID RX", "YSF Voice", "AMS", "GM")   # 2026-12-26: + YSF (VFO теж буває YSF)
 REF_COLUMNS = {"Contact": "contact", "TG List": "group"}
 
 

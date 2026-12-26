@@ -61,6 +61,7 @@ from .p_satellites import SatellitesPanel
 from .p_splash import SplashPanel
 from .p_themes import ThemesPanel
 from .p_vfo import VfoPanel
+from .p_wiresx import WiresxPanel
 from .p_contacts import ContactsPanel
 from .p_zones import ZonesPanel
 from .layout import FlowFrame, PaneMemory, ui_scale
@@ -79,7 +80,9 @@ SECTIONS = [
 ]
 DEFAULT_SECTION = "conn"
 # R151: розділи-вкладки -- у дереві один пункт (ключ першої вкладки), праворуч вкладки. «Позиції» й APRS -- одне місце (позиції беруть і APRS, і супутники).
-TAB_GROUPS = {"aprs": (("aprs", "Станція APRS"), ("poscells", "Мої позиції (8 комірок)"))}
+# YSF (2026-12-26): кімнати WIRES-X -- вкладка «Каналів» (меню на 1366x768 уже заповнене впритул; YSF налаштовується саме в каналах).
+TAB_GROUPS = {"aprs": (("aprs", "Станція APRS"), ("poscells", "Мої позиції (8 комірок)")),
+              "channels": (("channels", "Канали"), ("wiresx", "Кімнати WIRES-X (YSF)"))}
 TAB_OF = {k: g for g, tabs in TAB_GROUPS.items() for k, _t in tabs}
 NAV_TITLES = {"aprs": "APRS і позиції", "rctl": "Віддалене керування", "allsettings": "Усі налаштування"}   # підпис у меню, якщо коротший за заголовок розділу
 STATUS_COLORS = {"ok": "ok", "info": "info", "err": "err", "warn": "warn", "muted": "muted"}
@@ -123,6 +126,7 @@ class CpsApp(DocActions, tk.Tk):
             for cls in classes:
                 self._defs[cls.key] = {"cls": cls, "title": cls.title, "group": gkey}
         self._defs["poscells"] = {"cls": PosCellsPanel, "title": PosCellsPanel.title, "group": "grp_data"}    # R151: вкладка «APRS і позицій»
+        self._defs["wiresx"] = {"cls": WiresxPanel, "title": WiresxPanel.title, "group": "grp_data"}          # YSF: вкладка «Каналів»
         self._tabbooks = {}
 
         self._build_ui()

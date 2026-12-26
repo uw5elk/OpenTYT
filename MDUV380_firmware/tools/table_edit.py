@@ -205,12 +205,12 @@ def references(img, kind, ident):
                 if mem == [n]:
                     r.also_removed.append(("TG-списки", name))
         for num, rec in img.channels():
-            if (rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8)) == n and rec[cc.O_MODE] != 0:
+            if (rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8)) == n and cc.rec_kind(rec) == "D":   # YSF: у полі DG-ID, не контакт
                 r.items.append(("Канали", "№%d «%s» (поле «Контакт»)" % (num, cc.readable_text(rec[:16]))))
     elif kind == "tg":
         n = ident + 1
         for num, rec in img.channels():
-            if rec[cc.O_GROUP] == n and rec[cc.O_MODE] != 0:
+            if rec[cc.O_GROUP] == n and cc.rec_kind(rec) == "D":   # YSF: rxGroupList -- біт GM, не список
                 r.items.append(("Канали", "№%d «%s» (поле «Список прийому»)" % (num, cc.readable_text(rec[:16]))))
     elif kind == "aprs":
         n = ident + 1
@@ -442,7 +442,7 @@ def _clear_channel_ref(img, T, edits, col, pred, digital_only=True):
     digital_only -- Contact і TG List є лише в цифрових каналах; APRS -- в усіх."""
     hdr, rows = edits.get("channels") or T["channels"]
     for (num, rec), row in zip(img.channels(), rows):
-        if (not digital_only or rec[cc.O_MODE] != 0) and pred(rec):
+        if (not digital_only or cc.rec_kind(rec) == "D") and pred(rec):   # YSF: contact / rxGroupList -- не посилання
             _set_cell(hdr, row, col, "None")
     edits["channels"] = (hdr, rows)
 
@@ -583,9 +583,25 @@ def channel_values(img, number, dp):
     return out
 
 
-def applicable(col_name, digital):
+def _kind(k):
+    """Вид каналу 'A' / 'D' / 'Y'; старе True / False (цифровий?) -- 'D' / 'A'."""
+    if k is True or k is False:
+        return "D" if k else "A"
+    return k
+
+
+def applicable(col_name, kind):
+    """Чи стосується колонка каналу цього виду: kind -- 'A' (FM), 'D' (DMR), 'Y' (YSF); True / False -- як 'D' / 'A'."""
     col = cc.CH_COLUMN_BY_NAME[col_name]
-    return col["app"] == "B" or (col["app"] == "D") == digital
+    return col["app"] == "B" or _kind(kind) in col["app"]
+
+
+def channel_kind(img, number):
+    """Вид каналу документа: 'A', 'D' або 'Y'."""
+    return cc.rec_kind(img.channel_rec(number))
+
+
+KIND_TYPE_TEXT = {"A": "Analogue", "D": "Digital", "Y": "YSF"}
 
 
 def _chan_index(img, number):
@@ -595,9 +611,12 @@ def _chan_index(img, number):
     raise TableEditError(["канал №%s не знайдено в документі" % number])
 
 
-def _defaults_for(digital, dp):
-    tmpl = cc.new_channel_template(digital)
+def _defaults_for(kind, dp):
+    kind = _kind(kind)
+    tmpl = cc.new_channel_template(kind != "A")
     ctx = cc.Ctx(dp)
+    if kind == "Y":
+        cc.CH_COLUMN_BY_NAME["Channel Type"]["enc"](tmpl, "YSF", ctx)
     return {c["name"]: c["dec"](tmpl, ctx).strip("\t").strip() for c in cc.CH_COLUMNS if cc.applies(c, tmpl)}
 
 
@@ -713,11 +732,11 @@ def channel_edit(img, number, changes, dp):
             raise TableEditError(["назва: " + prob])
         row[-1] = changes.pop("Channel Name")
     if "Channel Type" in changes:
-        digital = changes["Channel Type"].strip().casefold().startswith("dig")
-        defaults = _defaults_for(digital, dp)
+        kind = cc.kind_of_type_text(changes["Channel Type"])
+        defaults = _defaults_for(kind, dp)
         for name in CHANNEL_COLUMNS:
             j = hdr.index(name)
-            if not applicable(name, digital):
+            if not applicable(name, kind):
                 row[j] = ""
             elif not row[j].strip() and name not in changes:
                 row[j] = defaults.get(name, "")
@@ -743,21 +762,21 @@ def channel_edit(img, number, changes, dp):
 
 
 def channel_new(img, name, digital, dp, source=None):
-    """Новий канал. source -- номер каналу, значення якого взяти за основу (інакше типові). Номер вибирає імпорт (R26: слот, що ніколи не
-    був зайнятий; звільнений -- лише коли інших нема)."""
+    """Новий канал. digital: True / False (цифровий DMR / FM) або вид 'A' / 'D' / 'Y'. source -- номер каналу, значення якого взяти за основу
+    (інакше типові). Номер вибирає імпорт (R26: слот, що ніколи не був зайнятий; звільнений -- лише коли інших нема)."""
+    kind = _kind(digital)
     prob = name_problem(img, "channel", name)
     if prob:
         raise TableEditError(["назва: " + prob])
     hdr, rows = tables_of(img, dp)["channels"]
     if source is not None:
         row = list(rows[_chan_index(img, source)])
-        base_digital = row[hdr.index("Channel Type")].strip().casefold().startswith("dig")
-        if base_digital != digital:
+        if cc.kind_of_type_text(row[hdr.index("Channel Type")]) != kind:
             raise TableEditError(["основа каналу має інший тип"])
     else:
         row = [""] * len(hdr)
-        defaults = _defaults_for(digital, dp)
-        row[hdr.index("Channel Type")] = "Digital" if digital else "Analogue"
+        defaults = _defaults_for(kind, dp)
+        row[hdr.index("Channel Type")] = KIND_TYPE_TEXT[kind]
         for c, v in defaults.items():
             row[hdr.index(c)] = v
         dec_sep = "," if dp == "," else "."
@@ -772,7 +791,7 @@ def channel_new(img, name, digital, dp, source=None):
 
 def channel_duplicate(img, number, name, dp):
     rec = img.channel_rec(number)
-    return channel_new(img, name, rec[cc.O_MODE] != 0, dp, source=number)
+    return channel_new(img, name, cc.rec_kind(rec), dp, source=number)
 
 
 def new_number_hint(img):

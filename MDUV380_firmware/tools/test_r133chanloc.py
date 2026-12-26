@@ -252,7 +252,8 @@ def loc_bytes(img, n):
 EDITS = {1: {"Channel Name": "Нова", "Rx Frequency": "433,5", "Tx Frequency": "433,5", "Colour Code": "7", "Timeslot": "1", "Contact": "None",
              "TG List": "None", "DMR ID": "None", "TS1_TA_Tx": "Off", "TS2_TA_Tx ID": "Off", "Power": "Master", "Rx Only": "Yes", "Zone Skip": "Yes",
              "All Skip": "Yes", "TOT": "Off", "VOX": "Yes", "No Beep": "Yes", "No Eco": "Yes", "RoamList": "2", "APRS": "None", "Channel Type": "Analogue"},
-         2: {"Bandwidth (kHz)": "12,5", "RX Tone": "67,0", "TX Tone": "D023N", "Squelch": "Master", "Channel Type": "Digital"}}
+         2: {"Bandwidth (kHz)": "12,5", "RX Tone": "67,0", "TX Tone": "D023N", "Squelch": "Master", "Channel Type": "Digital"},
+         3: {"DG-ID TX": "12", "DG-ID RX": "34", "YSF Voice": "VW", "AMS": "No", "GM": "Yes", "TX Tone": "88,5", "Channel Type": "Digital"}}   # YSF (2026-12-26): канал 3 -- YSF
 
 
 def cps_problems(edit=te.channel_edit):
@@ -264,6 +265,11 @@ def cps_problems(edit=te.channel_edit):
             rec[off] = v
         rec[cc.O_FLAG1L] |= cc.FL_USELOC
         doc.image.set_channel_rec(n, bytes(rec))
+    rec = bytearray(doc.image.channel_rec(3))          # YSF: канал 3 -- YSF з координатами (поля YSF ділять байти з полями DMR)
+    for off, v in zip((26, 28, 29, 30, 31, 36), (0x31, 0x22, 0x10, 0x18, 0x05, 0x44)):
+        rec[off] = v
+    rec[cc.O_FLAG1L] |= cc.FL_USELOC | cc.FL_YSF
+    doc.image.set_channel_rec(3, bytes(rec))
     for n, edits in EDITS.items():
         before = loc_bytes(doc.image, n)
         for col, text in edits.items():

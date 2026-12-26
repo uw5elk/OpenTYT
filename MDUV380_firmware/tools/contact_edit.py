@@ -87,7 +87,8 @@ def users_of_contact(img, number):
             if v == number:
                 groups.append(cc.readable_text(rec[:16]))
                 break
-    chans = [(n, cc.readable_text(rec[:16])) for n, rec in img.channels() if (rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8)) == number]
+    chans = [(n, cc.readable_text(rec[:16])) for n, rec in img.channels()
+             if not cc.is_ysf(rec) and (rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8)) == number]   # YSF: у полі DG-ID, не контакт
     return groups, chans
 
 
@@ -119,7 +120,8 @@ def apply_ops(base_img, ops):
                 break
             referenced.add(v)
     for _n, rec in img.channels():
-        referenced.add(rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8))
+        if not cc.is_ysf(rec):           # YSF: у полі DG-ID, не контакт
+            referenced.add(rec[cc.O_CONTACT] | (rec[cc.O_CONTACT + 1] << 8))
     for op in ops:
         kind = op["op"]
         if kind in ("edit", "delete"):

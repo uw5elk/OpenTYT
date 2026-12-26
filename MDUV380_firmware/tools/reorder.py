@@ -190,11 +190,14 @@ def _fixer(off, two, nm):
 
 
 def _remap_channels_field(img, off, two, nm):
-    """Поле-посилання (uint16 або uint8) у записах УСІХ каналів (і аналогових: там воно «не діє», але лишається в записі). Повертає число змінених каналів."""
+    """Поле-посилання (uint16 або uint8) у записах УСІХ каналів (і аналогових: там воно «не діє», але лишається в записі). Повертає число змінених каналів.
+    Канали YSF -- крім: у них ці байти не посилання, а DG-ID / VW / AMS (contact) і GM (rxGroupList), перенумерація їх зіпсувала б."""
     fix = _fixer(off, two, nm)
     chans = 0
     for num, rec in img.channels():
         rec = bytearray(rec)
+        if cc.is_ysf(rec):
+            continue
         if fix(rec):
             img.set_channel_rec(num, bytes(rec))
             chans += 1
@@ -207,6 +210,8 @@ def _remap_vfo_field(img, off, two, nm):
     vfos = 0
     for n in (0, 1):
         rec = bytearray(ve.vfo_rec(img, n))
+        if cc.is_ysf(rec):
+            continue                     # VFO у режимі YSF: DG-ID / GM, не посилання (див. вище)
         if fix(rec):
             img.set_ee(ve.vfo_addr(n), bytes(rec))
             vfos += 1

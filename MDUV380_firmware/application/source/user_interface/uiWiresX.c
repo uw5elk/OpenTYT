@@ -25,7 +25,7 @@
 #include "functions/sms_multitap.h"
 #include "user_interface/uiSmsKeys.h"
 #if !defined(SMS_MT_DEFAULT)
-#error "WIRES-X: пошук потребує набору як у повідомленнях (functions/sms_multitap.h)"
+#error "WIRES-X: room search needs the SMS multi-tap input (functions/sms_multitap.h)"
 #endif
 #include "functions/sound.h"
 #include "functions/ticks.h"

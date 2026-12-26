@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Розділ «Кодплаг → Канали» (CPS-fix2, T3): редактор каналів документа. Список (з фільтром за назвою / номером / частотою) ліворуч, форма з 27 полів
-праворуч, розбита на групи: Основне, Частоти, Аналогові, Цифрові, Опції, APRS. Поля, що не стосуються типу каналу, вимкнені (як у «Деталях
+праворуч, розбита на групи: Основне, Частоти, Тони і шумодав, DMR, YSF, Опції, APRS (2026-12-26: тип «YSF» і група YSF -- DG-ID, голос, AMS, GM). Поля, що не стосуються типу каналу, вимкнені (як у «Деталях
 каналу» рації). Контакт, список прийому і конфіг APRS вибираються зі списку наявних. Частоти й числа вводяться як у CSV (кома або крапка), показуються за
 десятковим знаком системної локалі. Кожна зміна поля застосовується до документа одразу й проходить ті самі перевірки, що й імпорт CSV (table_edit.py)."""
 import tkinter as tk
@@ -23,12 +23,16 @@ CTCSS = ("67.0 69.3 71.9 74.4 77.0 79.7 82.5 85.4 88.5 91.5 94.8 97.4 100.0 103.
 GROUPS = [
     ("Основне", [("Channel Name", "Назва", "name"), ("Channel Type", "Тип", "type"), ("Channel Number", "Номер", "number")]),
     ("Частоти", [("Rx Frequency", "RX, МГц", "entry"), ("Tx Frequency", "TX, МГц", "entry"), ("Bandwidth (kHz)", "Смуга, кГц (аналог)", "bw")]),
-    ("Аналогові", [("RX Tone", "Тон RX (None / CTCSS / DCS)", "tone"), ("TX Tone", "Тон TX (None / CTCSS / DCS)", "tone"),
-                   ("Squelch", "Шумодав", "sql")]),
-    ("Цифрові", [("Colour Code", "Колір-код (0..15)", "spin"), ("Timeslot", "Таймслот", "ts"), ("Contact", "Контакт", "ref:contact"),
+    ("Тони і шумодав", [("RX Tone", "Тон RX (None / CTCSS / DCS)", "tone"), ("TX Tone", "Тон TX (None / CTCSS / DCS)", "tone"),
+                        ("Squelch", "Шумодав (аналог)", "sql")]),
+    ("DMR", [("Colour Code", "Колір-код (0..15)", "spin"), ("Timeslot", "Таймслот", "ts"), ("Contact", "Контакт", "ref:contact"),
                  ("TG List", "Список прийому", "ref:group"), ("DMR ID", "DMR ID (None -- загальний)", "entry"),
                  ("TS1_TA_Tx", "TA на таймслоті 1", "ta"), ("TS2_TA_Tx ID", "TA на таймслоті 2", "ta"),
                  (te.AES_KEY_COLUMN, "Ключ AES (0 -- без шифрування)", "aes")]),
+    # YSF (як «Деталі каналу» рації на каналі YSF): DG-ID на місці колір-коду й таймслота, голос -- на місці списку прийому, AMS -- контакту, GM -- DMO
+    ("YSF", [("DG-ID TX", "DG-ID TX (0..99)", "dgid"), ("DG-ID RX", "DG-ID RX (0 -- усі)", "dgid"),
+             ("YSF Voice", "Голос передачі", "dnvw"), ("AMS", "AMS: чути й FM на цьому каналі", "check"),
+             ("GM", "GM: свій маяк Group Monitor", "check")]),
     ("Опції", [("Power", "Потужність", "power"), ("Rx Only", "Лише прийом", "check"), ("Zone Skip", "Пропуск у зоні", "check"),
                ("All Skip", "Пропуск у всіх", "check"), ("TOT", "TOT, с (Off -- вимкнено)", "tot"), ("VOX", "VOX", "check"),
                ("No Beep", "Без звуку", "check"), ("No Eco", "Без еко", "check"),
@@ -37,7 +41,10 @@ GROUPS = [
     # лишились, а байти запису форма не чіпає: імпорт переписує лише змінені поля.
     ("APRS", [("APRS", "Конфіг APRS", "ref:aprs")]),
 ]
-TYPE_LABELS = {"Analogue": "Аналоговий", "Digital": "Цифровий"}
+TYPE_LABELS = {"Analogue": "Аналоговий", "Digital": "Цифровий", "YSF": "YSF"}
+KIND_TYPE = {"A": "Analogue", "D": "Digital", "Y": "YSF"}
+KIND_SHORT = {"A": "А", "D": "Ц", "Y": "Y"}
+YSF_VOICE_LABELS = {"DN": "DN (стандартний)", "VW": "VW (повна швидкість)"}
 NONE_LABEL = "Немає (None)"
 
 
@@ -57,7 +64,8 @@ class ChannelsPanel(EditorPanel):
     def entities(self, img):
         # R60: у колонці «Роум.» -- номер списку 1..10 (порожньо -- канал у жодному списку)
         roam = {n: rc.list_of(img.channel_rec(n)) for n in te.roam_numbers(img)}
-        return [(n, (n, name, "Ц" if ty == "Digital" else "А", rx, str(roam[n]) if n in roam else "")) for n, name, ty, rx in te.channels(img, self.dp)]
+        return [(n, (n, name, KIND_SHORT[cc.kind_of_type_text(ty)], rx, str(roam[n]) if n in roam else ""))
+                for n, name, ty, rx in te.channels(img, self.dp)]
 
     # ------------------------------------------------------------------ форма
 
@@ -65,6 +73,7 @@ class ChannelsPanel(EditorPanel):
         self.fields = {}
         self._loaded = {}
         self._digital = False
+        self._kind = "A"
         self._ref_numbers = {}
         self._rows = []
         self._narrow = False
@@ -92,7 +101,7 @@ class ChannelsPanel(EditorPanel):
                     w = self._make_widget(row, ftype, var, col, sep)
                     w.pack(side="left")
                     self._rows.append((lab, w))
-                    if ftype in ("entry", "name", "tone", "tot", "spin", "sql"):
+                    if ftype in ("entry", "name", "tone", "tot", "spin", "sql", "dgid"):
                         w.bind("<Return>", lambda _e, c=col: self.commit(c))
                         w.bind("<FocusOut>", lambda _e, c=col: self.commit(c))
                 self.fields[col] = {"var": var, "widget": w, "type": ftype}
@@ -100,7 +109,8 @@ class ChannelsPanel(EditorPanel):
                     self._aes_hint = ttk.Label(box, text=self._aes_hint_text(), wraplength=420, justify="left", foreground=gt.P["muted"])
                     self._aes_hint.pack(anchor="w", padx=8, pady=(0, 4))
         self._hint = ttk.Label(form, text=("Частоти без «\\t» і з комою або крапкою -- як у CSV. Тони: None, CTCSS у герцах (напр. 67%s0) або DCS (D023N, D023I). "
-                              "Контакт, список прийому і конфіг APRS вибираються зі списку наявних; записи з однаковими назвами розрізняються за №." % sep),
+                              "Контакт, список прийому і конфіг APRS вибираються зі списку наявних; записи з однаковими назвами розрізняються за №. "
+                              "YSF: позивний для YSF -- назва рації (розділ «Основні»), до 10 знаків до першого пробілу." % sep),
                   wraplength=520, justify="left", foreground=gt.P["muted"])
         self._hint.pack(anchor="w", pady=(4, 8))
 
@@ -143,7 +153,8 @@ class ChannelsPanel(EditorPanel):
 
     def _make_widget(self, parent, ftype, var, col, sep):
         if ftype == "type":
-            w = ttk.Combobox(parent, textvariable=var, values=[TYPE_LABELS["Analogue"], TYPE_LABELS["Digital"]], state="readonly", width=24)
+            w = ttk.Combobox(parent, textvariable=var, values=[TYPE_LABELS["Analogue"], TYPE_LABELS["Digital"], TYPE_LABELS["YSF"]], state="readonly",
+                             width=24)
         elif ftype == "number":
             w = ttk.Label(parent, textvariable=var)
         elif ftype == "bw":
@@ -156,6 +167,10 @@ class ChannelsPanel(EditorPanel):
             w = ttk.Spinbox(parent, textvariable=var, from_=0, to=15, width=8, command=lambda: self.commit(col))
         elif ftype == "ts":
             w = ttk.Combobox(parent, textvariable=var, values=["1", "2"], state="readonly", width=24)
+        elif ftype == "dgid":
+            w = ttk.Spinbox(parent, textvariable=var, from_=0, to=99, width=8, command=lambda: self.commit(col))
+        elif ftype == "dnvw":
+            w = ttk.Combobox(parent, textvariable=var, values=[YSF_VOICE_LABELS["DN"], YSF_VOICE_LABELS["VW"]], state="readonly", width=24)
         elif ftype == "roamlist":
             w = ttk.Combobox(parent, textvariable=var, values=self._roam_labels(), state="readonly", width=24)
         elif ftype.startswith("ref:"):
@@ -197,14 +212,17 @@ class ChannelsPanel(EditorPanel):
         img = d.image
         vals = te.channel_values(img, self.sel, self.dp)
         refs = te.channel_refs(img, self.sel)
-        self._digital = vals["Channel Type"].strip().casefold().startswith("dig")
+        self._kind = cc.kind_of_type_text(vals["Channel Type"])
+        self._digital = self._kind == "D"          # DMR-поля (контакт, список, AES...) -- лише для DMR; YSF має свої
         self.form_title.config(text="№%d «%s»" % (self.sel, vals["Channel Name"]))
         self._loading = True
         try:
             for col, f in self.fields.items():
                 ftype, var = f["type"], f["var"]
                 if ftype == "type":
-                    var.set(TYPE_LABELS["Digital" if self._digital else "Analogue"])
+                    var.set(TYPE_LABELS[KIND_TYPE[self._kind]])
+                elif ftype == "dnvw":
+                    var.set(YSF_VOICE_LABELS.get(vals.get(col, ""), ""))
                 elif ftype == "number":
                     var.set(vals["Channel Number"])
                 elif ftype == "check":
@@ -297,9 +315,9 @@ class ChannelsPanel(EditorPanel):
             if col == te.AES_KEY_COLUMN:
                 ok = enabled and self._digital
             else:
-                ok = enabled and (col in ("Channel Name", "Channel Type") or te.applicable(col, self._digital))
+                ok = enabled and (col in ("Channel Name", "Channel Type") or te.applicable(col, self._kind))
             w, ftype = f["widget"], f["type"]
-            if ftype in ("type", "bw", "ts", "ta", "power", "aes", "roamlist") or ftype.startswith("ref:"):
+            if ftype in ("type", "bw", "ts", "ta", "power", "aes", "roamlist", "dnvw") or ftype.startswith("ref:"):
                 w.config(state="readonly" if ok else "disabled")
             else:
                 w.config(state="normal" if ok else "disabled")
@@ -310,7 +328,9 @@ class ChannelsPanel(EditorPanel):
         f = self.fields[col]
         ftype, v = f["type"], f["var"].get()
         if ftype == "type":
-            return "Digital" if v == TYPE_LABELS["Digital"] else "Analogue"
+            return {lab: key for key, lab in TYPE_LABELS.items()}.get(v, "Analogue")
+        if ftype == "dnvw":
+            return "VW" if v == YSF_VOICE_LABELS["VW"] else "DN"
         if ftype == "check":
             return "Yes" if v else "No"
         if ftype == "roamlist":
@@ -356,5 +376,5 @@ class ChannelsPanel(EditorPanel):
         name, digital, use_base = got
         source = self.sel if use_base else None
         if source is not None:
-            digital = img.channel_rec(source)[cc.O_MODE] != 0
+            digital = cc.rec_kind(img.channel_rec(source))
         return lambda im: te.channel_new(im, name, digital, self.dp, source=source)

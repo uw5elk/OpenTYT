@@ -55,7 +55,8 @@ CHANNEL_HDR = ["Channel Number", "Channel Name", "Channel Type", "Rx Frequency",
                "Rx Only", "Zone Skip", "All Skip", "TOT", "VOX", "No Beep", "No Eco", "APRS", "Latitude", "Longitude", "Use Location"]
 # R59/R60: колонки НАШОГО формату, яких нема в стоковому CPS (йдуть після стокових, перед «Name (readable)»). CSV без такої колонки поле каналу не чіпає.
 # R60: «RoamList» -- номер списку роумінгу 0..10 (0 = жодного). Старий стовпець R59 «Roam» (Yes/No) ЛИШЕ читається (див. LEGACY_ROAM_COL), не пишеться.
-CHANNEL_EXT_HDR = ["RoamList", "DG-ID TX", "DG-ID RX"]   # форк 2026-12-24: DG-ID -- лише для каналів YSF (у решти порожні)
+CHANNEL_EXT_HDR = ["RoamList", "DG-ID TX", "DG-ID RX", "YSF Voice", "AMS", "GM"]   # форк: YSF-колонки -- лише для каналів YSF (у решти порожні);
+# 2026-12-26: + «YSF Voice» (DN / VW), «AMS» (Yes / No), «GM» (Yes / No). CSV без них (старіший) ці поля каналу не чіпає.
 LEGACY_ROAM_COL = "Roam"
 APRS_HDR = ["APRS config Name", "SSID", "Via1", "Via1 SSID", "Via2", "Via2 SSID", "Icon table", "Icon", "Comment text", "Ambiguity",
             "Use position", "Latitude", "Longitude", "TX Frequency", "Transmit QSY", "Baud rate setting"]
@@ -386,6 +387,9 @@ O_FLAG1, O_FLAG2, O_FLAG3, O_FLAG4, O_SQL = 48, 49, 50, 51, 55
 F4_SQL, F4_BW25, F4_RXONLY, F4_ALLSKIP, F4_ZONESKIP, F4_VOX, F4_POWER = 0x01, 0x02, 0x04, 0x10, 0x20, 0x40, 0x80
 FL_DMRID, FL_NOBEEP, FL_NOECO, FL_USELOC = 0x80, 0x40, 0x20, 0x08
 FL_YSF = 0x02       # форк, 2026-12-24: YSF-канал (цифровий; DG-ID TX/RX -- молодший/старший байт поля contact)
+# YSF у полі contact (ysf.c): молодший байт -- біти 0..6 DG-ID TX 0..99, біт 7 -- голос передачі VW (0 -- DN); старший байт -- біти 0..6 DG-ID RX 0..99
+# (0 -- усі), біт 7 -- AMS ВИМКНЕНО (0 -- AMS увімкнено, так нові канали й старі прошивки). GM -- біт 0 rxGroupList (O_GROUP).
+YSF_VW_BIT, YSF_AMS_OFF_BIT, YSF_DG_MASK, YSF_GM_BIT = 0x80, 0x80, 0x7F, 0x01
 FL_ROAM = 0x01      # R59: СТАРИЙ CHANNEL_FLAG_ROAMING у LibreDMR_flag1 (codeplug.h); R60-прошивка його не читає -- лише для одноразового перенесення в список 1
 # R60: номер списку роумінгу -- байт 37 запису з міткою 0xC0|N (дзеркалить roam_cfg.h і tools/roam_cfg.py; збіг стережуть тести)
 O_ROAMLIST, ROAM_TAG, ROAM_TAG_MASK, ROAM_LISTS = 37, 0xC0, 0xF0, 10
@@ -535,6 +539,17 @@ def is_ysf(r):
     return r[O_MODE] != 0 and (r[O_FLAG1L] & FL_YSF) != 0
 
 
+def rec_kind(r):
+    """Вид каналу: 'A' -- аналоговий (FM), 'D' -- DMR, 'Y' -- YSF."""
+    return "Y" if is_ysf(r) else ("D" if r[O_MODE] != 0 else "A")
+
+
+def kind_of_type_text(t):
+    """Текст колонки «Channel Type» -> 'A' / 'D' / 'Y'."""
+    tl = str(t).strip().casefold()
+    return "Y" if tl == "ysf" else ("D" if tl.startswith("dig") else "A")
+
+
 def _c_type_dec(r, c):
     if is_ysf(r):
         return "YSF"
@@ -552,6 +567,7 @@ def _c_type_enc(r, t, c):
     elif tl.startswith("dig"):
         if is_ysf(r):
             r[O_CONTACT] = r[O_CONTACT + 1] = 0     # DG-ID не має стати контактом DMR
+            r[O_GROUP] = 0                          # і біт GM -- списком прийому 1
         r[O_MODE] = 1
         r[O_FLAG1L] &= ~FL_YSF & 0xFF
     elif tl.startswith("ana"):
@@ -563,7 +579,7 @@ def _c_type_enc(r, t, c):
 
 def _dgid_dec(off):
     def f(r, c):
-        v = r[off]
+        v = r[off] & YSF_DG_MASK            # біт 7 -- VW (молодший байт) / AMS вимкнено (старший): не частина DG-ID
         return str(v if v <= 99 else 0)
     return f
 
@@ -576,8 +592,45 @@ def _dgid_enc(off):
             raise ValueError("DG-ID: число 0..99, а не %r" % t)
         if not 0 <= v <= 99:
             raise ValueError("DG-ID: число 0..99, а не %r" % t)
-        r[off] = v
+        r[off] = (r[off] & ~YSF_DG_MASK & 0xFF) | v     # біт 7 (VW / AMS вимкнено) лишається
     return f
+
+
+def _tone_enc(off):
+    """Тон. Каналу YSF порожня комірка лишає тон як був: CSV до 2026-12-26 тонів YSF не виписував (колонка була лише для FM)."""
+    def f(r, t, c):
+        if is_ysf(r) and not t.strip():
+            return
+        struct.pack_into("<H", r, off, parse_tone(t))
+    return f
+
+
+def _ysf_voice_dec(r, c):
+    return "VW" if r[O_CONTACT] & YSF_VW_BIT else "DN"
+
+
+def _ysf_voice_enc(r, t, c):
+    tl = t.strip().casefold()
+    if tl not in ("dn", "vw"):
+        raise ValueError("YSF Voice: DN або VW, а не %r" % t)
+    r[O_CONTACT] = (r[O_CONTACT] | YSF_VW_BIT) if tl == "vw" else (r[O_CONTACT] & ~YSF_VW_BIT & 0xFF)
+
+
+def _ysf_ams_dec(r, c):
+    return "No" if r[O_CONTACT + 1] & YSF_AMS_OFF_BIT else "Yes"
+
+
+def _ysf_ams_enc(r, t, c):
+    on = parse_bool(t)
+    r[O_CONTACT + 1] = (r[O_CONTACT + 1] & ~YSF_AMS_OFF_BIT & 0xFF) if on else (r[O_CONTACT + 1] | YSF_AMS_OFF_BIT)
+
+
+def _ysf_gm_dec(r, c):
+    return "Yes" if r[O_GROUP] & YSF_GM_BIT else "No"
+
+
+def _ysf_gm_enc(r, t, c):
+    r[O_GROUP] = YSF_GM_BIT if parse_bool(t) else 0     # як ysfChannelSetGm(): увесь байт 1 / 0
 
 
 def _freq_dec(off):
@@ -777,10 +830,8 @@ def _build_columns():
     add("TS1_TA_Tx", "D", True, d, e)
     d, e = _ta(2)
     add("TS2_TA_Tx ID", "D", True, d, e)
-    add("RX Tone", "A", False, lambda r, c: tone_text(struct.unpack_from("<H", r, O_RXTONE)[0], c.dp),
-        lambda r, t, c: struct.pack_into("<H", r, O_RXTONE, parse_tone(t)))
-    add("TX Tone", "A", False, lambda r, c: tone_text(struct.unpack_from("<H", r, O_TXTONE)[0], c.dp),
-        lambda r, t, c: struct.pack_into("<H", r, O_TXTONE, parse_tone(t)))
+    add("RX Tone", "AY", False, lambda r, c: tone_text(struct.unpack_from("<H", r, O_RXTONE)[0], c.dp), _tone_enc(O_RXTONE))
+    add("TX Tone", "AY", False, lambda r, c: tone_text(struct.unpack_from("<H", r, O_TXTONE)[0], c.dp), _tone_enc(O_TXTONE))
     add("Squelch", "A", True, lambda r, c: sql_text(r[O_SQL]), _sql_enc)
     add("Power", "B", True, lambda r, c: power_text(r[O_POWER]), lambda r, t, c: r.__setitem__(O_POWER, parse_power(t)))
     d, e = _flag(O_FLAG4, F4_RXONLY)
@@ -806,7 +857,11 @@ def _build_columns():
     add("Use Location", "B", True, d, e)
     add("RoamList", "B", True, _roamlist_dec, _roamlist_enc)
     add("DG-ID TX", "Y", True, _dgid_dec(O_CONTACT), _dgid_enc(O_CONTACT))          # YSF: DG-ID передачі
-    add("DG-ID RX", "Y", True, _dgid_dec(O_CONTACT + 1), _dgid_enc(O_CONTACT + 1))  # YSF: DG-ID прийому (0 -- усі)    # R60: м'яка колонка -- порожня комірка або відсутня колонка лишає список як був
+    add("DG-ID RX", "Y", True, _dgid_dec(O_CONTACT + 1), _dgid_enc(O_CONTACT + 1))  # YSF: DG-ID прийому (0 -- усі)
+    add("YSF Voice", "Y", True, _ysf_voice_dec, _ysf_voice_enc)                    # YSF: голос передачі DN / VW (прийом розпізнає обидва)
+    add("AMS", "Y", True, _ysf_ams_dec, _ysf_ams_enc)                              # YSF: чути й звичайний FM на каналі
+    add("GM", "Y", True, _ysf_gm_dec, _ysf_gm_enc)                                 # YSF: свій маяк Group Monitor (рядок «GM» у деталях каналу)
+    # R60: м'яка колонка -- порожня комірка або відсутня колонка лишає поле як було
     return cols
 
 
@@ -815,13 +870,8 @@ CH_COLUMN_BY_NAME = {c["name"]: c for c in CH_COLUMNS}
 
 
 def applies(col, rec):
-    """'A' -- аналог, 'D' -- DMR, 'Y' -- YSF, 'B' -- усі канали."""
-    if col["app"] == "B":
-        return True
-    if is_ysf(rec):
-        return col["app"] == "Y"
-    digital = rec[O_MODE] != 0
-    return col["app"] != "Y" and (col["app"] == "D") == digital
+    """'A' -- аналог, 'D' -- DMR, 'Y' -- YSF, 'B' -- усі канали; кілька літер -- для кількох видів ('AY': тони -- FM і YSF, як у деталях каналу рації)."""
+    return col["app"] == "B" or rec_kind(rec) in col["app"]
 
 
 # =========================================================================================
@@ -1690,7 +1740,7 @@ def _sec_channels(s, tab):
             rec = bytearray(old)
         else:
             tt = row[cols["Channel Type"]] if cols["Channel Type"] is not None and cols["Channel Type"] < len(row) else ""
-            rec = new_channel_template(tt.strip().casefold().startswith("dig"))
+            rec = new_channel_template(kind_of_type_text(tt) != "A")   # YSF -- теж цифровий шаблон (ID за замовчуванням, як у рації)
         rec[:16] = raw
         changed_cols = []
         # тип -- першим: від нього залежить застосовність решти колонок
@@ -1847,6 +1897,8 @@ def _dangling_check(s):
         for n, rec in im.channels():
             oldrec = old.channel_rec(n) if old.channel_in_use(n) else None
             for kind, off, two in (("contact", O_CONTACT, True), ("group", O_GROUP, False), ("aprs", O_APRS, False)):
+                if kind != "aprs" and is_ysf(rec):
+                    continue                # YSF: contact -- DG-ID / VW / AMS, rxGroupList -- GM, а не посилання
                 v = (rec[off] | (rec[off + 1] << 8)) if two else rec[off]
                 ov = ((oldrec[off] | (oldrec[off + 1] << 8)) if two else oldrec[off]) if oldrec is not None else None
                 if v and v == ov and bad(kind, v):
