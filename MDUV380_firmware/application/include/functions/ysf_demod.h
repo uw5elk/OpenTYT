@@ -42,6 +42,10 @@ typedef struct
 	/* лічильники */
 	uint32_t syncs, lockedSyncs, lost;
 	ysfTone_t tone;                  /* тон CTCSS ретранслятора під C4FM -- знайти й відняти */
+	/* Спектр, автовизначення мод (2026-12-26): DMR -- теж 4FSK 4800 символів/с; його sync (48 біт) шукається в тих самих відліках */
+	uint8_t  dmrScan;                /* 1 -- шукати sync DMR (лише коли спектр слухає: кореляція -- на кожен відлік) */
+	uint16_t dmrSyncs;               /* скільки sync DMR знайдено */
+	uint32_t dmrLastN;               /* відлік останнього */
 } ysfDemod_t;
 
 typedef void (*ysfDemodFrameCb_t)(const uint8_t frame[120], float evm, bool fromLock, void *ctx);

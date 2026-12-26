@@ -2837,6 +2837,29 @@ static void efirRenderDwHeader(void)
 #if defined(ENABLE_FAST_SCAN)
 /* Спектр у стилі «Ефіру»: «Центр» або «Від-До», «>>» (автопрокрутка; число -- проходів
  * на вікно), праворуч годинник (заряд -- внизу екрана). Межі огляду -- підписами під графіком (uiVFOMode.c), ширина в шапці вже не потрібна. */
+#if defined(YSF_ENABLED)
+/* Автовизначення мод (2026-12-26): на сигналі, який слухаємо, -- FM / DMR / YSF (+ DN або VW), колір «чути». Код -- за кодеком. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static int16_t efirSweepHeardChips(int16_t x)
+{
+	static const char *const HEARD[] = { "", "FM", "DMR", "YSF" };
+	uint8_t dt;
+	uint8_t m = uiVFOModeSweepHeard(&dt);
+
+	if (m != SWEEP_HEARD_NONE)
+	{
+		x = efirHeaderChip(x, HEARD[m], THEME_ITEM_FG_RSSI_BAR, true, false);
+		if (m == SWEEP_HEARD_YSF)
+		{
+			x = efirHeaderChip(x, ((dt == YSF_DT_VW) ? "VW" : "DN"), THEME_ITEM_FG_RSSI_BAR, false, false);
+		}
+	}
+	return x;
+}
+#endif
+
 static void efirRenderSweepHeader(void)
 {
 	uint32_t lo, hi;
@@ -2861,21 +2884,7 @@ static void efirRenderSweepHeader(void)
 		x = efirHeaderChip(x, mark, THEME_ITEM_FG_CHANNEL_NAME, true, false);
 	}
 #if defined(YSF_ENABLED)
-	{
-		/* Автовизначення мод (2026-12-26): на сигналі, який слухаємо, -- FM / DMR / YSF (+ DN або VW), колір «чути» */
-		static const char *const HEARD[] = { "", "FM", "DMR", "YSF" };
-		uint8_t dt;
-		uint8_t m = uiVFOModeSweepHeard(&dt);
-
-		if (m != SWEEP_HEARD_NONE)
-		{
-			x = efirHeaderChip(x, HEARD[m], THEME_ITEM_FG_RSSI_BAR, true, false);
-			if (m == SWEEP_HEARD_YSF)
-			{
-				x = efirHeaderChip(x, ((dt == YSF_DT_VW) ? "VW" : "DN"), THEME_ITEM_FG_RSSI_BAR, false, false);
-			}
-		}
-	}
+	x = efirSweepHeardChips(x);
 #endif
 	(void)efirHeaderClock(x);   // заряд -- лише внизу праворуч (vfoSweepDrawLastFound), не двічі
 	displayThemeResetToDefault();

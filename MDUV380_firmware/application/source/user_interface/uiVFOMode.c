@@ -45,6 +45,7 @@
 #include "user_interface/uiFmtTrunc.h"
 #if defined(YSF_ENABLED)
 #include "functions/ysf.h"   // YSF: коротке * -- DN/VW; SK2 + * -- режим по колу
+#include "functions/ysf_modem.h"   // спектр: автовизначення мод (ysfModemDetect)
 #endif   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
 #if defined(ENABLE_FAST_SCAN)
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
@@ -272,6 +273,10 @@ static bool          vfoSweepThresholdManual = false;
 static bool          vfoSweepConfirmPending = false;
 static bool          vfoSweepListenModeSwitched = false; // VFO у DMR: на час прослуховування -- FM
 static bool          vfoSweepListenCssOff = false;       // FM VFO з RX-субтоном: субтон вимкнено на час прослуховування
+#if defined(YSF_AMS_ENABLED)
+static bool          vfoSweepListenDetect = false;       // автовизначення мод: слухаємо модемом YSF (чип -- цифра, FM звучить через AMS)
+static bool          vfoSweepListenWasFm = false;        // до прослуховування VFO був FM: повернути аналоговий режим
+#endif
 static uint32_t      vfoSweepLastFoundFreq = 0;
 static uint32_t      vfoSweepBlocked[VFO_SWEEP_BLOCK_NUM];
 static uint8_t       vfoSweepBlockedNext = 0;
@@ -4178,6 +4183,69 @@ static void vfoSweepDrawLastFound(bool render)
 	}
 }
 
+#if defined(YSF_AMS_ENABLED)
+/* Автовизначення мод (2026-12-26): на час прослуховування чип -- у цифрі, модем YSF приймає з будь-яким DG-ID і шукає sync DMR;
+ * FM грає через AMS (як на каналі YSF). Звук і світлодіод веде модем. Повернення -- vfoSweepStopListening(). Код -- за кодеком. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static bool vfoSweepListenStartDetect(uint32_t f)
+{
+	if (settingsUsbMode == USB_MODE_HOTSPOT)
+	{
+		return false;   /* hotspot тримає чип собі -- слухаємо по-старому */
+	}
+	vfoSweepListenDetect = true;
+	vfoSweepListenWasFm = (trxGetMode() != RADIO_MODE_DIGITAL);
+	if (vfoSweepListenWasFm)
+	{
+		trxSetModeAndBandwidth(RADIO_MODE_DIGITAL, false);
+	}
+	trxSetFrequency(f, currentChannelData->txFreq, DMR_MODE_AUTO);
+	ysfDetectSet(true);
+	LedWrite(LED_GREEN, 1);
+	ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]);   // R125: мін. час = хвіст
+	vfoSweepDrawLastFound(true);
+	vfoSweepDrawListenTime(false);
+	return true;
+}
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static bool vfoSweepListenStopDetect(void)
+{
+	if (vfoSweepListenDetect == false)
+	{
+		return false;
+	}
+	vfoSweepListenDetect = false;
+	ysfDetectSet(false);   /* модем звільнить чип на наступному тіку (або лишиться, якщо сам VFO -- YSF) */
+	if (vfoSweepListenWasFm)
+	{
+		vfoSweepListenWasFm = false;
+		trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
+	}
+	vfoSweepTune(uiDataGlobal.Scan.scanSweepCurrentFreq);   // назад на точку огляду
+	return true;
+}
+
+/* Розпізнана мода -- у шапку; остання відома лишається, доки слухаємо цю частоту. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepHeardTick(void)
+{
+	uint8_t dt = 0;
+	uint8_t m;
+
+	if (vfoSweepListenDetect && ((m = ysfModemDetect(&dt)) != YSF_DET_NONE))
+	{
+		uiVFOModeSweepHeardSet(m, dt);
+	}
+}
+#endif
+
 /* R120-SPECTRUM: почати прослуховування частоти `f` (на ній радіо вже стоїть: це частота поточного виміру). */
 static void vfoSweepStartListening(uint32_t f)
 {
@@ -4194,6 +4262,12 @@ static void vfoSweepStartListening(uint32_t f)
 	vfoSweepSmCnt = 0;
 	vfoSweepSmNextMs = ticksGetMillis();
 
+#if defined(YSF_AMS_ENABLED)
+	if (vfoSweepListenStartDetect(f))   /* автовизначення мод: модем YSF слухає (YSF, DMR, а FM -- через AMS) */
+	{
+		return;
+	}
+#endif
 	if (trxGetMode() == RADIO_MODE_DIGITAL)
 	{
 		// Слухаємо FM 12,5 кГц; повернення -- у vfoSweepStopListening().
@@ -4460,6 +4534,9 @@ static bool vfoSweepDetect(uint8_t level)
 static void vfoSweepListenTick(uint8_t level)
 {
 	vfoSweepSmeterTick();   // R125-FIX1: S-метр у «Від–До» (середнє за ~300 мс)
+#if defined(YSF_AMS_ENABLED)
+	vfoSweepHeardTick();
+#endif
 
 	if (level >= vfoSweepThreshold)
 	{
@@ -4638,6 +4715,12 @@ static void vfoSweepStopListening(void)
 		vfoSweepDrawListenTime(true);   // R125
 		vfoSweepDrawSmeter(true, true);   // R125-FIX1: S-рядок порожній, коли не слухаємо
 		bool r125Retune = (vfoSweepListenModeSwitched == false);   // R125: FM-VFO -- слухали центр, назад на точку огляду
+#if defined(YSF_AMS_ENABLED)
+		if (vfoSweepListenStopDetect())
+		{
+			r125Retune = false;   // уже на точці огляду
+		}
+#endif
 
 		if (vfoSweepListenModeSwitched)
 		{
@@ -6327,6 +6410,9 @@ uint8_t uiVFOModeSweepDwellPasses(void)
 static uint8_t vfoSweepHeard = SWEEP_HEARD_NONE;
 static uint8_t vfoSweepHeardDt = 0;
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
 void uiVFOModeSweepHeardSet(uint8_t mode, uint8_t dt)
 {
 	if ((mode != vfoSweepHeard) || (dt != vfoSweepHeardDt))
@@ -6337,6 +6423,9 @@ void uiVFOModeSweepHeardSet(uint8_t mode, uint8_t dt)
 	}
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
 uint8_t uiVFOModeSweepHeard(uint8_t *dt)
 {
 	*dt = vfoSweepHeardDt;

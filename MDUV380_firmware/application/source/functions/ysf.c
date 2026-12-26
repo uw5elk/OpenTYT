@@ -255,6 +255,25 @@ bool ysfIsCurrent(void)
 	return ysfChannelIs(currentChannelData);
 }
 
+/* Спектр, автовизначення мод (2026-12-26): поки спектр слухає сигнал, модем YSF працює на прийом незалежно від VFO -- щоб розпізнати моду. */
+static bool s_detect;
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+void ysfDetectSet(bool on)
+{
+	s_detect = on;
+}
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+bool ysfDetectOn(void)
+{
+	return s_detect;
+}
+
 const ysfCall_t *ysfRxCall(void)
 {
 	return &s_call;

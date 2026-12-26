@@ -217,6 +217,9 @@ typedef struct
 	uint32_t anyFrameMs;         /* остання синхронізація YSF (будь-який DG-ID, будь-які дані) */
 	uint32_t ficOkMs;            /* останній кадр YSF з цілим FICH (CRC): справжній C4FM, а не випадковий збіг синхронізації в голосі FM */
 	uint8_t  fm;                 /* AMS: 0 -- тиша, 1 -- несуча є, звук набирається без динаміка, 2 -- грає FM */
+	uint8_t  detect;             /* спектр: лише розпізнавання моди (ysfDetectOn) -- без передачі, Parrot, GM, WIRES-X; DG-ID усі; AMS увімк. */
+	uint16_t dmrSeen;            /* скільки sync DMR демодулятор уже знайшов (у режимі розпізнавання) */
+	uint32_t dmrMs;              /* коли знайдено останній */
 	uint8_t  fmHalves;           /* половин копії від початку несучої (стан 1) / без несучої поспіль (стан 2) */
 #endif
 	uint8_t  fifoOn;             /* звук іде у FIFO «prompt tone» HR-C6000 */
@@ -929,6 +932,7 @@ static YSF_FAR void callEnd(void)
 #define AMS_MISS        8u          /* половин без несучої до закриття (~256 мс): шумодав за шумом блимає на гучному голосі FM -- з 2 (64 мс) звук рвався, lvl5 */
 #define AMS_NO_SYNC_MS  400u        /* стільки після останнього sync YSF -- ще не FM */
 #define AMS_GAIN        0.375f      /* x g3e: копія ~ 1/g3e; 1 кГц на повній девіації -> ~ 12000 */
+#define DET_DMR_MS      1500u       /* спектр: стільки після останнього sync DMR моду ще вважаємо DMR */
 
 static YSF_FAR void amsDrop(void)
 {
@@ -982,8 +986,9 @@ static YSF_FAR void amsHalf(void)
 	 * Тож у стані 2 FM зупиняє лише кадр з цілим FICH; на відкриття (стани 0, 1) -- як було, будь-яка синхронізація: слабкий C4FM не грати як FM. */
 	const uint32_t syncMs = ((s.fm == 2u) ? s.ficOkMs : s.anyFrameMs);
 
-	if (ysfChannelAms(currentChannelData) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
-			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
+	if ((ysfChannelAms(currentChannelData) || s.detect) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
+			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false) &&
+			((s.detect == 0u) || (s.dmrSeen < 2u) || ((nowMs() - s.dmrMs) > DET_DMR_MS)))   /* спектр: DMR -- не грати як FM */
 	{
 		want = trxCarrierDetected(RADIO_DEVICE_PRIMARY);
 	}
@@ -1688,6 +1693,12 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	}
 #endif
 	dgRx = ysfChannelDgRx(currentChannelData);
+#if defined(YSF_AMS_ENABLED)
+	if (s.detect)
+	{
+		dgRx = 0u;   /* спектр: будь-яка група */
+	}
+#endif
 	if ((dgRx != 0u) && (f.dgid != dgRx))
 	{
 		return;   /* DG-ID прийому не той: як у Yaesu, шумодав не відкривається */
@@ -1859,6 +1870,13 @@ static YSF_FAR void rxProcess(void)
 			ysfDemodPush(&rxw()->demod, &x[q], 64, onFrame, NULL);
 		}
 		s.toneIdx = (uint8_t)(ysfToneGet(&rxw()->demod.tone) + 1);
+#if defined(YSF_AMS_ENABLED)
+		if (s.detect && (rxw()->demod.dmrSyncs != s.dmrSeen))
+		{
+			s.dmrSeen = rxw()->demod.dmrSyncs;
+			s.dmrMs = nowMs();
+		}
+#endif
 		__DMB();
 		s.rtail = (uint8_t)(s.rtail + 1u);
 	}
@@ -1889,6 +1907,10 @@ static YSF_FAR void enterRx(void)
 	s.vwOn = 0;   /* codecInitInternalBuffers() вище вже повернув ambebuffer_decode декодеру AMBE */
 #endif
 	ysfDemodInit(&rxw()->demod);
+#if defined(YSF_AMS_ENABLED)
+	rxw()->demod.dmrScan = s.detect;   /* спектр: шукати й sync DMR */
+	s.dmrSeen = 0;
+#endif
 	if ((s.toneIdx != 0u) && (s.freqRx == currentRadioDevice->currentRxFrequency))
 	{
 		ysfToneSet(&rxw()->demod.tone, (int8_t)(s.toneIdx - 1u));
@@ -2578,7 +2600,10 @@ YSF_FAR bool ysfModemIsrRfTx(void)
 
 YSF_FAR bool ysfModemTaskTick(void)
 {
-	bool want = (ysfIsCurrent() && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL));
+	const bool det = ysfDetectOn();
+	/* розпізнавання в спектрі -- лише прийом: PTT -- звичайна передача VFO (модем звільняє чип) */
+	bool want = ((ysfIsCurrent() || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
+			((det == false) || (trxTransmissionEnabled == false)));
 
 	if (want == false)
 	{
@@ -2610,6 +2635,13 @@ YSF_FAR bool ysfModemTaskTick(void)
 		s.inYsf = 1;
 		s.mode = M_OFF;
 	}
+#if defined(YSF_AMS_ENABLED)
+	if (s.detect != (uint8_t)det)
+	{
+		s.detect = (uint8_t)det;
+		s.magic = 0;   /* розпізнавання ввімкнено / вимкнено: прийом з нуля (і Parrot не повторить почуте в спектрі) */
+	}
+#endif
 
 	/* Голосова підказка й «Переслухати» беруть кодек і буфери звуку собі (і перезапускають кодек), а звук іде DMR-шляхом:
 	 * прийом на цей час стоїть */
@@ -2649,6 +2681,12 @@ YSF_FAR bool ysfModemTaskTick(void)
 				break;
 			}
 			rxProcess();
+#if defined(YSF_AMS_ENABLED)
+			if (s.detect)
+			{
+				break;   /* спектр: лише слухати -- без маяка GM, WIRES-X і Parrot */
+			}
+#endif
 #if defined(YSF_GM_ENABLED)
 			gmTick();
 #endif
@@ -2785,6 +2823,31 @@ YSF_FAR void ysfModemLightTick(void)
 	}
 	hearPrev = hear;
 }
+
+#if defined(YSF_AMS_ENABLED)
+/* Спектр: що чути на сигналі -- YSF_DET_YSF (з dt виклику), YSF_DET_DMR (sync DMR двічі, останній -- недавно), YSF_DET_FM (AMS грає FM), 0 -- ще невідомо. */
+YSF_FAR uint8_t ysfModemDetect(uint8_t *dt)
+{
+	if ((s.inYsf == 0u) || (s.detect == 0u) || (s.magic != RX_MAGIC))
+	{
+		return YSF_DET_NONE;
+	}
+	if (ysfRxCall()->active)
+	{
+		*dt = ysfRxCall()->dt;
+		return YSF_DET_YSF;
+	}
+	if ((s.dmrSeen >= 2u) && ((nowMs() - s.dmrMs) <= DET_DMR_MS))
+	{
+		return YSF_DET_DMR;
+	}
+	if (s.fm == 2u)
+	{
+		return YSF_DET_FM;
+	}
+	return YSF_DET_NONE;
+}
+#endif
 
 bool ysfModemRxBusy(void)
 {

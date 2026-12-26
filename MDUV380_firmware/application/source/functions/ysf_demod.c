@@ -172,6 +172,58 @@ static YSF_FAR void takeSymbol(ysfDemod_t *d, float y, ysfDemodFrameCb_t cb, voi
 	}
 }
 
+/* Sync DMR (ETSI TS 102 361-1, 9.1.1): BS, MS, прямий режим TS1, TS2 -- лише рівні +-3, тож знак символу. Голос і дані -- той самий
+ * візерунок з оберненим знаком (XOR 0xAAAA...): кореляція за модулем ловить обидва. */
+#define DMR_SYNC_SYMS  24
+#define DMR_SYNC_TH    0.85f
+static const int8_t DMR_SYNC[4][DMR_SYNC_SYMS] = {
+	{ 1, -1, 1, 1, 1, 1, -1, -1, -1, 1, 1, -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, -1, 1, -1 },     /* BS  0x755FD7DF75F7 */
+	{ 1, -1, -1, -1, 1, -1, -1, 1, 1, 1, -1, 1, -1, 1, 1, 1, 1, -1, -1, 1, -1, -1, -1, 1 },     /* MS  0x7F7D5DD57DFD */
+	{ 1, 1, -1, 1, 1, 1, 1, -1, 1, -1, -1, -1, 1, -1, 1, -1, 1, 1, 1, -1, -1, -1, -1, -1 },     /* TS1 0x5D577F7757FF */
+	{ 1, -1, -1, 1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, 1, 1, 1, 1, -1, 1, 1, 1, -1, -1 }      /* TS2 0x7DFFD5F55D5F */
+};
+
+static YSF_FAR void dmrCheck(ysfDemod_t *d, uint32_t n)
+{
+	float v[DMR_SYNC_SYMS];
+	float e = 0.0f, best = 0.0f;
+	uint32_t s0;
+
+	if ((n < (uint32_t)((DMR_SYNC_SYMS - 1) * SPS)) || ((d->dmrSyncs != 0u) && ((n - d->dmrLastN) < (uint32_t)(DMR_SYNC_SYMS * SPS))))
+	{
+		return;   /* мало відліків або щойно знайдений sync -- той самий */
+	}
+	s0 = n - (uint32_t)((DMR_SYNC_SYMS - 1) * SPS);
+	for (int k = 0; k < DMR_SYNC_SYMS; k++)
+	{
+		v[k] = yAt(d, s0 + (uint32_t)(k * SPS));
+		e += v[k] * v[k];
+	}
+	if (e <= 1e-6f)
+	{
+		return;
+	}
+	for (int p = 0; p < 4; p++)
+	{
+		float c = 0.0f;
+
+		for (int k = 0; k < DMR_SYNC_SYMS; k++)
+		{
+			c += (DMR_SYNC[p][k] > 0) ? v[k] : -v[k];
+		}
+		c = fabsf(c);
+		if (c > best)
+		{
+			best = c;
+		}
+	}
+	if ((best / sqrtf(e * (float)DMR_SYNC_SYMS)) >= DMR_SYNC_TH)
+	{
+		d->dmrSyncs++;
+		d->dmrLastN = n;
+	}
+}
+
 /* Один відлік 24 кГц. */
 static YSF_FAR void step24(ysfDemod_t *d, float y, ysfDemodFrameCb_t cb, void *ctx)
 {
@@ -185,6 +237,10 @@ static YSF_FAR void step24(ysfDemod_t *d, float y, ysfDemodFrameCb_t cb, void *c
 			takeSymbol(d, y, cb, ctx);
 		}
 		return;
+	}
+	if (d->dmrScan)
+	{
+		dmrCheck(d, n);
 	}
 	if (n < (uint32_t)((SYNC_SYMS - 1) * SPS))
 	{

@@ -34,6 +34,7 @@ FILTER="${1:-}"
 declare -A SRCS=(
 	[test_numparse]="$APP/source/functions/numparse.c"
 	[test_ysf_frame]="$APP/source/functions/ysf_frame.c"   # YSF етап 0: кодер кадрів DN проти перевірених еталонів
+	[test_ysf_dmrdetect]="$APP/source/functions/ysf_demod.c $APP/source/functions/ysf_tone.c -lm"   # спектр: пошук sync DMR у демодуляторі C4FM
 	[test_ysf_rx]="$APP/source/functions/ysf_frame.c $APP/source/functions/ysf_demod.c $APP/source/functions/ysf_tone.c -lm"   # YSF етап 1: декодер, AMBE, петля модулятор -> демодулятор
 	[test_ysf_wiresx]="$APP/source/functions/ysf_wiresx.c $APP/source/functions/ysf_frame.c $APP/source/functions/ysf_pos.c"
 	[test_wiresx_rooms]="$APP/source/functions/wiresx_rooms.c"   # WIRES-X: обрані й останні кімнати
