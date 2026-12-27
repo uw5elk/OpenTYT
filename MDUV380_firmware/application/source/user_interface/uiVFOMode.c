@@ -298,7 +298,6 @@ static uint32_t      vfoSweepDetectStartMs = 0;
 static uint16_t      vfoSweepToneHz10 = 0;               // тон CTCSS сигналу FM (з розпізнавання), Гц x 10
 static uint8_t       vfoSweepCfgFilter = 0;              // які моди слухати: 0 -- усі, SWEEP_HEARD_FM / _DMR / _YSF -- лише її (блок 20, байт 3)
 static uint8_t       vfoSweepSetFilter = 0;
-#define VFO_SWEEP_DMR_RSSI_MS 600U                               // спектр слухає DMR з підхопленим CC: рівень -- раз на 600 мс (10 кадрів)
 #define VFO_SWEEP_FILTER_DET_OFF 4U                              // «Моди: Вимк» -- без автовизначення (прослуховування FM, як до wx10)
 #if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
 /* Діагностика спектра (2026-12-27, пробна збірка): два службові рядки на місці частоти VFO. */
@@ -7376,18 +7375,11 @@ static void sweepScanStep(void)
 		{
 			ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME);
 #if defined(YSF_AMS_ENABLED)
-			/* wx13 на рації: у DMR звук іноді спотворювався. Читання рівня (I2C у критичній секції) кожні 25 мс заважає прийому DMR.
-			 * wx13b (без читання під час виклику): DMR не декодувався зовсім -- пошуку CC потрібен свіжий запас сигнал/шум
-			 * (trxGetSNRMargindBm). Тож поки CC не підхоплено -- як раніше, після -- раз на VFO_SWEEP_DMR_RSSI_MS. */
-			static uint32_t dmrRssiMs = 0;
-			const bool dmrLocked = (vfoSweepListenDmr && (slotState != DMR_STATE_IDLE) && (HRC6000LockedColourCode() >= 0));
-
-			if ((dmrLocked == false) || ((ticksGetMillis() - dmrRssiMs) >= VFO_SWEEP_DMR_RSSI_MS))
+			/* wx13 на рації: у DMR звук іноді спотворювався. Стоковий прийом DMR читає рівень лише зрідка й посередині таймслота
+			 * (applicationMain.c, readDMRRSSITimer), а тут читали кожні 25 мс. Поки йде виклик DMR, рівень не потрібен (тримає сам DMR). */
+			if ((vfoSweepListenDmr == false) || (slotState == DMR_STATE_IDLE))
 #endif
 			{
-#if defined(YSF_AMS_ENABLED)
-				dmrRssiMs = ticksGetMillis();
-#endif
 #if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
 				radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
 #else
