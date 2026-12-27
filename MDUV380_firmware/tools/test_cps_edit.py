@@ -563,7 +563,7 @@ def test_gui():
         c.commit("Rx Frequency")
         _spin(app)
         check(app.doc.modified and te.channel_values(app.doc.image, 2, cc.system_decimal_point())["Rx Frequency"].replace(",", ".") == "433.50000", "поле застосовано до документа одразу")
-        c.fields["Channel Type"]["var"].set("Цифровий")
+        c.fields["Channel Type"]["var"].set("DMR")
         c.commit("Channel Type")
         _spin(app)
         check(c._digital and str(c.fields["Colour Code"]["widget"].cget("state")) != "disabled" and str(c.fields["Bandwidth (kHz)"]["widget"].cget("state")) == "disabled",

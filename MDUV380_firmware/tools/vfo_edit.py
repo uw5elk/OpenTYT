@@ -134,5 +134,5 @@ def vfo_init(img, n, dp, digital=False):
     res.image = out
     if bytes(rec) != vfo_rec(img, n):
         out.set_ee(vfo_addr(n), bytes(rec))
-        res.changed.append((SECTION, "%s: заповнено типовими значеннями (%s, 145,5 МГц)" % (VFO_NAMES[n], "цифровий" if digital else "аналоговий")))
+        res.changed.append((SECTION, "%s: заповнено типовими значеннями (%s, 145,5 МГц)" % (VFO_NAMES[n], "DMR" if digital else "FM")))
     return res

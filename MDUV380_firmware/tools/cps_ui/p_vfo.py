@@ -14,7 +14,7 @@ import vfo_edit as ve
 from .p_channels import CTCSS, KIND_TYPE, NONE_LABEL, TYPE_LABELS
 from .panel import HINT_NO_DOC, Panel
 
-LABELS = {"Channel Type": "Тип", "Rx Frequency": "RX, МГц", "Tx Frequency": "TX, МГц", "Bandwidth (kHz)": "Смуга, кГц (аналог)",
+LABELS = {"Channel Type": "Тип", "Rx Frequency": "RX, МГц", "Tx Frequency": "TX, МГц", "Bandwidth (kHz)": "Смуга, кГц (FM)",
           "RX Tone": "Тон RX (None / CTCSS / DCS)", "TX Tone": "Тон TX (None / CTCSS / DCS)", "Squelch": "Шумодав",
           "Colour Code": "Колір-код (0..15)", "Timeslot": "Таймслот", "Contact": "Контакт", "TG List": "Список прийому", "Power": "Потужність",
           "DG-ID TX": "YSF: DG-ID TX (0..99)", "DG-ID RX": "YSF: DG-ID RX (0 -- усі)", "YSF Voice": "YSF: голос передачі",
@@ -52,7 +52,7 @@ class VfoPanel(Panel):
             ttk.Radiobutton(sel, text=name, value=n, variable=self.which, command=self._on_switch).pack(side="left", padx=(0, 12))
         self.state_label = ttk.Label(self.body, text="", wraplength=560, justify="left")
         self.state_label.pack(anchor="w", pady=(0, 4))
-        self.init_button = ttk.Button(self.body, text="Заповнити типовими значеннями (аналоговий, 145,5 МГц)", command=self._on_init)
+        self.init_button = ttk.Button(self.body, text="Заповнити типовими значеннями (FM, 145,5 МГц)", command=self._on_init)
         box = ttk.LabelFrame(self.body, text="Поля VFO")
         box.pack(fill="x", pady=4)
         self.box = box

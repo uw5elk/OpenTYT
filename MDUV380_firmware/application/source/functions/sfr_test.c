@@ -13,6 +13,7 @@
 #include "hardware/radioHardwareInterface.h"
 #include "functions/settings.h"
 #include "functions/codeplug.h"
+#include "functions/dual_channel.h"
 #include "user_interface/uiGlobals.h"
 #if defined(ENABLE_AES) && defined(ENABLE_DMR_DATA)
 #include "functions/dmr_rctl_cfg.h"
@@ -131,10 +132,16 @@ SFR_TEST_FAR bool sfrUserMode(void)
 // симплексний канал (DMO, RX = TX), не в Hotspot і не під час сканування.
 SFR_TEST_FAR bool sfrUserRepeatAllowed(void)
 {
-	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (settingsUsbMode == USB_MODE_HOTSPOT) || uiDataGlobal.Scan.active)
+	if ((trxGetMode() != RADIO_MODE_DIGITAL) || (settingsUsbMode == USB_MODE_HOTSPOT) || uiDataGlobal.Scan.active || uiDataGlobal.Scan.toneActive)
 	{
 		return false;
 	}
+#if defined(DUAL_CHANNEL_ENABLED)
+	if (dcIsEnabled())
+	{
+		return false;   // «Подвійний прийом» перемикає канали -- повтор ключував би то один, то інший (як у Parrot і «Тон-відгуку»)
+	}
+#endif
 #if defined(YSF_ENABLED)
 	if (ysfIsCurrent())
 	{

@@ -31,7 +31,7 @@
 #define APRSRX_TITLE          "APRS станції"
 #define APRSRX_EMPTY          "Станцій ще нема"
 #define APRSRX_OFF_NOT_APRS   "Не канал APRS"
-#define APRSRX_OFF_NOT_FM     "Лише аналог FM"
+#define APRSRX_OFF_NOT_FM     "Лише FM"
 #define APRSRX_OFF_TX         "Передача"
 #define APRSRX_OFF_SCAN       "Сканування"
 #define APRSRX_OFF_PROMPT     "Голос. підказка"

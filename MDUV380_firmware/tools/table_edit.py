@@ -659,7 +659,7 @@ def channel_set_aes_slot(img, number, slot):
     if rec is None:
         raise TableEditError(["канал №%s не знайдено в документі" % number])
     if rec[cc.O_MODE] == 0:
-        raise TableEditError(["ключ AES задається лише для цифрового каналу"])
+        raise TableEditError(["ключ AES задається лише для каналу DMR"])
     before = aes_slot(rec)
     new_rec = aes_slot_set(rec, slot)
     out = cc.Image(img.eeprom, img.flash, img.base)

@@ -44,7 +44,7 @@
 #define ROAM_MSG_REMOVED      "Прибрано\nзі списку"
 #define ROAM_MSG_MOVED        "Перенесено\nу список"
 #define ROAM_MSG_ALREADY      "Уже в цьому\nсписку"
-#define ROAM_MSG_UNSUITABLE   "Канал не придатний:\nлише цифровий\nретранслятор"
+#define ROAM_MSG_UNSUITABLE   "Канал не придатний:\nлише DMR\nретранслятор"
 #define ROAM_MSG_NOT_CHANNEL  "Роумінг лише\nна каналах (не VFO)"
 #define ROAM_MSG_READONLY     "Канали захищені\nвід запису"
 #define ROAM_MSG_SAVE_ERR     "Помилка запису"

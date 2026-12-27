@@ -431,7 +431,7 @@ def test_gui():
         vp._on_apply()
         _spin(app)
         check(ve.vfo_values(app.doc.image, 0, vp.dp)["Rx Frequency"].startswith("433"), "VFO: у документі 433,5")
-        vp.vars["Channel Type"].set("Цифровий")
+        vp.vars["Channel Type"].set("DMR")
         vp._on_type()
         _spin(app)
         check(ve.vfo_values(app.doc.image, 0, vp.dp)["Channel Type"] == "Digital" and str(vp.widgets["Colour Code"].cget("state")) != "disabled", "VFO: тип «Цифровий» -- відкрились цифрові поля")

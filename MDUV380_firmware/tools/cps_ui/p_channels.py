@@ -22,9 +22,9 @@ CTCSS = ("67.0 69.3 71.9 74.4 77.0 79.7 82.5 85.4 88.5 91.5 94.8 97.4 100.0 103.
 # (група, [(колонка CSV, підпис, тип поля)]). Типи: name, type, number, entry, bw, tone, sql, spin, ts, ref:<вид>, ta, power, tot, check, roamlist, aes (лише редактор; у CSV колонки нема)
 GROUPS = [
     ("Основне", [("Channel Name", "Назва", "name"), ("Channel Type", "Тип", "type"), ("Channel Number", "Номер", "number")]),
-    ("Частоти", [("Rx Frequency", "RX, МГц", "entry"), ("Tx Frequency", "TX, МГц", "entry"), ("Bandwidth (kHz)", "Смуга, кГц (аналог)", "bw")]),
+    ("Частоти", [("Rx Frequency", "RX, МГц", "entry"), ("Tx Frequency", "TX, МГц", "entry"), ("Bandwidth (kHz)", "Смуга, кГц (FM)", "bw")]),
     ("Тони і шумодав", [("RX Tone", "Тон RX (None / CTCSS / DCS)", "tone"), ("TX Tone", "Тон TX (None / CTCSS / DCS)", "tone"),
-                        ("Squelch", "Шумодав (аналог)", "sql")]),
+                        ("Squelch", "Шумодав (FM)", "sql")]),
     ("DMR", [("Colour Code", "Колір-код (0..15)", "spin"), ("Timeslot", "Таймслот", "ts"), ("Contact", "Контакт", "ref:contact"),
                  ("TG List", "Список прийому", "ref:group"), ("DMR ID", "DMR ID (None -- загальний)", "entry"),
                  ("TS1_TA_Tx", "TA на таймслоті 1", "ta"), ("TS2_TA_Tx ID", "TA на таймслоті 2", "ta"),
@@ -41,9 +41,9 @@ GROUPS = [
     # лишились, а байти запису форма не чіпає: імпорт переписує лише змінені поля.
     ("APRS", [("APRS", "Конфіг APRS", "ref:aprs")]),
 ]
-TYPE_LABELS = {"Analogue": "Аналоговий", "Digital": "Цифровий", "YSF": "YSF"}
+TYPE_LABELS = {"Analogue": "FM", "Digital": "DMR", "YSF": "YSF"}   # його прохання 2026-12-27: моди -- FM / DMR / YSF, не «Аналоговий / Цифровий»
 KIND_TYPE = {"A": "Analogue", "D": "Digital", "Y": "YSF"}
-KIND_SHORT = {"A": "А", "D": "Ц", "Y": "Y"}
+KIND_SHORT = {"A": "FM", "D": "DMR", "Y": "YSF"}   # стовпець «Тип» у списку: назви мод, а не «А / Ц»
 YSF_VOICE_LABELS = {"DN": "DN (стандартний)", "VW": "VW (повна швидкість)"}
 NONE_LABEL = "Немає (None)"
 
