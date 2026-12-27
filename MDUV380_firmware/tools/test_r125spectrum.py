@@ -80,7 +80,7 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
         "static void vfoSweepRefineDone(void)", "static void vfoSweepRefineBeginUp(void)", "static void vfoSweepRefineBeginDown(void)",
         "static void vfoSweepRefineStart(void)", "static bool vfoSweepRefineStep(uint8_t level)",
-        "static bool vfoSweepDetect(uint8_t level)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepListenTick(uint8_t level)",
+        "static bool vfoSweepDetect(uint8_t level)", "static void vfoSweepListenFm(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepListenTick(uint8_t level)",
         "static void vfoSweepDrawListenTime(bool clear)", "static void vfoSweepStopListening(void)",
         "static uint8_t vfoSweepSpanIdx(void)", "static uint32_t vfoSweepSpanOf(uint8_t idx)",
         "static void vfoSweepWidthFmt(char *b, int n, uint32_t span, bool shortUnits)", "static void vfoSweepSpanApply(uint8_t idx)",

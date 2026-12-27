@@ -60,7 +60,7 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static uint32_t vfoSweepFreqForSample(int16_t index)", "static uint8_t vfoSweepNoiseOf(int count)", "static void vfoSweepUpdateAutoScale(int count)",
         "static uint32_t vfoSweepMeasureStep(void)", "static bool vfoSweepNear(uint32_t entry, uint32_t f)", "static bool vfoSweepIsBlocked(uint32_t f)",
         "static bool vfoSweepIsSkipped(uint32_t f)", "static uint32_t vfoSweepSignalEntry(uint32_t centre)", "static void vfoSweepBlockAdd(uint32_t f)",
-        "static void vfoSweepBlockClear(void)", "static void vfoSweepTune(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)",
+        "static void vfoSweepBlockClear(void)", "static void vfoSweepTune(uint32_t f)", "static void vfoSweepListenFm(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)",
         "static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)", "static bool vfoSweepRefineKOk(int k)", "static void vfoSweepRefineTuneK(int k)",
         "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
         "static void vfoSweepRefineDone(void)", "static void vfoSweepRefineBeginUp(void)", "static void vfoSweepRefineBeginDown(void)",

@@ -291,7 +291,7 @@ sl = func(VFO, "static void vfoSweepStopListening(void)")
 check("vfoSweepDrawSmeter(true, true);" in sl, "Ф4: кінець прослуховування гасить S-рядок")
 lt = func(VFO, "static void vfoSweepListenTick(uint8_t level)")
 check(lt.split("{", 1)[1].lstrip().startswith("vfoSweepSmeterTick();"), "Ф4: тік прослуховування першим викликає vfoSweepSmeterTick")
-st = func(VFO, "static void vfoSweepStartListening(uint32_t f)")
+st = func(VFO, "static void vfoSweepStartListening(uint32_t f)") + func(VFO, "static void vfoSweepListenFm(uint32_t f)")   # FM-прослуховування -- окремою функцією (2026-12-27)
 check("vfoSweepSmCode = VFO_SWEEP_SM_NONE;" in st and "vfoSweepSmNextMs = ticksGetMillis();" in st,
       "Ф4: початок прослуховування скидає S-метр і показує з першого тіку")
 init_i = VFO.index("vfoSweepNoiseColSum = 0;\n\tvfoSweepListenShownS = VFO_SWEEP_SHOWN_NONE;")

@@ -121,6 +121,8 @@ static void qgDrawIcon(int x, int y, uint8_t i)
 #define QG_RGB_NA_ICON 0x9098A0U   /* значок і цифра на сірій плитці -- приглушені */
 #define QG_RGB_NA_TEXT 0xFFC040U   /* причина на сірій плитці -- жовта, найпомітніше на плитці */
 #define QG_RGB_HINT    0x7A8590U   /* «0 Інші» */
+#define QG_RGB_DGTX    0xC80000U   /* YSF: плитка 2 DG-ID TX -- червона, плитка 3 DG-ID RX -- зелена (його прохання 2026-12-27) */
+#define QG_RGB_DGRX    0x007A1CU
 
 /* Колір плитки за місцем (1..9). Дисплей рації сильно висвітлює середні тони (фото власника: 0x1D4ED8 виглядав блакитним), тому -- чисті
  * насичені кольори: другорядні складові 0, головна не вище ~0xC0. На рації вони світлішають до яскравих, а білий текст лишається контрастним. */
@@ -804,7 +806,11 @@ static void qgDrawTile(int t)
 
 	displayThemeResetToDefault();
 	displayGetForegroundAndBackgroundColours(&fg, &bg);
+#if defined(QG_MODE_TILE)
+	tile = displayConvertRGB888ToNative(dim ? QG_RGB_NA : ((icon == QG_ICON_DGTX) ? QG_RGB_DGTX : ((icon == QG_ICON_DGRX) ? QG_RGB_DGRX : QG_TILE_RGB[t])));
+#else
 	tile = displayConvertRGB888ToNative(dim ? QG_RGB_NA : QG_TILE_RGB[t]);
+#endif
 
 	if (t == qgSel)
 	{

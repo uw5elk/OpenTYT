@@ -92,7 +92,7 @@ COMMON_SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSu
                "static bool vfoSweepIsBlocked(uint32_t f)", "static bool vfoSweepIsSkipped(uint32_t f)",
                "static uint32_t vfoSweepSignalEntry(uint32_t centre)", "static void vfoSweepBlockAdd(uint32_t f)", "static void vfoSweepBlockClear(void)",
                "static bool vfoSweepRangeValid(uint32_t lo, uint32_t hi)", "static void vfoSweepRangeSetup(void)",
-               "static void vfoSweepTune(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepStopListening(void)"]
+               "static void vfoSweepTune(uint32_t f)", "static void vfoSweepListenFm(uint32_t f)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepStopListening(void)"]
 NEW_SIGS = ["static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)", "static bool vfoSweepRefineKOk(int k)", "static void vfoSweepRefineTuneK(int k)",
             "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
             "static void vfoSweepRefineDone(void)", "static void vfoSweepRefineBeginUp(void)", "static void vfoSweepRefineBeginDown(void)",
@@ -359,7 +359,7 @@ if HAVE_GCC:
         old = subprocess.run(["git", "-C", FW, "show", BASE + ":MDUV380_firmware/application/source/user_interface/uiVFOMode.c"],
                              capture_output=True).stdout.decode("utf-8")
         oldsrc = H1 % {"DEFS": defs_of(old), "TABLE": TABLE, "STEPT": STEPT, "R125": r125block(old),
-                       "FUNCS": "\n".join(func(old, s) for s in COMMON_SIGS + OLD_SIGS)}
+                       "FUNCS": "\n".join(func(old, s) for s in COMMON_SIGS + OLD_SIGS if (s + "\n{") in old)}   # vfoSweepListenFm -- новіша за базу
         oldsrc = oldsrc.replace("(unsigned)(vfoSweepSignalEntry(vfoSweepListenFreq) & VFO_SWEEP_ENTRY_FREQ_MASK)", "0U")
         stdin = "".join("run 1 %d %d 0 64 %d 85 0\n" % (RANGE_LO + d, RANGE_HI, FS) for d in (0, 250, 500, 750, 1000)).encode()
         o, e = gcc_run(oldsrc, stdin)
@@ -642,7 +642,7 @@ check(rd_.index("vfoSweepStartListening(centre);") < rd_.index("vfoSweepMarkList
       "Г4: після початку прослуховування -- маркер над сигналом (рівень -- максимум доміру)")
 ad = func(VFO, "void uiVFOModeSweepAdoptListenFreq(void)")
 check("currentChannelData->rxFreq = vfoSweepListenFreq;" in ad, "Ф4: PTT -> VFO бере vfoSweepListenFreq (= округлена частота)")
-st = func(VFO, "static void vfoSweepStartListening(uint32_t f)")
+st = func(VFO, "static void vfoSweepStartListening(uint32_t f)") + func(VFO, "static void vfoSweepListenFm(uint32_t f)")   # FM-прослуховування -- окремою функцією (2026-12-27)
 check("vfoSweepListenFreq = f;" in st and "vfoSweepLastFoundFreq = f;" in st, "Ф4: показ «>…» і PTT -- від частоти, з якою почали слухати (округленої)")
 
 # ======================================================================================== статика / RAM
