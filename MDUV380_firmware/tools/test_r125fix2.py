@@ -467,7 +467,15 @@ static const uint16_t VFO_SWEEP_TAIL_MS[] = { 500, 800, 1000, 2000, 3000, 5000 }
 static const uint8_t  VFO_SWEEP_MAX_S[]   = { 0, 5, 10, 15, 30, 60 };
 %(SETDEFS)s
 static struct { struct { char digits[FREQ_ENTER_DIGITS_MAX]; int index; } FreqEnter; } uiDataGlobal;
-static uint8_t vfoSweepSetSel = 0, vfoSweepSetTyped = 0, vfoSweepSetTail = 1, vfoSweepSetMax = 0; static bool vfoSweepSetRange = false;
+static uint8_t vfoSweepSetSel = 0, vfoSweepSetTyped = 0, vfoSweepSetTail = 1, vfoSweepSetMax = 0; static bool vfoSweepSetRange = true;   /* цифри меж -- лише у «Від-До» (2026-12-27) */
+static uint8_t vfoSweepSetSpan = 6;
+#define VFO_SWEEP_SPAN_WIDE 7
+#ifndef SAFE_MAX
+#define SAFE_MAX(a, b) ({ typeof (a) _a = (a); typeof (b) _b = (b); _a > _b ? _a : _b; })
+#endif
+#ifndef SAFE_MIN
+#define SAFE_MIN(a, b) ({ typeof (a) _a = (a); typeof (b) _b = (b); _a < _b ? _a : _b; })
+#endif
 static uint32_t vfoSweepSetLo = 14400000U, vfoSweepSetHi = 14600000U;
 static int melody = 0, closed = 0, applied = 0, draws = 0; enum { MELODY_ACK_BEEP = 1, MELODY_ERROR_BEEP = 2 };
 static void soundSetMelody(int m) { melody = m; }
@@ -496,7 +504,10 @@ int main(void)
 	  printf(" other=%%d", (a == vfoSweepSetLo) && (b == vfoSweepSetHi) && (t == vfoSweepSetTail) && (vfoSweepSetSel == 3) && (closed == 0)); }
 	vfoSweepSetSel = 0; { bool r = vfoSweepSetRange; typeStr("1"); printf(" mode=%%d", (r == vfoSweepSetRange) && (closed == 0)); }
 	vfoSweepSetSel = 1; typeStr("500000"); printf(" oob=%%u err=%%d", vfoSweepSetLo, melody == MELODY_ERROR_BEEP);
-	vfoSweepSetSel = 1; typeStr("0"); printf(" zero=%%u\n", vfoSweepSetTyped);
+	vfoSweepSetSel = 1; typeStr("0"); printf(" zero=%%u", vfoSweepSetTyped);
+	/* «Центр»: рядок 1 -- ширина, цифри не діють; ▼ з нього минає рядок центру (лише показ) */
+	vfoSweepSetRange = false; vfoSweepSetSel = 1; { uint32_t a = vfoSweepSetLo; typeStr("145000"); printf(" centre=%%d", (a == vfoSweepSetLo) && (vfoSweepSetTyped == 0)); }
+	key(KEY_FRONT_DOWN); printf(" skip=%%u", vfoSweepSetSel); key(KEY_FRONT_UP); printf(",%%u\n", vfoSweepSetSel);
 	return 0;
 }
 '''
@@ -507,7 +518,7 @@ def h3_run(funcs):
     return gcc_run(src)
 
 
-H3WANT = "from=15300000 to=16050000 sel=2 other=1 mode=1 oob=15300000 err=1 zero=0"
+H3WANT = "from=15300000 to=16050000 sel=2 other=1 mode=1 oob=15300000 err=1 zero=0 centre=1 skip=3,1"
 if HAVE_GCC:
     F3 = {s: func(VFO, s) for s in SET_SIGS}
     o, e = h3_run(F3)
@@ -517,8 +528,9 @@ if HAVE_GCC:
     o, e = h3_run(m)
     check(o is not None and o.strip() != H3WANT and "from=14400000" in o, "мутант «menuGetKeypadKeyValue на KEY_MOD_UP» (вада R125) НЕ піймано: %r %s" % (o, e[:200]))
     m = dict(F3)
-    m[SET_SIGS[2]] = m[SET_SIGS[2]].replace("if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && (keyval < 10) &&",
+    m[SET_SIGS[2]] = m[SET_SIGS[2]].replace("if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && vfoSweepSetRange && (keyval < 10) &&",
                                             "if ((keyval < 10) &&")
+    assert m[SET_SIGS[2]] != F3[SET_SIGS[2]], "мутант «цифри діють на всіх пунктах»: фрагмент не знайдено"
     o, e = h3_run(m)
     check(o is not None and o.strip() != H3WANT, "мутант «цифри діють на всіх пунктах» НЕ піймано")
 kc = rd(os.path.join(SRC, "io", "keyboard.c"))
