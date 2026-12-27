@@ -51,6 +51,7 @@ MODEM = rd(os.path.join(SRC, "functions", "ysf_modem.c"))
 SIGS = ["static bool vfoSweepListenStopDetect(void)", "static void vfoSweepListenDmrStart(void)", "static uint8_t vfoSweepHeardTick(void)"]
 F = {s: func(VFO, s) for s in SIGS}
 DET_MS = re.search(r"#define VFO_SWEEP_DETECT_MS\s+(\d+)U", VFO).group(1)
+TRIAL_MS = re.search(r"#define VFO_SWEEP_DMR_TRIAL_MS\s+(\d+)U", VFO).group(1)
 
 HARNESS = r'''
 #include <stdio.h>
@@ -63,6 +64,7 @@ enum { DMR_STATE_IDLE = 0, DMR_STATE_RX_1 = 1 };
 #define DMR_MODE_AUTO 0
 #define CHANNEL_FLAG_BW_25K 1
 #define VFO_SWEEP_DETECT_MS %(DET)sU
+#define VFO_SWEEP_DMR_TRIAL_MS %(TRIAL)sU
 #define VFO_SWEEP_HT_NONE 0U
 #define VFO_SWEEP_HT_HOLD 1U
 #define VFO_SWEEP_HT_SKIP 2U
@@ -90,7 +92,8 @@ static int ccLocked = 1; static int HRC6000LockedColourCode(void) { return (ccLo
 static void trxSetFrequency(uint32_t rx, uint32_t tx, int m) { (void)rx; (void)tx; (void)m; retunes++; }
 static int slotState = DMR_STATE_IDLE;
 static struct { struct { uint32_t scanSweepCurrentFreq; } Scan; } uiDataGlobal;
-static bool vfoSweepListenDetect = false, vfoSweepListenWasFm = false, vfoSweepListenDmr = false;
+static bool vfoSweepListenDetect = false, vfoSweepListenWasFm = false, vfoSweepListenDmr = false, vfoSweepDmrTrial = false;
+static uint32_t vfoSweepDmrTrialMs = 0;
 static uint8_t vfoSweepListenPending = 0, vfoSweepCfgFilter = 0;
 static uint16_t vfoSweepToneHz10 = 0;
 static uint32_t vfoSweepDetectStartMs = 0, vfoSweepListenFreq = 14550000U;
@@ -106,9 +109,15 @@ int main(void)
 	start(true); tone = 885;
 	now = 1500; h = vfoSweepHeardTick(); printf("fm half ht=%%u det=%%d\n", h, detectOn);
 	now = 2000; h = vfoSweepHeardTick(); printf("fm end ht=%%u det=%%d pend=%%u heard=%%u mode=%%d fm=%%d tone=%%u\n", h, detectOn, vfoSweepListenPending, heard, mode, fmStarts, vfoSweepToneHz10);
-	now = 2025; h = vfoSweepHeardTick(); printf("fm held ht=%%u mode=%%d fm=%%d\n", h, mode, fmStarts);
-	holding = false; now = 2050; h = vfoSweepHeardTick(); printf("fm free ht=%%u mode=%%d fm=%%d pend=%%u\n", h, mode, fmStarts, vfoSweepListenPending);
-	now = 2075; h = vfoSweepHeardTick(); printf("fm after ht=%%u fm=%%d\n", h, fmStarts);
+	now = 2025; h = vfoSweepHeardTick(); printf("fm held ht=%%u mode=%%d fm=%%d dmr=%%d\n", h, mode, fmStarts, vfoSweepListenDmr);
+	holding = false; now = 2050; h = vfoSweepHeardTick(); printf("fm free ht=%%u mode=%%d fm=%%d pend=%%u dmr=%%d mon=%%d\n", h, mode, fmStarts, vfoSweepListenPending, vfoSweepListenDmr, hrcSweepMonitor);
+	now = 2800; h = vfoSweepHeardTick(); printf("fm trial ht=%%u fm=%%d heard=%%u\n", h, fmStarts, heard);
+	now = 2850; h = vfoSweepHeardTick(); printf("fm trial end ht=%%u mode=%%d fm=%%d heard=%%u dmr=%%d mon=%%d cc=%%d\n", h, mode, fmStarts, heard, vfoSweepListenDmr, hrcSweepMonitor, ccNow);
+	now = 2875; h = vfoSweepHeardTick(); printf("fm after ht=%%u fm=%%d\n", h, fmStarts);
+	/* wx13e: DMR, якого модем не впізнав, -- його приймає чип у спробі */
+	start(false); now = 2000; vfoSweepHeardTick(); holding = false; now = 2050; vfoSweepHeardTick();
+	slotState = DMR_STATE_RX_1; ccLocked = 0; now = 2300; h = vfoSweepHeardTick(); printf("trial dmr ht=%%u heard=%%u trial=%%d fm=%%d\n", h, heard, vfoSweepDmrTrial, fmStarts);
+	slotState = DMR_STATE_IDLE; now = 3500; h = vfoSweepHeardTick(); printf("trial dmr idle ht=%%u fm=%%d dmr=%%d\n", h, fmStarts, vfoSweepListenDmr); ccLocked = 1;
 	/* Д3: YSF */
 	start(true); modemSays = YSF_DET_YSF; call.active = true;
 	now = 1300; h = vfoSweepHeardTick(); now = 5000; h = vfoSweepHeardTick(); printf("ysf call ht=%%u det=%%d heard=%%u fm=%%d\n", h, detectOn, heard, fmStarts);
@@ -129,6 +138,8 @@ int main(void)
 	vfoSweepCfgFilter = SWEEP_HEARD_FM; start(true); modemSays = YSF_DET_YSF; call.active = true; now = 1100; h = vfoSweepHeardTick(); printf("filt fm ysf ht=%%u\n", h);
 	start(true); modemSays = YSF_DET_DMR; now = 1100; h = vfoSweepHeardTick(); printf("filt fm dmr ht=%%u\n", h);
 	vfoSweepCfgFilter = SWEEP_HEARD_DMR; start(true); now = 1500; h = vfoSweepHeardTick(); now = 2000; h = vfoSweepHeardTick(); printf("filt dmr fm ht=%%u det=%%d\n", h, detectOn);
+	holding = false; now = 2050; vfoSweepHeardTick(); now = 2850; h = vfoSweepHeardTick(); printf("filt dmr trial ht=%%u fm=%%d\n", h, fmStarts);
+	vfoSweepCfgFilter = SWEEP_HEARD_FM; start(true); now = 2000; h = vfoSweepHeardTick(); printf("filt fm none ht=%%u pend=%%u\n", h, vfoSweepListenPending);
 	vfoSweepCfgFilter = SWEEP_HEARD_YSF; start(true); modemSays = YSF_DET_YSF; call.active = true; now = 1100; h = vfoSweepHeardTick(); printf("filt ysf ysf ht=%%u\n", h);
 	vfoSweepCfgFilter = 0;
 	return 0;
@@ -137,10 +148,14 @@ int main(void)
 
 WANT = [
     "fm half ht=1 det=1",
-    "fm end ht=1 det=0 pend=1 heard=1 mode=2 fm=0 tone=885",
-    "fm held ht=1 mode=2 fm=0",
-    "fm free ht=1 mode=1 fm=1 pend=0",
+    "fm end ht=1 det=0 pend=2 heard=0 mode=2 fm=0 tone=885",
+    "fm held ht=1 mode=2 fm=0 dmr=0",
+    "fm free ht=1 mode=2 fm=0 pend=0 dmr=1 mon=1",
+    "fm trial ht=1 fm=0 heard=0",
+    "fm trial end ht=1 mode=1 fm=1 heard=1 dmr=0 mon=0 cc=7",
     "fm after ht=0 fm=1",
+    "trial dmr ht=1 heard=2 trial=0 fm=0",
+    "trial dmr idle ht=0 fm=0 dmr=1",
     "ysf call ht=1 det=1 heard=3 fm=0",
     "ysf end ht=0 det=1 heard=3 fm=0",
     "dmr seen ht=1 det=0 pend=2 heard=2",
@@ -153,13 +168,15 @@ WANT = [
     "stop again r=0",
     "filt fm ysf ht=2",
     "filt fm dmr ht=2",
-    "filt dmr fm ht=2 det=1",
+    "filt dmr fm ht=1 det=0",
+    "filt dmr trial ht=2 fm=0",
+    "filt fm none ht=1 pend=1",
     "filt ysf ysf ht=1",
 ]
 
 
 def run(funcs):
-    src = HARNESS % {"DET": DET_MS, "FUNCS": "\n".join(funcs[s] for s in SIGS)}
+    src = HARNESS % {"DET": DET_MS, "TRIAL": TRIAL_MS, "FUNCS": "\n".join(funcs[s] for s in SIGS)}
     with tempfile.TemporaryDirectory() as t:
         c = os.path.join(t, "h.c")
         with open(c, "w", encoding="utf-8") as f:
@@ -200,6 +217,8 @@ else:
     mutant("DMR: фільтри не відновлюються", SIGS[0], "hrcSweepMonitor = false;", ";")
     mutant("DMR: CC VFO не відновлюється", SIGS[0], "trxSetDMRColourCode(currentChannelData->txColor);", ";")
     mutant("фільтр мод не діє", SIGS[2], "if ((vfoSweepCfgFilter != 0U) && (vfoSweepCfgFilter != m))", "if (0)")
+    mutant("без спроби DMR на чипі", SIGS[2], "vfoSweepDmrTrial = ((m == SWEEP_HEARD_FM) && (vfoSweepCfgFilter != SWEEP_HEARD_FM));", "vfoSweepDmrTrial = false;")
+    mutant("спроба DMR не повертає фільтри", SIGS[2], "hrcSweepMonitor = false;", ";")
 
 # Д6: модем
 amsm = re.search(r"static YSF_FAR void amsHalf\(void\)\n\{(.*?)\n\}\n", MODEM, re.S)

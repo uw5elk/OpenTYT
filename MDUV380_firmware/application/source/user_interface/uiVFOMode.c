@@ -294,6 +294,8 @@ static bool          vfoSweepListenDetect = false;       // автовизнач
 static bool          vfoSweepListenWasFm = false;        // до прослуховування VFO був FM: повернути аналоговий режим
 static uint8_t       vfoSweepListenPending = 0;          // розпізнавання скінчилось: SWEEP_HEARD_FM / _DMR -- слухати так, коли модем звільнить чип
 static bool          vfoSweepListenDmr = false;          // слухаємо DMR (будь-який CC і TS, hrcSweepMonitor)
+static bool          vfoSweepDmrTrial = false;           // модем не побачив DMR: спроба DMR на самому чипі (wx13e: DMR визначився як FM)
+static uint32_t      vfoSweepDmrTrialMs = 0;
 static uint32_t      vfoSweepDetectStartMs = 0;
 static uint16_t      vfoSweepToneHz10 = 0;               // тон CTCSS сигналу FM (з розпізнавання), Гц x 10
 static uint8_t       vfoSweepCfgFilter = 0;              // які моди слухати: 0 -- усі, SWEEP_HEARD_FM / _DMR / _YSF -- лише її (блок 20, байт 3)
@@ -327,6 +329,7 @@ static uint32_t      vfoSweepInfoSig = 0;                // що зараз у �
 #define VFO_SWEEP_HT_SKIP 2U
 #define VFO_SWEEP_SAVED_MS 2500U
 #define VFO_SWEEP_DETECT_MS 1000U   // скільки модем YSF розпізнає моду; не YSF -- далі звичайний FM зі звуком (wx10: звуку не було)
+#define VFO_SWEEP_DMR_TRIAL_MS 800U   // спроба DMR на чипі: голос DMO -- sync раз на 360 мс, тож два шанси
 #endif
 static uint32_t      vfoSweepLastFoundFreq = 0;
 static uint32_t      vfoSweepBlocked[VFO_SWEEP_BLOCK_NUM];
@@ -4508,6 +4511,7 @@ static bool vfoSweepListenStopDetect(void)
 	 * інакше VFO FM лишався б у цифрі */
 	vfoSweepListenDetect = false;
 	vfoSweepListenPending = 0U;
+	vfoSweepDmrTrial = false;
 	ysfDetectSet(false);   /* модем звільнить чип на наступному тіку (на час спектра -- і на VFO YSF) */
 	if (vfoSweepListenDmr)
 	{
@@ -4576,15 +4580,23 @@ static uint8_t vfoSweepHeardTick(void)
 		}
 		/* DMR (одразу, як модем побачив sync) або за секунду нічого цифрового -- FM. Модем вимикається; FM чи DMR -- коли звільнить чип. */
 		m = ((h == SWEEP_HEARD_DMR) ? SWEEP_HEARD_DMR : SWEEP_HEARD_FM);
+		/* wx13e на рації: сигнал DMR ретранслятора модем не впізнав за секунду, і спектр слухав його як FM («торохтіння»). Тож «не YSF і не
+		 * DMR» -- ще не FM: спершу коротка спроба DMR на самому чипі HR-C6000 (той ловить sync DMR надійно); нема -- тоді FM. Лише FM у
+		 * фільтрі мод -- без спроби. */
+		vfoSweepDmrTrial = ((m == SWEEP_HEARD_FM) && (vfoSweepCfgFilter != SWEEP_HEARD_FM));
+		if (vfoSweepDmrTrial)
+		{
+			m = SWEEP_HEARD_DMR;
+		}
 		if ((vfoSweepCfgFilter != 0U) && (vfoSweepCfgFilter != m))
 		{
 			return VFO_SWEEP_HT_SKIP;
 		}
-		vfoSweepToneHz10 = ((m == SWEEP_HEARD_FM) ? ysfModemToneHz10() : 0U);   /* тон -- поки модем ще слухає */
+		vfoSweepToneHz10 = (((m == SWEEP_HEARD_FM) || vfoSweepDmrTrial) ? ysfModemToneHz10() : 0U);   /* тон -- поки модем ще слухає */
 		vfoSweepListenDetect = false;
 		ysfDetectSet(false);
 		vfoSweepListenPending = m;
-		uiVFOModeSweepHeardSet(m, 0);
+		uiVFOModeSweepHeardSet((vfoSweepDmrTrial ? SWEEP_HEARD_NONE : m), 0);
 		return VFO_SWEEP_HT_HOLD;
 	}
 	if (vfoSweepListenPending != 0U)
@@ -4598,6 +4610,7 @@ static uint8_t vfoSweepHeardTick(void)
 		if (m == SWEEP_HEARD_DMR)
 		{
 			vfoSweepListenDmrStart();
+			vfoSweepDmrTrialMs = ticksGetMillis();
 			return VFO_SWEEP_HT_HOLD;
 		}
 		if (vfoSweepListenWasFm)
@@ -4614,11 +4627,40 @@ static uint8_t vfoSweepHeardTick(void)
 		{
 			const int cc = HRC6000LockedColourCode();
 
+			if (vfoSweepDmrTrial)
+			{
+				vfoSweepDmrTrial = false;   /* спроба вдалась: чип прийняв DMR */
+				uiVFOModeSweepHeardSet(SWEEP_HEARD_DMR, 0);
+			}
 			if (cc >= 0)
 			{
 				uiVFOModeSweepHeardSet(SWEEP_HEARD_DMR, (uint8_t)(cc + 1));   /* CC сигналу -- у шапку («CC1»), лише підхоплений */
 			}
 			return VFO_SWEEP_HT_HOLD;   /* рівень у цифрі низький -- тримає сам DMR */
+		}
+		if (vfoSweepDmrTrial)
+		{
+			if ((ticksGetMillis() - vfoSweepDmrTrialMs) < VFO_SWEEP_DMR_TRIAL_MS)
+			{
+				return VFO_SWEEP_HT_HOLD;
+			}
+			vfoSweepDmrTrial = false;   /* не DMR: назад з цифри, далі FM (або далі по огляду, якщо в фільтрі лише DMR) */
+			if (vfoSweepCfgFilter == SWEEP_HEARD_DMR)
+			{
+				return VFO_SWEEP_HT_SKIP;
+			}
+			vfoSweepListenDmr = false;
+			hrcSweepMonitor = false;
+			trxSetDMRColourCode(currentChannelData->txColor);
+			HRC6000ClearColorCodeSynchronisation();
+			if (vfoSweepListenWasFm)
+			{
+				vfoSweepListenWasFm = false;
+				trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
+			}
+			uiVFOModeSweepHeardSet(SWEEP_HEARD_FM, 0);
+			vfoSweepListenFm(vfoSweepListenFreq);
+			return VFO_SWEEP_HT_HOLD;
 		}
 		return VFO_SWEEP_HT_NONE;
 	}
@@ -4702,7 +4744,7 @@ static bool vfoSweepInfoDraw(void)
 
 		snprintf(l1, sizeof(l1), "%c%c%u%c%c A%02X M%c n%u f%u r%u e%u",
 				(vfoSweepListening ? 'L' : '-'), (vfoSweepListenDetect ? 'D' : '-'), (unsigned)vfoSweepListenPending,
-				(vfoSweepListenDmr ? 'R' : '-'), (ysfModemHolding() ? 'H' : '-'), (unsigned)audioAmpGetStatus(),
+				(vfoSweepListenDmr ? (vfoSweepDmrTrial ? 'T' : 'R') : '-'), (ysfModemHolding() ? 'H' : '-'), (unsigned)audioAmpGetStatus(),
 				((trxGetMode() == RADIO_MODE_DIGITAL) ? 'D' : 'A'), (unsigned)(vfoSweepDiagStarts % 100U), (unsigned)(vfoSweepDiagFm % 100U),
 				(unsigned)((uint16_t)(displayDiagFullRenders - vfoSweepDiagRend0) % 1000U),
 				(unsigned)((uint16_t)(displayDiagHdrRenders - vfoSweepDiagHdr0) % 1000U));
