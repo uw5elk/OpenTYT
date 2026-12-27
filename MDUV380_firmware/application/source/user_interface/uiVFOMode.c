@@ -540,6 +540,7 @@ static uint8_t  vfoSweepSetSel = 0;
 static uint8_t  vfoSweepSetTyped = 0;        // скільки цифр уже введено в поточний пункт «Від»/«До»
 static uint32_t vfoSweepSetLo = 0;
 static uint32_t vfoSweepSetHi = 0;
+static uint32_t vfoSweepSetCentre = 0;   // «Центр»: частота центру (= частота VFO), змінюється в налаштуваннях (2026-12-27, його прохання)
 static uint8_t  vfoSweepSetTail = VFO_SWEEP_TAIL_DEFAULT;
 static uint8_t  vfoSweepSetMax = VFO_SWEEP_MAX_DEFAULT;
 static bool     vfoSweepSetRange = false;
@@ -3968,6 +3969,7 @@ static void vfoSweepSettingsOpen(void)
 		vfoSweepSetHi = currentChannelData->rxFreq + 100000;
 	}
 
+	vfoSweepSetCentre = currentChannelData->rxFreq;
 	vfoSweepSetTail = vfoSweepCfgTail;
 	vfoSweepSetMax = vfoSweepCfgMax;
 	vfoSweepSetRange = vfoSweepCfgRange;
@@ -3995,6 +3997,9 @@ static void vfoSweepSettingsClose(void)
 }
 
 /* Зелена: перевірити й застосувати. false -- межі неприйнятні (звук помилки, екран лишається). */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))   /* за кодеком (запас до кодека) */
+#endif
 static bool vfoSweepSettingsApply(void)
 {
 	int fLower = (int)vfoSweepSetLo;
@@ -4027,6 +4032,19 @@ static bool vfoSweepSettingsApply(void)
 	if (vfoSweepSetRange == false)
 	{
 		vfoSweepSpanApply(vfoSweepSetSpan);
+		if ((vfoSweepSetCentre != currentChannelData->rxFreq) && (trxGetBandFromFrequency((int)vfoSweepSetCentre) != FREQUENCY_OUT_OF_BAND))
+		{
+			// «Центр» -- це частота VFO: нова частота з тим самим зсувом передачі (як ввід частоти на екрані VFO)
+			int32_t delta = ((int32_t)vfoSweepSetCentre - (int32_t)currentChannelData->rxFreq);
+
+			currentChannelData->rxFreq = vfoSweepSetCentre;
+			currentChannelData->txFreq = (uint32_t)((int32_t)currentChannelData->txFreq + delta);
+			if (trxGetBandFromFrequency((int)currentChannelData->txFreq) == FREQUENCY_OUT_OF_BAND)
+			{
+				currentChannelData->txFreq = vfoSweepSetCentre;
+			}
+			settingsSetVFODirty();
+		}
 	}
 
 	return vfoSweepCfgSave();
@@ -4051,7 +4069,11 @@ static void vfoSweepSettingsDigit(int keyval)
 			return;
 		}
 
-		if (vfoSweepSetSel == VFO_SWEEP_SET_FROM)
+		if (vfoSweepSetRange == false)
+		{
+			vfoSweepSetCentre = (uint32_t)f;   // «Центр»: рядок 2 -- центр
+		}
+		else if (vfoSweepSetSel == VFO_SWEEP_SET_FROM)
 		{
 			vfoSweepSetLo = (uint32_t)f;
 		}
@@ -4077,10 +4099,21 @@ static void vfoSweepSettingsChange(int dir)
 		case VFO_SWEEP_SET_TO:
 			if (vfoSweepSetRange == false)
 			{
-				// «Центр»: рядок 1 -- ширина (ручкою, як SK2 + ручка у спектрі), рядок 2 -- центр (лише показ)
+				// «Центр»: рядок 1 -- ширина (ручкою, як SK2 + ручка у спектрі), рядок 2 -- центр (ручкою або цифрами)
 				if (vfoSweepSetSel == VFO_SWEEP_SET_FROM)
 				{
 					vfoSweepSetSpan = (uint8_t)SAFE_MAX(0, SAFE_MIN(VFO_SWEEP_SPAN_WIDE, ((int)vfoSweepSetSpan + dir)));
+				}
+				else
+				{
+					int32_t nc = ((int32_t)vfoSweepSetCentre + (dir * VFO_SWEEP_SET_KNOB_STEP));
+
+					if ((nc > 0) && (trxGetBandFromFrequency(nc) != FREQUENCY_OUT_OF_BAND))
+					{
+						vfoSweepSetCentre = (uint32_t)nc;
+					}
+					vfoSweepSetTyped = 0;
+					freqEnterReset();
 				}
 				break;
 			}
@@ -4133,20 +4166,12 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 	if (KEYCHECK_PRESS(ev->keys, KEY_FRONT_DOWN))
 	{
 		vfoSweepSetSel = (uint8_t)((vfoSweepSetSel + 1) % VFO_SWEEP_SET_NUM);
-		if ((vfoSweepSetSel == VFO_SWEEP_SET_TO) && (vfoSweepSetRange == false))
-		{
-			vfoSweepSetSel++;   // «Центр»: рядок центру -- лише показ
-		}
 		vfoSweepSetTyped = 0;
 		freqEnterReset();
 	}
 	else if (KEYCHECK_PRESS(ev->keys, KEY_FRONT_UP))
 	{
 		vfoSweepSetSel = (uint8_t)((vfoSweepSetSel + (VFO_SWEEP_SET_NUM - 1)) % VFO_SWEEP_SET_NUM);
-		if ((vfoSweepSetSel == VFO_SWEEP_SET_TO) && (vfoSweepSetRange == false))
-		{
-			vfoSweepSetSel--;
-		}
 		vfoSweepSetTyped = 0;
 		freqEnterReset();
 	}
@@ -4164,7 +4189,7 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 		// KEY_WAITLONG), а menuGetKeypadKeyValue() шукає KEY_MOD_PRESS -- завжди 99, і цифри на залізі не діяли.
 		int keyval = (ev->keys.key - KEY_0);
 
-		if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && vfoSweepSetRange && (keyval < 10) &&
+		if ((((vfoSweepSetSel == VFO_SWEEP_SET_FROM) && vfoSweepSetRange) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && (keyval < 10) &&
 				(((vfoSweepSetTyped == 0) && (keyval == 0)) == false))   // як стоковий екран: частоти < 100 МГц нема
 		{
 			vfoSweepSettingsDigit(keyval);
@@ -4217,7 +4242,7 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 						vfoSweepWidthFmt(buffer, SCREEN_LINE_BUFFER_SIZE, vfoSweepSpanOf(vfoSweepSetSpan), false);
 						break;
 					}
-					f = currentChannelData->rxFreq;
+					f = vfoSweepSetCentre;
 				}
 
 				if ((item == vfoSweepSetSel) && (vfoSweepSetTyped > 0))
@@ -4566,7 +4591,12 @@ static uint8_t vfoSweepHeardTick(void)
 	{
 		if (slotState != DMR_STATE_IDLE)
 		{
-			uiVFOModeSweepHeardSet(SWEEP_HEARD_DMR, (uint8_t)(trxGetDMRColourCode() + 1U));   /* CC сигналу -- у шапку («CC1») */
+			const int cc = HRC6000LockedColourCode();
+
+			if (cc >= 0)
+			{
+				uiVFOModeSweepHeardSet(SWEEP_HEARD_DMR, (uint8_t)(cc + 1));   /* CC сигналу -- у шапку («CC1»), лише підхоплений */
+			}
 			return VFO_SWEEP_HT_HOLD;   /* рівень у цифрі низький -- тримає сам DMR */
 		}
 		return VFO_SWEEP_HT_NONE;

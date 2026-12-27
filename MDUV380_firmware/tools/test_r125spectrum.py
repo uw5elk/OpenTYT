@@ -151,7 +151,7 @@ static int codeplugGetCSSType(uint16_t t) { return (t == 0xFFFF) ? CSS_TYPE_NONE
 static void trxSetRxCSS(int dev, uint16_t t) { (void)dev; css = t; }
 static void radioSetAudioPath(bool fm) { (void)fm; }
 static void audioAmpEnable(int c) { (void)c; amp = 1; }
-static void LedWrite(int l, int v) { (void)l; (void)v; } static void displayLightTrigger(bool k) { (void)k; }
+static void LedWrite(int l, int v) { (void)l; (void)v; } static void displayLightTrigger(bool k) { (void)k; } static void settingsSetVFODirty(void) {}
 static void trxTerminateCheckAnalogSquelch(int d) { (void)d; amp = 0; }
 static int codeplugChannelGetFlag(chan_t *c, int f) { (void)c; (void)f; return 0; }
 static int trxGetBandFromFrequency(uint32_t f) { if ((f >= 13600000U) && (f <= 17400000U)) return 0; if ((f >= 40000000U) && (f <= 48000000U)) return 2; return -1; }
@@ -280,7 +280,7 @@ int main(void)
 	vfoSweepUpdateAutoScale(160); printf(" narrow=%%u\n", vfoSweepThreshold);
 	/* Т9: налаштування */
 	nonVolatileSettings.vfoScanLow[0] = 0; nonVolatileSettings.vfoScanHigh[0] = 0; flashLen = 0; flashWrites = 0;
-	freqEnterReset(); vfoSweepSetTyped = 0; vfoSweepSetLo = 14550000U; vfoSweepSetHi = 14650000U;
+	freqEnterReset(); vfoSweepSetTyped = 0; vfoSweepSetLo = 14550000U; vfoSweepSetHi = 14650000U; vfoSweepSetRange = true;   /* цифри меж -- у «Від–До» */
 	vfoSweepSetSel = 1; { int d[6] = {1,4,4,0,0,0}; for (int i = 0; i < 6; i++) vfoSweepSettingsDigit(d[i]); }
 	vfoSweepSetSel = 2; { int d[6] = {1,4,6,0,0,0}; for (int i = 0; i < 6; i++) vfoSweepSettingsDigit(d[i]); }
 	vfoSweepSetRange = true; vfoSweepSetTail = 2; vfoSweepSetMax = 3;
@@ -307,12 +307,13 @@ int main(void)
 		printf("T10 worst=%%d typing=%%s\n", worst, buf);
 		vfoSweepSetTail = 1; vfoSweepSettingsItemText(3, buf); printf("T10 tail=%%s", buf); vfoSweepSetMax = 4; vfoSweepSettingsItemText(4, buf); printf(" max=%%s\n", buf);
 	}
-	/* Т11: «Центр» -- рядок 1 ширина (ручкою, межі 0..7), рядок 2 центр (лише показ), зелена пише ширину як SK2 + ручка */
+	/* Т11: «Центр» -- рядок 1 ширина (ручкою, межі 0..7), рядок 2 центр (ручкою або цифрами -- частота VFO), зелена пише ширину як SK2 + ручка */
 	{
 		char b1[SCREEN_LINE_BUFFER_SIZE], b2[SCREEN_LINE_BUFFER_SIZE], b3[SCREEN_LINE_BUFFER_SIZE], b4[SCREEN_LINE_BUFFER_SIZE];
 		uint32_t lo0;
 		vfoSweepSetRange = false; vfoSweepSetTyped = 0; vfoSweepWide = false; uiDataGlobal.Scan.sweepStepSizeIndex = 6;
 		vfoSweepSetLo = nonVolatileSettings.vfoScanLow[0]; vfoSweepSetHi = nonVolatileSettings.vfoScanHigh[0];   /* межі не змінено (як після відкриття) */
+		vfoSweepSetCentre = chanData.rxFreq;   /* як після відкриття: центр = частота VFO */
 		nonVolatileSettings.vfoSweepSettings = (uint16_t)((6 << 12) | (5 << 7) | 33);
 		vfoSweepSetSpan = vfoSweepSpanIdx(); vfoSweepSettingsItemText(1, b1); vfoSweepSettingsItemText(2, b2);
 		vfoSweepSetSel = 1; vfoSweepSettingsChange(1); vfoSweepSettingsItemText(1, b3); vfoSweepSettingsChange(1);

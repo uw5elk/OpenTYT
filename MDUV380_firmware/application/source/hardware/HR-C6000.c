@@ -4253,6 +4253,22 @@ bool HRC6000IRQHandlerIsRunning(void)
 	return hrc.inIRQHandler;
 }
 
+#if defined(YSF_AMS_ENABLED)
+/* wx12g на рації: на сильному сигналі DMR спектр іноді показував чужий CC -- то було значення, яке чип ще лише пробував (пошук CC
+ * виставляє кожне прочитане). Тепер -- лише підхоплений CC (кілька однакових підряд, ccHold), і саме той, що приходить у сигналі. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+int HRC6000LockedColourCode(void)
+{
+	if (hrc.ccHold && (hrc.lastRxColorCodeCount == CC_PROBE_LOCKED) && (hrc.rxColorCode == trxGetDMRColourCode()))
+	{
+		return (int)hrc.rxColorCode;
+	}
+	return -1;
+}
+#endif
+
 bool HRC6000HasGotSync(void)
 {
 	return (hrc.timeCode != -1);

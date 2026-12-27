@@ -150,7 +150,7 @@ static int codeplugGetCSSType(uint16_t t) { return (t == 0xFFFF) ? CSS_TYPE_NONE
 static void trxSetRxCSS(int dev, uint16_t t) { (void)dev; (void)t; }
 static void radioSetAudioPath(bool fm) { (void)fm; }
 static void audioAmpEnable(int c) { (void)c; amp = 1; }
-static void LedWrite(int l, int v) { (void)l; (void)v; } static void displayLightTrigger(bool k) { (void)k; }
+static void LedWrite(int l, int v) { (void)l; (void)v; } static void displayLightTrigger(bool k) { (void)k; } static void settingsSetVFODirty(void) {}
 static void trxTerminateCheckAnalogSquelch(int d) { (void)d; amp = 0; }
 static int codeplugChannelGetFlag(chan_t *c, int f) { (void)c; (void)f; return 0; }
 static int trxGetBandFromFrequency(int f) { if ((f >= 13600000) && (f <= 17400000)) return 0; if ((f >= 40000000) && (f <= 48000000)) return 2; return -1; }
@@ -476,7 +476,7 @@ static uint8_t vfoSweepSetSpan = 6;
 #ifndef SAFE_MIN
 #define SAFE_MIN(a, b) ({ typeof (a) _a = (a); typeof (b) _b = (b); _a < _b ? _a : _b; })
 #endif
-static uint32_t vfoSweepSetLo = 14400000U, vfoSweepSetHi = 14600000U;
+static uint32_t vfoSweepSetLo = 14400000U, vfoSweepSetHi = 14600000U; static uint32_t vfoSweepSetCentre = 14500000U;
 static int melody = 0, closed = 0, applied = 0, draws = 0; enum { MELODY_ACK_BEEP = 1, MELODY_ERROR_BEEP = 2 };
 static void soundSetMelody(int m) { melody = m; }
 static int trxGetBandFromFrequency(int f) { if ((f >= 13600000) && (f <= 17400000)) return 0; if ((f >= 40000000) && (f <= 48000000)) return 2; return -1; }
@@ -505,9 +505,11 @@ int main(void)
 	vfoSweepSetSel = 0; { bool r = vfoSweepSetRange; typeStr("1"); printf(" mode=%%d", (r == vfoSweepSetRange) && (closed == 0)); }
 	vfoSweepSetSel = 1; typeStr("500000"); printf(" oob=%%u err=%%d", vfoSweepSetLo, melody == MELODY_ERROR_BEEP);
 	vfoSweepSetSel = 1; typeStr("0"); printf(" zero=%%u", vfoSweepSetTyped);
-	/* «Центр»: рядок 1 -- ширина, цифри не діють; ▼ з нього минає рядок центру (лише показ) */
+	/* «Центр»: рядок 1 -- ширина, цифри не діють; ▼ -- рядок центру (2026-12-27: центр задається цифрами, межі «Від–До» не чіпає) */
 	vfoSweepSetRange = false; vfoSweepSetSel = 1; { uint32_t a = vfoSweepSetLo; typeStr("145000"); printf(" centre=%%d", (a == vfoSweepSetLo) && (vfoSweepSetTyped == 0)); }
-	key(KEY_FRONT_DOWN); printf(" skip=%%u", vfoSweepSetSel); key(KEY_FRONT_UP); printf(",%%u\n", vfoSweepSetSel);
+	key(KEY_FRONT_DOWN); printf(" skip=%%u", vfoSweepSetSel);
+	{ uint32_t a = vfoSweepSetLo, b = vfoSweepSetHi; typeStr("438100"); printf(" c=%%u keep=%%d", vfoSweepSetCentre, (a == vfoSweepSetLo) && (b == vfoSweepSetHi)); }
+	key(KEY_FRONT_UP); printf(",%%u\n", vfoSweepSetSel);
 	return 0;
 }
 '''
@@ -518,7 +520,7 @@ def h3_run(funcs):
     return gcc_run(src)
 
 
-H3WANT = "from=15300000 to=16050000 sel=2 other=1 mode=1 oob=15300000 err=1 zero=0 centre=1 skip=3,1"
+H3WANT = "from=15300000 to=16050000 sel=2 other=1 mode=1 oob=15300000 err=1 zero=0 centre=1 skip=2 c=43810000 keep=1,1"
 if HAVE_GCC:
     F3 = {s: func(VFO, s) for s in SET_SIGS}
     o, e = h3_run(F3)
@@ -528,7 +530,7 @@ if HAVE_GCC:
     o, e = h3_run(m)
     check(o is not None and o.strip() != H3WANT and "from=14400000" in o, "мутант «menuGetKeypadKeyValue на KEY_MOD_UP» (вада R125) НЕ піймано: %r %s" % (o, e[:200]))
     m = dict(F3)
-    m[SET_SIGS[2]] = m[SET_SIGS[2]].replace("if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && vfoSweepSetRange && (keyval < 10) &&",
+    m[SET_SIGS[2]] = m[SET_SIGS[2]].replace("if ((((vfoSweepSetSel == VFO_SWEEP_SET_FROM) && vfoSweepSetRange) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && (keyval < 10) &&",
                                             "if ((keyval < 10) &&")
     assert m[SET_SIGS[2]] != F3[SET_SIGS[2]], "мутант «цифри діють на всіх пунктах»: фрагмент не знайдено"
     o, e = h3_run(m)

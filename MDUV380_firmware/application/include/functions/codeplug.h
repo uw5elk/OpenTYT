@@ -407,7 +407,8 @@ typedef enum
 #endif
 #if defined(ENABLE_FAST_SCAN)
 	CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG = 20, /* R125-SPECTRUM: налаштування спектра -- 4 Б: [0] версія 1; [1] біти 0-3 індекс мін. часу
-	                                        * прослуховування, 4-7 -- макс.; [2] біт 0 «Від–До»; [3] 0. Межі «Від–До» -- у vfoScanLow/High
+	                                        * прослуховування, 4-7 -- макс.; [2] біт 0 «Від–До»; [3] біти 0-2 «Моди» (збірки з AMS YSF: 0 усі,
+	                                        * 1 FM, 2 DMR, 3 YSF, 4 вимк. -- без автовизначення; інакше 0). Межі «Від–До» -- у vfoScanLow/High
 	                                        * (спільні зі сканом VFO). Номер = 20 ЯВНО. Довжину не змінювати. */
 #endif
 #if defined(ENABLE_DMR_POS) && defined(ENABLE_DMR_DATA) && defined(ENABLE_AES) && defined(ENABLE_APRS_RX) && defined(LANGUAGE_BUILD_UKRAINIAN) && !defined(ENABLE_APRS_RX_PROBE)   /* = DMR_POS (dmr_pos_cfg.h) */

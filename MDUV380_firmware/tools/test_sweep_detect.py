@@ -86,6 +86,7 @@ static bool hrcSweepMonitor = false; static int ccNow = 1; static int ccClears =
 static void trxSetDMRColourCode(uint8_t cc) { ccNow = cc; }
 static uint8_t trxGetDMRColourCode(void) { return (uint8_t)ccNow; }
 static void HRC6000ClearColorCodeSynchronisation(void) { ccClears++; }
+static int ccLocked = 1; static int HRC6000LockedColourCode(void) { return (ccLocked ? ccNow : -1); }
 static void trxSetFrequency(uint32_t rx, uint32_t tx, int m) { (void)rx; (void)tx; (void)m; retunes++; }
 static int slotState = DMR_STATE_IDLE;
 static struct { struct { uint32_t scanSweepCurrentFreq; } Scan; } uiDataGlobal;
@@ -116,7 +117,8 @@ int main(void)
 	start(true); modemSays = YSF_DET_DMR;
 	now = 1100; h = vfoSweepHeardTick(); printf("dmr seen ht=%%u det=%%d pend=%%u heard=%%u\n", h, detectOn, vfoSweepListenPending, heard);
 	holding = false; now = 1125; h = vfoSweepHeardTick(); printf("dmr start ht=%%u dmr=%%d mon=%%d mode=%%d fm=%%d\n", h, vfoSweepListenDmr, hrcSweepMonitor, mode, fmStarts);
-	slotState = DMR_STATE_RX_1; ccNow = 3; now = 1500; h = vfoSweepHeardTick(); printf("dmr call ht=%%u heard=%%u dt=%%u\n", h, heard, heardDt);
+	slotState = DMR_STATE_RX_1; ccNow = 5; ccLocked = 0; now = 1400; h = vfoSweepHeardTick(); printf("dmr probe ht=%%u heard=%%u dt=%%u\n", h, heard, heardDt);
+	ccLocked = 1; ccNow = 3; now = 1500; h = vfoSweepHeardTick(); printf("dmr call ht=%%u heard=%%u dt=%%u\n", h, heard, heardDt);
 	slotState = DMR_STATE_IDLE; now = 9000; h = vfoSweepHeardTick(); printf("dmr idle ht=%%u\n", h);
 	{ bool r = vfoSweepListenStopDetect(); printf("dmr stop r=%%d mon=%%d dmr=%%d cc=%%d mode=%%d\n", r, hrcSweepMonitor, vfoSweepListenDmr, ccNow, mode); }
 	/* Д5: кінець між розпізнаванням і FM */
@@ -143,6 +145,7 @@ WANT = [
     "ysf end ht=0 det=1 heard=3 fm=0",
     "dmr seen ht=1 det=0 pend=2 heard=2",
     "dmr start ht=1 dmr=1 mon=1 mode=2 fm=0",
+    "dmr probe ht=1 heard=2 dt=0",
     "dmr call ht=1 heard=2 dt=4",
     "dmr idle ht=0",
     "dmr stop r=1 mon=0 dmr=0 cc=7 mode=1",
