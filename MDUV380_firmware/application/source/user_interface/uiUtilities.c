@@ -41,6 +41,7 @@
 #if defined(YSF_ENABLED)
 #include "functions/ysf.h"
 #endif
+#include "user_interface/spectrum_icons.h"   // «Від-До» значком у шапці спектра
 #include "user_interface/uiEfir.h"   /* «Ефір»: другий вигляд головного екрана */
 #if defined(EFIR_ENABLED)
 #include "user_interface/languages/efir_ua.h"   /* «Ефір»: фішки шапки спектра (cp1251) */
@@ -2860,6 +2861,19 @@ static int16_t efirSweepHeardChips(int16_t x)
 }
 #endif
 
+/* «Від-До» -- значком (його прохання 2026-12-27): залита фішка, значок кольором тла. Код -- за кодеком. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static int16_t efirSweepRangeChip(void)
+{
+	displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG_HEADER_TEXT);
+	displayFillRoundRect(1, EFH_Y, (SPS_ICON_W + 4), EFH_H, 2, true);
+	displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
+	displayDrawXBitmap(3, (EFH_Y + 1), spsIconRange, SPS_ICON_W, SPS_ICON_H, false);
+	return (int16_t)(1 + SPS_ICON_W + 4 + 1);
+}
+
 static void efirRenderSweepHeader(void)
 {
 	uint32_t lo, hi;
@@ -2867,7 +2881,7 @@ static void efirRenderSweepHeader(void)
 
 	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
 	displayFillRect(0, 0, DISPLAY_SIZE_X, EFIR_HEADER_H, true);
-	x = efirHeaderChip(1, (uiVFOModeSweepRange(&lo, &hi) ? EFIR_SWEEP_RANGE : EFIR_SWEEP_CENTRE), THEME_ITEM_FG_CSS_SQL_VALUES, true, false);
+	x = (uiVFOModeSweepRange(&lo, &hi) ? efirSweepRangeChip() : efirHeaderChip(1, EFIR_SWEEP_CENTRE, THEME_ITEM_FG_CSS_SQL_VALUES, true, false));
 	if (uiVFOModeSweepIsAutoScrolling())
 	{
 		char mark[6];

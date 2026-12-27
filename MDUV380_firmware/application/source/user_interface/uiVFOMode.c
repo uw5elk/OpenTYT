@@ -48,6 +48,7 @@
 #include "functions/ysf_modem.h"   // спектр: автовизначення мод (ysfModemDetect)
 #endif   /* R125-SPECTRUM: явне обрізання рядка пункту «Слух. макс.:Off» */
 #if defined(ENABLE_FAST_SCAN)
+#include "user_interface/spectrum_icons.h"   // значки «Від» / «До» / «Від-До»
 #if defined(LANGUAGE_BUILD_UKRAINIAN)
 #include "user_interface/languages/spectrum_ua.h"   // R125-SPECTRUM: екран налаштувань спектра (cp1251)
 #else
@@ -4013,23 +4014,23 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 	switch (item)
 	{
 		case VFO_SWEEP_SET_MODE:
-			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%s", SPS_MODE, (vfoSweepSetRange ? SPS_MODE_RANGE : SPS_MODE_CENTRE));
+			/* «Від-До» -- значком (vfoSweepSettingsDraw), «Центр» -- словом */
+			snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%s", SPS_MODE, (vfoSweepSetRange ? "" : SPS_MODE_CENTRE));
 			break;
 		case VFO_SWEEP_SET_FROM:
 		case VFO_SWEEP_SET_TO:
 			{
-				const char *label = ((item == VFO_SWEEP_SET_FROM) ? SPS_FROM : SPS_TO);
 				uint32_t f = ((item == VFO_SWEEP_SET_FROM) ? vfoSweepSetLo : vfoSweepSetHi);
 
 				if ((item == vfoSweepSetSel) && (vfoSweepSetTyped > 0))
 				{
 					// вводиться: введені цифри і «-» замість решти, «ddd.ddd» (як екран скану VFO)
 					const char *d = uiDataGlobal.FreqEnter.digits;
-					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%c%c%c.%c%c%c", label, d[0], d[1], d[2], d[3], d[4], d[5]);
+					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%c%c%c.%c%c%c", d[0], d[1], d[2], d[3], d[4], d[5]);   /* «Від» / «До» -- значком ліворуч */
 				}
 				else
 				{
-					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%u.%03u", label, (unsigned)((f / 100000U) % 1000U), (unsigned)((f % 100000U) / 100U));
+					snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%03u", (unsigned)((f / 100000U) % 1000U), (unsigned)((f % 100000U) / 100U));
 				}
 			}
 			break;
@@ -4057,6 +4058,27 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%u%s", SPS_MAX, (unsigned)VFO_SWEEP_MAX_S[vfoSweepSetMax], SPS_SECONDS);
 			}
 			break;
+	}
+}
+
+/* Рядок налаштувань: «Від» / «До» -- значки ліворуч від частоти, «Від-До» -- значок після «Огляд:» (його прохання 2026-12-27: значки замість
+ * написів). Код -- за кодеком. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepSettingsRow(uint8_t i, int16_t y, bool focused, const char *buffer)
+{
+	int16_t tx = DISPLAY_X_POS_MENU_TEXT_OFFSET;
+
+	if ((i == VFO_SWEEP_SET_FROM) || (i == VFO_SWEEP_SET_TO))
+	{
+		displayDrawXBitmap(tx, y, ((i == VFO_SWEEP_SET_FROM) ? spsIconFrom : spsIconTo), SPS_ICON_W, SPS_ICON_H, (focused == false));
+		tx = (int16_t)(tx + SPS_ICON_W + 4);
+	}
+	displayPrintCore(tx, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, focused);
+	if ((i == VFO_SWEEP_SET_MODE) && vfoSweepSetRange)
+	{
+		displayDrawXBitmap((int16_t)(tx + ((int16_t)strlen(buffer) * 8) + 2), y, spsIconRange, SPS_ICON_W, SPS_ICON_H, (focused == false));
 	}
 }
 
@@ -4094,7 +4116,7 @@ static void vfoSweepSettingsDraw(void)
 		}
 
 		displayThemeApply(THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_BG);
-		displayPrintCore(DISPLAY_X_POS_MENU_TEXT_OFFSET, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, focused);
+		vfoSweepSettingsRow(i, y, focused, buffer);
 	}
 
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
