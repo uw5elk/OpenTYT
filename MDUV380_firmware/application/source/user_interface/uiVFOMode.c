@@ -1466,6 +1466,9 @@ void uiVFOModeStopScanning(void)
 	vfoSweepRangeActive = false;
 	vfoSweepSkip = 0;
 #endif
+#if defined(YSF_ENABLED)
+	ysfSweepSet(false);   // VFO YSF: модем знову на прийомі
+#endif
 
 #if defined(ENABLE_FAST_SCAN)
 	/* Put the RSSI filter back, whichever of the scan or the sweep set it.
@@ -4349,12 +4352,15 @@ __attribute__((section(".sfr_test_text"), noinline))
 #endif
 static bool vfoSweepListenStopDetect(void)
 {
-	if (vfoSweepListenDetect == false)
+	if ((vfoSweepListenDetect == false) && (vfoSweepListenFmPending == false))
 	{
 		return false;
 	}
+	/* Аналіз 2026-12-27: кінець прослуховування між розпізнаванням і FM (чекаємо, поки модем звільнить чип) теж повертає VFO в аналог --
+	 * інакше VFO FM лишався б у цифрі */
 	vfoSweepListenDetect = false;
-	ysfDetectSet(false);   /* модем звільнить чип на наступному тіку (або лишиться, якщо сам VFO -- YSF) */
+	vfoSweepListenFmPending = false;
+	ysfDetectSet(false);   /* модем звільнить чип на наступному тіку (на час спектра -- і на VFO YSF) */
 	if (vfoSweepListenWasFm)
 	{
 		vfoSweepListenWasFm = false;
@@ -4890,9 +4896,6 @@ static void vfoSweepStopListening(void)
 	if (vfoSweepListening)
 	{
 		vfoSweepListening = false;
-#if defined(YSF_AMS_ENABLED)
-		vfoSweepListenFmPending = false;
-#endif
 		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
 		LedWrite(LED_GREEN, 0);
 		vfoSweepDrawListenTime(true);   // R125
@@ -6801,6 +6804,9 @@ static void sweepScanInit(void)
 #endif
 
 	screenOperationMode[nonVolatileSettings.currentVFONumber] = VFO_SCREEN_OPERATION_SWEEP;
+#if defined(YSF_ENABLED)
+	ysfSweepSet(true);   // VFO YSF: модем не тримає чип, поки огляд перебудовує приймач
+#endif
 
 	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
 

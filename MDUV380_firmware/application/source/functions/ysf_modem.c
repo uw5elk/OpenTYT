@@ -986,9 +986,9 @@ static YSF_FAR void amsHalf(void)
 	 * Тож у стані 2 FM зупиняє лише кадр з цілим FICH; на відкриття (стани 0, 1) -- як було, будь-яка синхронізація: слабкий C4FM не грати як FM. */
 	const uint32_t syncMs = ((s.fm == 2u) ? s.ficOkMs : s.anyFrameMs);
 
-	if ((ysfChannelAms(currentChannelData) || s.detect) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
-			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false) &&
-			((s.detect == 0u) || (s.dmrSeen < 2u) || ((nowMs() - s.dmrMs) > DET_DMR_MS)))   /* спектр: DMR -- не грати як FM */
+	/* спектр (s.detect): FM модем не грає -- це робить звичайне прослуховування FM після розпізнавання (аналіз 2026-12-27) */
+	if (ysfChannelAms(currentChannelData) && (s.detect == 0u) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
+			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
 	{
 		want = trxCarrierDetected(RADIO_DEVICE_PRIMARY);
 	}
@@ -2602,7 +2602,7 @@ YSF_FAR bool ysfModemTaskTick(void)
 {
 	const bool det = ysfDetectOn();
 	/* розпізнавання в спектрі -- лише прийом: PTT -- звичайна передача VFO (модем звільняє чип) */
-	bool want = ((ysfIsCurrent() || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
+	bool want = (((ysfIsCurrent() && (ysfSweepOn() == false)) || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
 			((det == false) || (trxTransmissionEnabled == false)));
 
 	if (want == false)

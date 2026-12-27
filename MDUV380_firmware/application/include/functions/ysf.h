@@ -59,6 +59,8 @@ void        ysfModeStep(bool vfo, int dir);   /* FM -> DMR -> YSF по колу 
 bool        ysfIsCurrent(void);         // поточний канал / VFO -- YSF
 void        ysfDetectSet(bool on);      // спектр слухає сигнал: модем YSF -- лише розпізнавання (DMR / YSF / FM), без передачі, DG-ID -- усі, AMS
 bool        ysfDetectOn(void);
+void        ysfSweepSet(bool on);       // спектр оглядає: модем YSF не тримає чип навіть на VFO YSF (огляд перебудовує приймач кожні кілька мс)
+bool        ysfSweepOn(void);
 const ysfCall_t *ysfRxCall(void);       // стан прийому (active == false -- тиша)
 const char *ysfDtName(uint8_t dt);      // «DN» (V/D 1 і 2), «VW», «Data»
 const char *ysfMyCall(void);            // свій позивний (назва рації в кодплагу, як для APRS); "" -- не задано

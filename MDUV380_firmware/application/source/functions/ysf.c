@@ -274,6 +274,26 @@ bool ysfDetectOn(void)
 	return s_detect;
 }
 
+/* Спектр на VFO YSF (аналіз 2026-12-27): поки огляд перебудовує приймач, модем щоразу починав прийом з нуля (enterRx на кожну
+ * частоту) і забирав задачу HR-C6000. Тепер на час спектра модем вимкнено; слухає він лише на зупинці (ysfDetectSet). */
+static bool s_sweep;
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+void ysfSweepSet(bool on)
+{
+	s_sweep = on;
+}
+
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+bool ysfSweepOn(void)
+{
+	return s_sweep;
+}
+
 const ysfCall_t *ysfRxCall(void)
 {
 	return &s_call;
