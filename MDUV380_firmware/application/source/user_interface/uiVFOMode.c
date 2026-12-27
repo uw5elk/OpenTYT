@@ -311,6 +311,13 @@ static char          vfoSweepDiagWhy = '-';                  // чому скі�
 static char          vfoSweepDiagWhyNext = 0;
 static uint8_t       vfoSweepDiagLevel = 0;                  // рівень останнього виміру
 static uint32_t      vfoSweepDiagNextMs = 0;                 // рядки -- не частіше 4 разів на секунду
+extern volatile uint16_t hrcDiagProbeWrites;
+extern volatile uint16_t hrcDiagLockLoss;
+static bool          vfoSweepDiagSlowRssi = false;           // 5 (поки слухає): поки йде виклик DMR, рівень -- раз на 600 мс (досліди wx13 / wx13b)
+static uint16_t      vfoSweepDiagProbe0 = 0;                 // лічильники на початку прослуховування DMR
+static uint16_t      vfoSweepDiagLoss0 = 0;
+static uint8_t       vfoSweepDiagIdle = 0;                   // скільки разів під час прослуховування DMR стан слота вертався в IDLE
+static uint32_t      vfoSweepDiagRssiMs = 0;
 #endif
 static uint16_t      vfoSweepSavedIdx = 0;               // «Збережено: канал N» -- у рядку відомостей ~2,5 с
 static uint32_t      vfoSweepSavedMs = 0;
@@ -1932,6 +1939,15 @@ static void handleEvent(uiEvent_t *ev)
 			keyboardReset();
 			return;
 		}
+#if defined(SWEEP_DIAG)
+		if ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) && vfoSweepListening &&
+				(BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0) && (ev->keys.key == KEY_5))
+		{
+			vfoSweepDiagSlowRssi = !vfoSweepDiagSlowRssi;   /* діагностика (5, поки слухає): дослід «рідше читати рівень під час виклику DMR» */
+			keyboardReset();
+			return;
+		}
+#endif
 #endif
 		if (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0)
 		{
@@ -4519,6 +4535,11 @@ static void vfoSweepListenDmrStart(void)
 {
 	vfoSweepListenDmr = true;
 	hrcSweepMonitor = true;
+#if defined(SWEEP_DIAG)
+	vfoSweepDiagProbe0 = hrcDiagProbeWrites;
+	vfoSweepDiagLoss0 = hrcDiagLockLoss;
+	vfoSweepDiagIdle = 0;
+#endif
 	HRC6000ClearColorCodeSynchronisation();
 	trxSetFrequency(vfoSweepListenFreq, currentChannelData->txFreq, DMR_MODE_AUTO);
 }
@@ -4692,7 +4713,18 @@ static bool vfoSweepInfoDraw(void)
 		displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
 		displayPrintAt(0, DISPLAY_Y_POS_TX_FREQ, l1, FONT_SIZE_1);
 		displayPrintAt(0, (DISPLAY_Y_POS_TX_FREQ + 8), l2, FONT_SIZE_1);
-		ysfModemDiag(l1, sizeof(l1));   /* задача модема -- посередині рядка меж огляду */
+		if (vfoSweepListenDmr)
+		{
+			/* DMR: p -- перезаписи CC пошуком, k -- скільки разів CC відпущено, i -- повернень слота в IDLE, s -- стан слота,
+			 * F / S -- рівень кожні 25 мс / раз на 600 мс під час виклику (5, поки слухає) */
+			snprintf(l1, sizeof(l1), "p%uk%ui%us%d%c", (unsigned)((uint16_t)(hrcDiagProbeWrites - vfoSweepDiagProbe0) % 100U),
+					(unsigned)((uint16_t)(hrcDiagLockLoss - vfoSweepDiagLoss0) % 10U), (unsigned)(vfoSweepDiagIdle % 10U), (int)slotState,
+					(vfoSweepDiagSlowRssi ? 'S' : 'F'));
+		}
+		else
+		{
+			ysfModemDiag(l1, sizeof(l1));   /* задача модема -- посередині рядка меж огляду */
+		}
 		displayFillRect(VFO_SWEEP_TIME_X0, VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_W, 8, true);
 		displayPrintCentered(VFO_SWEEP_TIME_Y, l1, FONT_SIZE_1);
 		displayThemeResetToDefault();
@@ -7374,11 +7406,29 @@ static void sweepScanStep(void)
 		if (ticksTimerHasExpired(&uiDataGlobal.Scan.timer))
 		{
 			ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME);
-#if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
-			radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
-#else
-			radioReadRSSIAndNoise();
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+			{
+				static int prevSlot = DMR_STATE_IDLE;
+
+				if (vfoSweepListenDmr && (slotState == DMR_STATE_IDLE) && (prevSlot != DMR_STATE_IDLE))
+				{
+					vfoSweepDiagIdle++;
+				}
+				prevSlot = slotState;
+			}
+			if ((vfoSweepDiagSlowRssi == false) || (vfoSweepListenDmr == false) || (slotState == DMR_STATE_IDLE) ||
+					((ticksGetMillis() - vfoSweepDiagRssiMs) >= 600U))
 #endif
+			{
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+				vfoSweepDiagRssiMs = ticksGetMillis();
+#endif
+#if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
+				radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
+#else
+				radioReadRSSIAndNoise();
+#endif
+			}
 			vfoSweepListenTick(radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal);
 		}
 		return;

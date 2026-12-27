@@ -131,6 +131,10 @@ static void hrc6000SfrRptRestoreCc(void);
 #if defined(YSF_AMS_ENABLED)
 /* Спектр слухає DMR (2026-12-27): будь-який CC і TS, без фільтра TG -- значення налаштувань не чіпаються (лише читаються інакше) */
 volatile bool hrcSweepMonitor = false;
+#if defined(SWEEP_DIAG)
+volatile uint16_t hrcDiagProbeWrites = 0;   /* діагностика спектра: скільки разів пошук CC перезаписав CC чипа */
+volatile uint16_t hrcDiagLockLoss = 0;      /* ... і скільки разів підхоплений CC відпущено */
+#endif
 #define HRC_CCTS_FILTER (hrcSweepMonitor ? 0U : nonVolatileSettings.dmrCcTsFilter)
 #define HRC_DEST_FILTER (hrcSweepMonitor ? DMR_DESTINATION_FILTER_NONE : nonVolatileSettings.dmrDestinationFilter)
 #else
@@ -1610,6 +1614,9 @@ void hrc6000SysInterruptHandler(void)
 					{
 						if (hrc.lastRxColorCodeCount % 2) // Slow down calling trxSetDMRColourCode() otherwise the FW will crash
 						{
+#if defined(SWEEP_DIAG)
+							hrcDiagProbeWrites++;
+#endif
 							trxSetDMRColourCode(hrc.rxColorCode);
 							SPI0WritePageRegByte(0x04, 0x40, 0xC3);  // Enable DMR Tx, DMR Rx, Passive Timing, Normal mode
 
@@ -3539,6 +3546,9 @@ static void hrc6000ManageCCHoldState(void)
 
 				if (hrc.ccHoldTimer >= CC_HOLD_TIME)
 				{
+#if defined(SWEEP_DIAG)
+					hrcDiagLockLoss++;
+#endif
 					hrc.ccHold = false;
 					hrc.ccHoldTimer = 0;
 					hrc.lastRxColorCode = 0xFF;
