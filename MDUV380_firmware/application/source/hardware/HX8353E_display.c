@@ -1297,9 +1297,28 @@ static void dmaCompleteCallback(DMA_HandleTypeDef *hdma)
 }
 #endif
 
+#if defined(SWEEP_DIAG)
+volatile uint16_t displayDiagFullRenders = 0;   // діагностика спектра: скільки разів передано весь екран
+volatile uint16_t displayDiagHdrRenders = 0;    // ... і лише верх (шапку)
+#endif
+
 void displayRenderRows(int16_t startRow, int16_t endRow)
 {
 	GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+#if defined(SWEEP_DIAG)
+	if (startRow == 0)
+	{
+		if (endRow >= DISPLAY_NUMBER_OF_ROWS)
+		{
+			displayDiagFullRenders++;
+		}
+		else
+		{
+			displayDiagHdrRenders++;
+		}
+	}
+#endif
 
 	// GD77 display controller has 8 lines per row.
 	startRow *= 8;

@@ -63,6 +63,7 @@
 #define SPS_SECONDS        "s"
 #define SPS_FILTER         "Modes"
 #define SPS_ALL            "All"
+#define SPS_DET_OFF        "Off"
 #define SPS_SAVED          "Saved: ch"
 #define SPS_KHZ            "kHz"
 #define SPS_MHZ            "MHz"
@@ -296,6 +297,20 @@ static uint32_t      vfoSweepDetectStartMs = 0;
 static uint16_t      vfoSweepToneHz10 = 0;               // тон CTCSS сигналу FM (з розпізнавання), Гц x 10
 static uint8_t       vfoSweepCfgFilter = 0;              // які моди слухати: 0 -- усі, SWEEP_HEARD_FM / _DMR / _YSF -- лише її (блок 20, байт 3)
 static uint8_t       vfoSweepSetFilter = 0;
+#define VFO_SWEEP_FILTER_DET_OFF 4U                              // «Моди: Вимк» -- без автовизначення (прослуховування FM, як до wx10)
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+/* Діагностика спектра (2026-12-27, пробна збірка): два службові рядки на місці частоти VFO. */
+extern volatile uint16_t displayDiagFullRenders;
+extern volatile uint16_t displayDiagHdrRenders;
+static uint16_t      vfoSweepDiagStarts = 0;                 // скільки разів почалось прослуховування
+static uint16_t      vfoSweepDiagFm = 0;                     // скільки разів увімкнено FM-шлях звуку
+static uint16_t      vfoSweepDiagRend0 = 0;                  // лічильники передач екрана на початку прослуховування
+static uint16_t      vfoSweepDiagHdr0 = 0;
+static char          vfoSweepDiagWhy = '-';                  // чому скінчилось: T хвіст, M макс., S фільтр мод, X інше (клавіша, вікно)
+static char          vfoSweepDiagWhyNext = 0;
+static uint8_t       vfoSweepDiagLevel = 0;                  // рівень останнього виміру
+static uint32_t      vfoSweepDiagNextMs = 0;                 // рядки -- не частіше 4 разів на секунду
+#endif
 static uint16_t      vfoSweepSavedIdx = 0;               // «Збережено: канал N» -- у рядку відомостей ~2,5 с
 static uint32_t      vfoSweepSavedMs = 0;
 static uint32_t      vfoSweepInfoSig = 0;                // що зараз у рядку відомостей (0 -- звичайний вміст)
@@ -3864,7 +3879,7 @@ static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool ra
 	raw[1] = (uint8_t)((tail & 0x0F) | ((maxIdx & 0x0F) << 4));
 	raw[2] = (range ? VFO_SWEEP_CFG_FLAG_RANGE : 0);
 #if defined(YSF_AMS_ENABLED)
-	raw[3] = (uint8_t)(filter & 0x03);
+	raw[3] = (uint8_t)(filter & 0x07);
 #else
 	raw[3] = 0;
 	(void)filter;
@@ -3891,7 +3906,11 @@ static void vfoSweepCfgLoad(void)
 		vfoSweepCfgMax = ((maxIdx < VFO_SWEEP_MAX_NUM) ? maxIdx : VFO_SWEEP_MAX_DEFAULT);
 		vfoSweepCfgRange = ((raw[2] & VFO_SWEEP_CFG_FLAG_RANGE) != 0);
 #if defined(YSF_AMS_ENABLED)
-		vfoSweepCfgFilter = (uint8_t)(raw[3] & 0x03);
+		vfoSweepCfgFilter = (uint8_t)(raw[3] & 0x07);
+		if (vfoSweepCfgFilter > VFO_SWEEP_FILTER_DET_OFF)
+		{
+			vfoSweepCfgFilter = 0;
+		}
 #endif
 	}
 }
@@ -4090,7 +4109,7 @@ static void vfoSweepSettingsChange(int dir)
 			break;
 #if defined(YSF_AMS_ENABLED)
 		case VFO_SWEEP_SET_FILTER:
-			vfoSweepSetFilter = (uint8_t)((vfoSweepSetFilter + ((dir > 0) ? 1U : 3U)) % 4U);   /* усі -> FM -> DMR -> YSF -> усі */
+			vfoSweepSetFilter = (uint8_t)((vfoSweepSetFilter + ((dir > 0) ? 1U : 4U)) % 5U);   /* усі -> FM -> DMR -> YSF -> вимк -> усі */
 			break;
 #endif
 		default:
@@ -4221,9 +4240,9 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 #if defined(YSF_AMS_ENABLED)
 		case VFO_SWEEP_SET_FILTER:
 			{
-				static const char *const FILT[4] = { SPS_ALL, "FM", "DMR", "YSF" };
+				static const char *const FILT[5] = { SPS_ALL, "FM", "DMR", "YSF", SPS_DET_OFF };
 
-				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%s", SPS_FILTER, FILT[vfoSweepSetFilter & 3U]);
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%s", SPS_FILTER, FILT[(vfoSweepSetFilter < 5U) ? vfoSweepSetFilter : 0U]);
 			}
 			break;
 #endif
@@ -4613,6 +4632,32 @@ static bool vfoSweepInfoDraw(void)
 {
 	char b[VFO_SWEEP_INFO_LEN];
 
+#if defined(SWEEP_DIAG)
+	{
+		char l1[32];
+		char l2[32];
+		uint8_t dt = 0;
+		uint8_t h = uiVFOModeSweepHeard(&dt);
+		uint32_t tail = (vfoSweepListening ? (ticksTimerRemaining(&vfoSweepListenTimer) / 100U) : 0U);
+
+		snprintf(l1, sizeof(l1), "%c%c%u%c%c A%02X M%c n%u f%u r%u e%u",
+				(vfoSweepListening ? 'L' : '-'), (vfoSweepListenDetect ? 'D' : '-'), (unsigned)vfoSweepListenPending,
+				(vfoSweepListenDmr ? 'R' : '-'), (ysfModemHolding() ? 'H' : '-'), (unsigned)audioAmpGetStatus(),
+				((trxGetMode() == RADIO_MODE_DIGITAL) ? 'D' : 'A'), (unsigned)(vfoSweepDiagStarts % 100U), (unsigned)(vfoSweepDiagFm % 100U),
+				(unsigned)((uint16_t)(displayDiagFullRenders - vfoSweepDiagRend0) % 1000U),
+				(unsigned)((uint16_t)(displayDiagHdrRenders - vfoSweepDiagHdr0) % 1000U));
+		snprintf(l2, sizeof(l2), "S%u N%u T%u t%u h%u.%u %c Q%u",
+				(unsigned)vfoSweepDiagLevel, (unsigned)radioDevices[RADIO_DEVICE_PRIMARY].trxRxNoise, (unsigned)vfoSweepThreshold,
+				(unsigned)(tail % 100U), (unsigned)h, (unsigned)dt, vfoSweepDiagWhy, (unsigned)uiDataGlobal.displayQSOState);
+		displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
+		displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
+		displayPrintAt(0, DISPLAY_Y_POS_TX_FREQ, l1, FONT_SIZE_1);
+		displayPrintAt(0, (DISPLAY_Y_POS_TX_FREQ + 8), l2, FONT_SIZE_1);
+		displayThemeResetToDefault();
+		(void)b;
+		return true;
+	}
+#endif
 	if (vfoSweepInfoText(b) == false)
 	{
 		return false;
@@ -4633,6 +4678,19 @@ static void vfoSweepInfoTick(void)
 	char b[VFO_SWEEP_INFO_LEN];
 	uint32_t sig = 0;
 
+#if defined(SWEEP_DIAG)
+	if ((int32_t)(ticksGetMillis() - vfoSweepDiagNextMs) < 0)
+	{
+		return;
+	}
+	vfoSweepDiagNextMs = (ticksGetMillis() + 250U);
+	vfoSweepInfoSig = 1U;
+	vfoSweepInfoDraw();
+	displayRenderRows((DISPLAY_Y_POS_TX_FREQ / 8), ((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT + 7) / 8));
+	(void)b;
+	(void)sig;
+	return;
+#endif
 	if (vfoSweepInfoText(b))
 	{
 		for (const char *c = b; *c; c++)
@@ -4754,7 +4812,13 @@ static void vfoSweepStartListening(uint32_t f)
 #if defined(YSF_AMS_ENABLED)
 	vfoSweepListenPending = 0U;
 	vfoSweepToneHz10 = 0U;
-	if (vfoSweepListenStartDetect(f))   /* автовизначення мод: модем YSF розпізнає (YSF, DMR); не YSF -- далі FM (vfoSweepHeardTick) */
+#if defined(SWEEP_DIAG)
+	vfoSweepDiagStarts++;
+	vfoSweepDiagRend0 = displayDiagFullRenders;
+	vfoSweepDiagHdr0 = displayDiagHdrRenders;
+	vfoSweepDiagWhy = '-';
+#endif
+	if ((vfoSweepCfgFilter != VFO_SWEEP_FILTER_DET_OFF) && vfoSweepListenStartDetect(f))   /* автовизначення мод: модем YSF розпізнає (YSF, DMR); не YSF -- далі FM (vfoSweepHeardTick) */
 	{
 		return;
 	}
@@ -4786,6 +4850,9 @@ static void vfoSweepListenFm(uint32_t f)
 
 	radioSetAudioPath(true);   // FM-шлях звуку (як trxCheckAnalogSquelch)
 	audioAmpEnable(AUDIO_AMP_CHANNEL_RF);
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+	vfoSweepDiagFm++;
+#endif
 	LedWrite(LED_GREEN, 1);
 	ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]);   // R125: мін. час = хвіст
 	vfoSweepDrawLastFound(true);
@@ -5033,6 +5100,9 @@ static void vfoSweepListenTick(uint8_t level)
 	bool hold = false;
 
 	vfoSweepSmeterTick();   // R125-FIX1: S-метр у «Від–До» (середнє за ~300 мс)
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+	vfoSweepDiagLevel = level;
+#endif
 #if defined(YSF_AMS_ENABLED)
 	{
 		uint8_t ht = vfoSweepHeardTick();   /* розпізнавання / виклик YSF / DMR -- слухати далі незалежно від рівня */
@@ -5042,6 +5112,9 @@ static void vfoSweepListenTick(uint8_t level)
 			const uint32_t entry = vfoSweepSignalEntry(vfoSweepListenFreq);   /* фільтр мод: ця мода не потрібна -- пропуск до кінця проходу */
 
 			vfoSweepSkip = entry;
+#if defined(SWEEP_DIAG)
+			vfoSweepDiagWhyNext = 'S';
+#endif
 			vfoSweepStopListening();
 			vfoSweepDrawLastFound(true);
 			vfoSweepInfoTick();
@@ -5058,6 +5131,9 @@ static void vfoSweepListenTick(uint8_t level)
 	}
 	else if (ticksTimerHasExpired(&vfoSweepListenTimer))
 	{
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+		vfoSweepDiagWhyNext = 'T';
+#endif
 		vfoSweepStopListening();
 		vfoSweepDrawLastFound(true);
 		return;
@@ -5070,6 +5146,9 @@ static void vfoSweepListenTick(uint8_t level)
 		if ((ticksGetMillis() - vfoSweepListenStartMs) >= ((uint32_t)VFO_SWEEP_MAX_S[vfoSweepCfgMax] * 1000U))
 		{
 			vfoSweepSkip = vfoSweepSignalEntry(vfoSweepListenFreq);
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+			vfoSweepDiagWhyNext = 'M';
+#endif
 			vfoSweepStopListening();
 			vfoSweepDrawLastFound(true);
 		}
@@ -5231,6 +5310,10 @@ static void vfoSweepStopListening(void)
 	if (vfoSweepListening)
 	{
 		vfoSweepListening = false;
+#if defined(SWEEP_DIAG) && defined(YSF_AMS_ENABLED)
+		vfoSweepDiagWhy = ((vfoSweepDiagWhyNext != 0) ? vfoSweepDiagWhyNext : 'X');
+		vfoSweepDiagWhyNext = 0;
+#endif
 		trxTerminateCheckAnalogSquelch(RADIO_DEVICE_PRIMARY);   // звук вимкнено, прапорці шумодава скинуто
 		LedWrite(LED_GREEN, 0);
 		vfoSweepDrawListenTime(true);   // R125

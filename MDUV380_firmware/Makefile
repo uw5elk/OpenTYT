@@ -153,6 +153,10 @@ endif
 ifeq ($(ENABLE_YSF_AMS),1)
 DEFS += -DYSF_AMS_ENABLED
 endif
+# Діагностика спектра (2026-12-27, лише пробні збірки): два службові рядки стану прослуховування на місці частоти VFO
+ifeq ($(ENABLE_SWEEP_DIAG),1)
+DEFS += -DSWEEP_DIAG
+endif
 # Group Monitor (2026-12-26): маяки учасників групи (FT1D тощо) -- в «Останніх абонентах» з позначкою GM і відстанню. Потрібен ENABLE_WIRESX (збирач даних)
 ifeq ($(ENABLE_YSF_GM),1)
 DEFS += -DYSF_GM_ENABLED
