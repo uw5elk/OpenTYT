@@ -268,7 +268,7 @@ static WXU_FAR void drawNumber(void)
 	hintBar();
 	if (w.nlen == WX_ROOM_ID_LEN)
 	{
-		keyHint(58, true, IC(s_link), RGB_GREEN);
+		keyHint(2, true, IC(s_link), RGB_GREEN);   /* зелена -- зліва, як на рації */
 	}
 }
 
@@ -300,7 +300,7 @@ static WXU_FAR void drawWait(void)
 	}
 	displayPrintCore(0, 80, buf, FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
 	hintBar();
-	keyHint(62, false, IC(s_x), RGB_RED);
+	keyHint((W - 2 - 31), false, IC(s_x), RGB_RED);   /* червона -- справа, як на рації */
 }
 
 /* ---------- список кімнат ---------- */
@@ -545,15 +545,17 @@ static WXU_FAR void drawSearch(void)
 		displayPrintCore(0, 96, U"Початок назви кімнати", FONT_SIZE_1, TEXT_ALIGN_CENTER, false);
 	}
 	hintBar();
-	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
-	displayFillRect(2, H - 10, chipW, 9, false);
-	displayPrintCore(4, H - 9, lbl, FONT_SIZE_1, TEXT_ALIGN_LEFT, true);
-	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-	displayPrintCore((int16_t)(chipW + 6), H - 9, U"#:режим", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	const int16_t cx = (int16_t)((n > 0) ? 38 : 2);   /* зелена «шукати» -- зліва, як на рації; режим вводу -- за нею */
+
 	if (n > 0)
 	{
-		keyHint(118, true, IC(s_search), RGB_GREEN);
+		keyHint(2, true, IC(s_search), RGB_GREEN);
 	}
+	displayThemeApply(THEME_ITEM_FG_DEFAULT, THEME_ITEM_BG);
+	displayFillRect(cx, H - 10, chipW, 9, false);
+	displayPrintCore((int16_t)(cx + 2), H - 9, lbl, FONT_SIZE_1, TEXT_ALIGN_LEFT, true);
+	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
+	displayPrintCore((int16_t)(cx + chipW + 4), H - 9, U"#:режим", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 }
 
 static WXU_FAR void draw(void)

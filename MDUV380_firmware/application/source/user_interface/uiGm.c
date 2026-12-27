@@ -195,14 +195,15 @@ static GMU_FAR void draw(void)
 		}
 	}
 
-	/* низ: червона -> вийти, зелена -> маяк зараз; праворуч -- стан свого маяка */
+	/* низ -- як клавіші на рації (2026-12-27, його прохання): зліва зелена -> маяк зараз, справа червона -> вийти; між ними -- стан
+	 * свого маяка */
 	displayThemeApply(THEME_ITEM_FG_DECORATION, THEME_ITEM_BG);
 	displayDrawFastHLine(0, H - 12, W, true);
-	iconRgb(IC(k_red), 2, H - 8, RGB_RED);
-	iconRgb(IC(s_x), 16, H - 9, RGB_RED);
-	iconRgb(IC(k_green), 30, H - 8, RGB_GREEN);
+	iconRgb(IC(k_green), 2, H - 8, RGB_GREEN);
+	iconRgb(IC(k_red), (W - 24), H - 8, RGB_RED);
+	iconRgb(IC(s_x), (W - 10), H - 9, RGB_RED);
 	displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
-	displayPrintCore(44, H - 9, "TX", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	displayPrintCore(16, H - 9, "TX", FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 	if (next < 0)
 	{
 		snprintf(buf, sizeof(buf), "\xE1""\xE5""\xE7"" \xEF""\xEE""\xE7""\xE8""\xE2""\xED""\xEE""\xE3""\xEE""");
@@ -216,11 +217,16 @@ static GMU_FAR void draw(void)
 		snprintf(buf, sizeof(buf), "\xEC""\xE0""\xFF""\xEA"" \xE7""\xE0"" %u \xF1""", (unsigned)next);
 	}
 	displayThemeApply(THEME_ITEM_FG_ZONE_NAME, THEME_ITEM_BG);
-	displayPrintCore((int16_t)(W - 2 - (int16_t)(strlen(buf) * 6)), H - 9, buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	const int16_t bx = (int16_t)(W - 28 - (int16_t)(strlen(buf) * 6));   /* стан маяка -- впритул до червоної */
+
+	displayPrintCore(bx, H - 9, buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 	if (n > ROWS)
 	{
 		snprintf(buf, sizeof(buf), "%u/%u", (unsigned)(g.sel + 1), (unsigned)n);
-		displayPrintCore(62, H - 9, buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+		if ((34 + (int16_t)(strlen(buf) * 6) + 4) <= bx)   /* номер у списку -- після «TX», якщо є місце */
+		{
+			displayPrintCore(34, H - 9, buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+		}
 	}
 	displayRender();
 	displayThemeResetToDefault();

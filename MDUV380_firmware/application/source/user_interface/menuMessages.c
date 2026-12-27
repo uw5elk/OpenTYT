@@ -1331,19 +1331,20 @@ static void composeUpdate(void)
 	}
 	/* ui7: D -- шпаргалка розкладки; U -- шаблон (якщо є); L (валкодер проти) -- стерти. */
 #if defined(KEY_HINTS)
-	/* 2026-12-26: підказки значками: зелена -> кому, червона -> відміна, ▲ -> шаблон (якщо є), ▼ -> розкладка, ◄ -> стерти */
+	/* 2026-12-26: підказки значками: зелена -> кому, ▲ -> шаблон (якщо є), ▼ -> розкладка, ◄ -> стерти, червона -> відміна.
+	 * 2026-12-27 (його прохання): порядок -- як клавіші на рації, зелена зліва, червона -- справа з краю. */
 	{
 		int16_t x = 2;
 
 		uiKeyHintLine(KH_BAR_LINE_Y);
 		x = uiKeyHint(x, KH_BAR_Y, KH_K_GREEN, KH_A_PERSON);
-		x = uiKeyHint(x, KH_BAR_Y, KH_K_RED, KH_A_NO);
 		if (dmrSmsPresetCount() > 0)
 		{
 			x = uiKeyHint(x, KH_BAR_Y, KH_K_UP, KH_A_TEMPLATE);
 		}
 		x = uiKeyHint(x, KH_BAR_Y, KH_K_DOWN, KH_A_KEYS);
 		(void)uiKeyHint(x, KH_BAR_Y, KH_K_LEFT, KH_A_DEL);
+		(void)uiKeyHint((int16_t)(DISPLAY_SIZE_X - 4 - uiKeyHintWidth(KH_K_RED, KH_A_NO)), KH_BAR_Y, KH_K_RED, KH_A_NO);
 	}
 #else
 	displayPrintCentered(106, (dmrSmsPresetCount() > 0) ? MSGS_HINT_PRESET_LAYOUT : MSGS_HINT_LAYOUT_DEL, FONT_SIZE_1);
