@@ -2825,6 +2825,12 @@ YSF_FAR void ysfModemLightTick(void)
 }
 
 #if defined(YSF_AMS_ENABLED)
+/* Спектр: модем ще тримає чип -- аналог вмикати лише після звільнення (leaveYsf відновлює свої регістри чипа). */
+YSF_FAR bool ysfModemHolding(void)
+{
+	return (s.inYsf != 0u);
+}
+
 /* Спектр: що чути на сигналі -- YSF_DET_YSF (з dt виклику), YSF_DET_DMR (sync DMR двічі, останній -- недавно), YSF_DET_FM (AMS грає FM), 0 -- ще невідомо. */
 YSF_FAR uint8_t ysfModemDetect(uint8_t *dt)
 {

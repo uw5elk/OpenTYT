@@ -290,7 +290,10 @@ check(not screen_ok(VFO.replace("\t\t\t\t\t\telse\n#endif\n\t\t\t\t\t\t{\n\t\t\t
 sl = func(VFO, "static void vfoSweepStopListening(void)")
 check("vfoSweepDrawSmeter(true, true);" in sl, "Ф4: кінець прослуховування гасить S-рядок")
 lt = func(VFO, "static void vfoSweepListenTick(uint8_t level)")
-check(lt.split("{", 1)[1].lstrip().startswith("vfoSweepSmeterTick();"), "Ф4: тік прослуховування першим викликає vfoSweepSmeterTick")
+_lt = lt.split("{", 1)[1].lstrip()
+if _lt.startswith("bool hold = false;"):   # 2026-12-27: оголошення прапорця утримання -- перед викликами
+    _lt = _lt[len("bool hold = false;"):].lstrip()
+check(_lt.startswith("vfoSweepSmeterTick();"), "Ф4: тік прослуховування першим викликає vfoSweepSmeterTick")
 st = func(VFO, "static void vfoSweepStartListening(uint32_t f)") + func(VFO, "static void vfoSweepListenFm(uint32_t f)")   # FM-прослуховування -- окремою функцією (2026-12-27)
 check("vfoSweepSmCode = VFO_SWEEP_SM_NONE;" in st and "vfoSweepSmNextMs = ticksGetMillis();" in st,
       "Ф4: початок прослуховування скидає S-метр і показує з першого тіку")

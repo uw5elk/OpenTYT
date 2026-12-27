@@ -4368,7 +4368,7 @@ static bool vfoSweepListenStopDetect(void)
 #if defined(STM32F405xx)
 __attribute__((section(".sfr_test_text"), noinline))
 #endif
-static void vfoSweepHeardTick(void)
+static bool vfoSweepHeardTick(void)
 {
 	uint8_t dt = 0;
 	uint8_t m;
@@ -4387,21 +4387,33 @@ static void vfoSweepHeardTick(void)
 		{
 			m = ((uiVFOModeSweepHeard(&dt) == SWEEP_HEARD_DMR) ? SWEEP_HEARD_DMR : SWEEP_HEARD_FM);
 			vfoSweepListenDetect = false;
-			ysfDetectSet(false);
-			if (vfoSweepListenWasFm)
-			{
-				vfoSweepListenWasFm = false;
-				trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
-			}
+			ysfDetectSet(false);   /* аналог -- лише коли модем звільнить чип (нижче) */
 			vfoSweepListenFmPending = true;
 			uiVFOModeSweepHeardSet(m, 0);
+			return true;
 		}
+		/* wx11 на рації: FM тихо, YSF звучить, але екран мигає. Рівень на цифровому шляху чипа нижчий за поріг огляду (той міряли в
+		 * аналозі): прослуховування кінчалося за хвостом 0,8 с -- раніше за секунду розпізнавання (FM так і не вмикався), а YSF
+		 * зупинявся й одразу знову ставав на той самий сигнал (шапка, перебудова -- миготіння). Тож поки модем розпізнає, і поки
+		 * йде виклик YSF, прослуховування тримається незалежно від рівня. */
+		return (((ticksGetMillis() - vfoSweepDetectStartMs) < VFO_SWEEP_DETECT_MS) || ysfRxCall()->active);
 	}
-	else if (vfoSweepListenFmPending)
+	if (vfoSweepListenFmPending)
 	{
+		if (ysfModemHolding())
+		{
+			return true;   /* модем ще не звільнив чип -- чекаємо (тік -- 25 мс) */
+		}
 		vfoSweepListenFmPending = false;
-		vfoSweepListenFm(vfoSweepListenFreq);
+		if (vfoSweepListenWasFm)
+		{
+			vfoSweepListenWasFm = false;
+			trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
+		}
+		vfoSweepListenFm(vfoSweepListenFreq);   /* звичайне FM: свій хвіст, рівень -- в аналозі */
+		return true;
 	}
+	return false;
 }
 #endif
 
@@ -4699,12 +4711,14 @@ static bool vfoSweepDetect(uint8_t level)
 /* R120-SPECTRUM: тік прослуховування (раз на VFO_SWEEP_STEP_TIME): рівень >= порогу -- хвіст заново; хвіст минув -- кінець. */
 static void vfoSweepListenTick(uint8_t level)
 {
+	bool hold = false;
+
 	vfoSweepSmeterTick();   // R125-FIX1: S-метр у «Від–До» (середнє за ~300 мс)
 #if defined(YSF_AMS_ENABLED)
-	vfoSweepHeardTick();
+	hold = vfoSweepHeardTick();   /* розпізнавання / виклик YSF -- слухати далі незалежно від рівня */
 #endif
 
-	if (level >= vfoSweepThreshold)
+	if ((level >= vfoSweepThreshold) || hold)
 	{
 		ticksTimerStart(&vfoSweepListenTimer, VFO_SWEEP_TAIL_MS[vfoSweepCfgTail]);   // R125: мін. час = хвіст
 	}
