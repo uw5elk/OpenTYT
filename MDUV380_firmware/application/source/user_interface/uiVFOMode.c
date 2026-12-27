@@ -121,6 +121,7 @@ static bool vfoSweepInfoDraw(void);
 static void vfoSweepSaveChannel(void);
 #endif
 static void vfoSweepDrawPeakMarker(void);
+static void vfoSweepRedrawGraph(void);
 static void vfoSweepThresholdStep(bool up);
 static void vfoSweepDrawLastFound(bool render);
 static void vfoSweepBlockAdd(uint32_t f);
@@ -1457,6 +1458,14 @@ void uiVFOModeUpdateScreen(int txTimeSecs)
 			uiDrawAesEnabledIcon();
 #endif
 
+#if defined(ENABLE_FAST_SCAN)
+			/* wx12f на рації (2026-12-27): у DMR і YSF, поки спектр слухає, повне перемальовування (кінець виклику, останній абонент тощо)
+			 * стирало графік, а сам огляд стоїть -- графік не вертався до кінця прослуховування. Тепер графік -- у тому ж кадрі. */
+			if (isTransmitting == false)
+			{
+				vfoSweepRedrawGraph();
+			}
+#endif
 			displayRender();
 			break;
 
@@ -5474,6 +5483,25 @@ static void vfoSweepMarkListened(uint32_t f, uint8_t level)
 		vfoSweepDrawPeakMarker();
 		displayRenderRows(1, ((8 + VFO_SWEEP_GRAPH_HEIGHT_Y) / 8) + 1);
 	}
+}
+#endif
+
+/* Графік спектра з наявних вимірів -- у кадрі повного перемальовування (код за кодеком: рідко). */
+#if defined(ENABLE_FAST_SCAN)
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepRedrawGraph(void)
+{
+	if ((screenOperationMode[nonVolatileSettings.currentVFONumber] != VFO_SCREEN_OPERATION_SWEEP) || vfoSweepSetOpen)
+	{
+		return;
+	}
+	for (int i = 0; i < VFO_SWEEP_NUM_SAMPLES; i++)
+	{
+		vfoSweepDrawSample(i);
+	}
+	vfoSweepDrawPeakMarker();
 }
 #endif
 
