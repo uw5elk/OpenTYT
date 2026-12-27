@@ -22,5 +22,9 @@
 #define SPS_TAIL           "—лух. м≥н."
 #define SPS_MAX            "—лух. макс."
 #define SPS_SECONDS        "с"
+#define SPS_KHZ            "к√ц"   /* ширина огл€ду в режим≥ Ђ÷ентрї */
+#define SPS_MHZ            "ћ√ц"
+#define SPS_K_SHORT        "к"     /* те саме коротко -- у шапц≥ спектра */
+#define SPS_M_SHORT        "ћ"
 
 #endif /* USER_INTERFACE_LANGUAGES_SPECTRUM_UA_H_ */

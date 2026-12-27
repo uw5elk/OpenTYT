@@ -237,6 +237,7 @@ bool uiVFOModeSweepScanning(bool includePaused);
  * across the band. The header draws both, and it cannot derive the span itself any more:
  * a column is no longer necessarily one measurement. */
 uint32_t uiVFOModeSweepSpan(void);
+void uiVFOModeSweepWidthText(char *b, int n);   // ширина огляду «Центр» для шапки: «1М», «500к»
 bool uiVFOModeSweepRange(uint32_t *lo, uint32_t *hi);   // R125-SPECTRUM: «Від–До» -- true і межі
 bool uiVFOModeSweepIsAutoScrolling(void);
 uint8_t uiVFOModeSweepDwellPasses(void);

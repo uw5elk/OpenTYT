@@ -62,7 +62,7 @@ CP = rd(os.path.join(SRC, "functions", "codeplug.c"))
 TABLE = re.search(r"const int VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE\[7\] = \{[^}]*\};", CP).group(0)
 STEPT = re.search(r"const int VFO_FREQ_STEP_TABLE\[8\] = \{[^}]*\};", CP).group(0)
 DEFS = "\n".join(l.split("//")[0] for l in VFO.splitlines()
-                 if re.match(r"#define (VFO_SWEEP_(THRESH|PRIME|LISTEN_HANG|BLOCK|AUTO|WIDE_SUB)\w*)\s", l))
+                 if re.match(r"#define (VFO_SWEEP_(THRESH|PRIME|LISTEN_HANG|BLOCK|AUTO|WIDE_SUB|SPAN_WIDE|WIDE_FLAG)\w*)\s", l))
 a = VFO.index("// ---- R125-SPECTRUM: «Від–До»")
 b = VFO.index("/* R120-SPECTRUM: vfoSweepAvg[160]")
 R125BLOCK = VFO[a:b]
@@ -82,6 +82,8 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static void vfoSweepRefineStart(void)", "static bool vfoSweepRefineStep(uint8_t level)",
         "static bool vfoSweepDetect(uint8_t level)", "static void vfoSweepStartListening(uint32_t f)", "static void vfoSweepListenTick(uint8_t level)",
         "static void vfoSweepDrawListenTime(bool clear)", "static void vfoSweepStopListening(void)",
+        "static uint8_t vfoSweepSpanIdx(void)", "static uint32_t vfoSweepSpanOf(uint8_t idx)",
+        "static void vfoSweepWidthFmt(char *b, int n, uint32_t span, bool shortUnits)", "static void vfoSweepSpanApply(uint8_t idx)",
         "static bool vfoSweepSettingsApply(void)", "static void vfoSweepSettingsDigit(int keyval)", "static void vfoSweepSettingsChange(int dir)",
         "static void vfoSweepSettingsItemText(uint8_t item, char *buffer)"]
 FUNCS = {s: func(VFO, s) for s in SIGS}
@@ -137,7 +139,7 @@ typedef struct { uint16_t rxTone; uint32_t txFreq; uint32_t rxFreq; int chMode; 
 static chan_t chanData = { 0xFFFF, 14550000U, 14550000U, RADIO_MODE_ANALOG, 0x40 }; static chan_t *currentChannelData = &chanData;
 static struct { struct { uint32_t scanSweepCurrentFreq; ticksTimer_t timer; int sweepStepSizeIndex; int sweepSampleIndex; int sweepSampleIndexIncrement; } Scan;
                 struct { char digits[FREQ_ENTER_DIGITS_MAX]; int index; } FreqEnter; } uiDataGlobal;
-static struct { uint32_t vfoScanLow[2]; uint32_t vfoScanHigh[2]; int currentVFONumber; } nonVolatileSettings;
+static struct { uint32_t vfoScanLow[2]; uint32_t vfoScanHigh[2]; int currentVFONumber; uint16_t vfoSweepSettings; } nonVolatileSettings;
 #define settingsSet(a, b) ((a) = (b))
 static struct { const char *off; } langData = { "Off" }; static typeof(langData) *currentLanguage = &langData;
 /* приймач: рівень залежить від частоти, на яку НАСПРАВДІ перебудовано */
@@ -171,6 +173,8 @@ static int dmrAesEnsureCustomDataRegion(void) { return 1; }   /* R143 */
 static bool codeplugSetOpenGD77CustomData(int t, uint8_t *buf, int len) { (void)t; if ((flashLen != 0) && (flashLen != len)) return false; memcpy(flashBlk, buf, (size_t)len); flashLen = len; flashWrites++; return true; }
 /* змінні огляду (R120 і раніше) */
 static bool vfoSweepWide = false; static uint8_t vfoSweepSubIndex = 0, vfoSweepColumnPeak = 0;
+#define VFO_SWEEP_SETTINGS_WORD(stepIdx, floor, gain) \
+	((uint16_t)((((stepIdx) & 0x7) << 12) | (((floor) & 0x1F) << 7) | ((gain) & 0x7F) | (vfoSweepWide ? VFO_SWEEP_WIDE_FLAG : 0)))
 static bool vfoSweepAutoScroll = false, vfoSweepScrollPending = false;
 static uint8_t vfoSweepSamples[VFO_SWEEP_NUM_SAMPLES];
 static bool vfoSweepAutoScale = true, vfoSweepAutoPrimed = false;
@@ -303,6 +307,21 @@ int main(void)
 		printf("T10 worst=%%d typing=%%s\n", worst, buf);
 		vfoSweepSetTail = 1; vfoSweepSettingsItemText(3, buf); printf("T10 tail=%%s", buf); vfoSweepSetMax = 4; vfoSweepSettingsItemText(4, buf); printf(" max=%%s\n", buf);
 	}
+	/* Т11: «Центр» -- рядок 1 ширина (ручкою, межі 0..7), рядок 2 центр (лише показ), зелена пише ширину як SK2 + ручка */
+	{
+		char b1[SCREEN_LINE_BUFFER_SIZE], b2[SCREEN_LINE_BUFFER_SIZE], b3[SCREEN_LINE_BUFFER_SIZE], b4[SCREEN_LINE_BUFFER_SIZE];
+		uint32_t lo0;
+		vfoSweepSetRange = false; vfoSweepSetTyped = 0; vfoSweepWide = false; uiDataGlobal.Scan.sweepStepSizeIndex = 6;
+		vfoSweepSetLo = nonVolatileSettings.vfoScanLow[0]; vfoSweepSetHi = nonVolatileSettings.vfoScanHigh[0];   /* межі не змінено (як після відкриття) */
+		nonVolatileSettings.vfoSweepSettings = (uint16_t)((6 << 12) | (5 << 7) | 33);
+		vfoSweepSetSpan = vfoSweepSpanIdx(); vfoSweepSettingsItemText(1, b1); vfoSweepSettingsItemText(2, b2);
+		vfoSweepSetSel = 1; vfoSweepSettingsChange(1); vfoSweepSettingsItemText(1, b3); vfoSweepSettingsChange(1);
+		printf("T11 idx=%%u w=%%s c=%%s up=%%s clamp=%%u\n", vfoSweepSpanIdx(), b1, b2, b3, vfoSweepSetSpan);
+		lo0 = vfoSweepSetLo; vfoSweepSetSel = 2; vfoSweepSettingsChange(1);
+		vfoSweepSetSel = 1; { bool ok = vfoSweepSettingsApply(); printf("T11 apply ok=%%d wide=%%d word=%%04x lo=%%d\n", ok, vfoSweepWide, nonVolatileSettings.vfoSweepSettings, vfoSweepSetLo == lo0); }
+		vfoSweepSetSpan = 0; for (int i = 0; i < 3; i++) vfoSweepSettingsChange(-1); vfoSweepSettingsItemText(1, b4); vfoSweepSettingsApply();
+		printf("T11 low=%%s idx=%%u wide=%%d word=%%04x\n", b4, uiDataGlobal.Scan.sweepStepSizeIndex, vfoSweepWide, nonVolatileSettings.vfoSweepSettings);
+	}
 	return 0;
 }
 '''
@@ -369,10 +388,16 @@ def verdict(out):
     if g("T9", 3) != "clamp tail=5 max=0 mode=1":
         bad.append("Т9 зміна значень: %s" % g("T9", 3))
     m = re.match(r"worst=(\d+) typing=(.*)", g("T10"))
-    if not m or int(m.group(1)) > 16 or m.group(2) != "Від:145.---":
+    if not m or int(m.group(1)) > 16 or m.group(2) != "145.---":   # «Від» -- значком ліворуч (2026-12-27)
         bad.append("Т10 ширина/введення: %s" % g("T10"))
     if g("T10", 1) != "tail=Слух. мін.:0.8с max=Слух. макс.:30с":
         bad.append("Т10 значення: %s" % g("T10", 1))
+    if g("T11") != "idx=6 w=2 МГц c=145.500 up=20 МГц clamp=7":
+        bad.append("Т11 «Центр» ширина/центр: %s" % g("T11"))
+    if g("T11", 1) != "apply ok=1 wide=1 word=e2a1 lo=1":
+        bad.append("Т11 зелена: ширина 20 МГц: %s" % g("T11", 1))
+    if g("T11", 2) != "low=31 кГц idx=0 wide=0 word=02a1":
+        bad.append("Т11 найвужча ширина: %s" % g("T11", 2))
     return bad
 
 

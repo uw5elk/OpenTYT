@@ -61,6 +61,10 @@
 #define SPS_TAIL           "Listen min"
 #define SPS_MAX            "Listen max"
 #define SPS_SECONDS        "s"
+#define SPS_KHZ            "kHz"
+#define SPS_MHZ            "MHz"
+#define SPS_K_SHORT        "k"
+#define SPS_M_SHORT        "M"
 #endif
 #endif
 
@@ -495,6 +499,7 @@ static uint32_t vfoSweepSetHi = 0;
 static uint8_t  vfoSweepSetTail = VFO_SWEEP_TAIL_DEFAULT;
 static uint8_t  vfoSweepSetMax = VFO_SWEEP_MAX_DEFAULT;
 static bool     vfoSweepSetRange = false;
+static uint8_t  vfoSweepSetSpan = 0;   // «Центр»: ширина огляду, 0..6 -- VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE, 7 -- широкий (20 МГц)
 
 /* R120-SPECTRUM: vfoSweepAvg[160] (середнє підвимірів) прибрано. Поріг і нижня межа масштабу тепер рахуються з того
  * самого трасування, що малюється (vfoSweepSamples, пік-детектор), -- інакше на широкому огляді шум малювався на ~14
@@ -579,6 +584,64 @@ static uint32_t vfoSweepSpan(void)
 
 	return ((uint32_t)vfoSweepSubStep() * VFO_SWEEP_NUM_SAMPLES * vfoSweepSubSamples())
 			/ VFO_SWEEP_PIXELS_PER_STEP;
+}
+
+/* Ширина огляду «Центр» (його питання 2026-12-27: «має ж десь вказуватись ширина»): 0..6 -- таблиця кроків, 7 -- широкий. */
+#define VFO_SWEEP_SPAN_WIDE 7
+
+static uint8_t vfoSweepSpanIdx(void)
+{
+	return (vfoSweepWide ? VFO_SWEEP_SPAN_WIDE : (uint8_t)uiDataGlobal.Scan.sweepStepSizeIndex);
+}
+
+static uint32_t vfoSweepSpanOf(uint8_t idx)
+{
+	return (((uint32_t)VFO_SWEEP_SCAN_RANGE_SAMPLE_STEP_TABLE[((idx >= VFO_SWEEP_SPAN_WIDE) ? VFO_SWEEP_WIDE_SUBSTEP_IDX : idx)] *
+			VFO_SWEEP_NUM_SAMPLES * ((idx >= VFO_SWEEP_SPAN_WIDE) ? VFO_SWEEP_WIDE_SUBSAMPLES : 1)) / VFO_SWEEP_PIXELS_PER_STEP);
+}
+
+/* «1 МГц» / «500 кГц»; коротко -- «1М» / «500к» (шапка). span -- у 10 Гц. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepWidthFmt(char *b, int n, uint32_t span, bool shortUnits)
+{
+	if (span >= 100000U)
+	{
+		snprintf(b, n, (shortUnits ? "%u%s" : "%u %s"), (unsigned)((span + 50000U) / 100000U), (shortUnits ? SPS_M_SHORT : SPS_MHZ));
+	}
+	else
+	{
+		snprintf(b, n, (shortUnits ? "%u%s" : "%u %s"), (unsigned)((span + 50U) / 100U), (shortUnits ? SPS_K_SHORT : SPS_KHZ));
+	}
+}
+
+/* Зелена в налаштуваннях: ширину -- як SK2 + ручка у спектрі (той самий запис налаштувань). */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepSpanApply(uint8_t idx)
+{
+	if (idx == vfoSweepSpanIdx())
+	{
+		return;
+	}
+	vfoSweepWide = (idx >= VFO_SWEEP_SPAN_WIDE);
+	if (vfoSweepWide == false)
+	{
+		uiDataGlobal.Scan.sweepStepSizeIndex = idx;
+	}
+	settingsSet(nonVolatileSettings.vfoSweepSettings, VFO_SWEEP_SETTINGS_WORD(uiDataGlobal.Scan.sweepStepSizeIndex,
+			((nonVolatileSettings.vfoSweepSettings >> 7) & 0x1F), (nonVolatileSettings.vfoSweepSettings & 0x7F)));
+}
+
+/* Ширина огляду для шапки спектра («Ефір»): «1М», «500к». */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+void uiVFOModeSweepWidthText(char *b, int n)
+{
+	vfoSweepWidthFmt(b, n, vfoSweepSpan(), true);
 }
 
 // R120-SPECTRUM: нижня межа -- завжди автоматична (із трасування; ручна межа з налаштувань -- до 24 відліків, нижче шуму цієї
@@ -3824,6 +3887,7 @@ static void vfoSweepSettingsOpen(void)
 	vfoSweepSetTail = vfoSweepCfgTail;
 	vfoSweepSetMax = vfoSweepCfgMax;
 	vfoSweepSetRange = vfoSweepCfgRange;
+	vfoSweepSetSpan = vfoSweepSpanIdx();
 	freqEnterReset();
 	vfoSweepSettingsDraw();
 }
@@ -3869,6 +3933,10 @@ static bool vfoSweepSettingsApply(void)
 	vfoSweepCfgTail = vfoSweepSetTail;
 	vfoSweepCfgMax = vfoSweepSetMax;
 	vfoSweepCfgRange = vfoSweepSetRange;
+	if (vfoSweepSetRange == false)
+	{
+		vfoSweepSpanApply(vfoSweepSetSpan);
+	}
 
 	return vfoSweepCfgSave();
 }
@@ -3904,6 +3972,9 @@ static void vfoSweepSettingsDigit(int keyval)
 	}
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))   /* за кодеком (запас до кодека) */
+#endif
 static void vfoSweepSettingsChange(int dir)
 {
 	switch (vfoSweepSetSel)
@@ -3913,6 +3984,15 @@ static void vfoSweepSettingsChange(int dir)
 			break;
 		case VFO_SWEEP_SET_FROM:
 		case VFO_SWEEP_SET_TO:
+			if (vfoSweepSetRange == false)
+			{
+				// «Центр»: рядок 1 -- ширина (ручкою, як SK2 + ручка у спектрі), рядок 2 -- центр (лише показ)
+				if (vfoSweepSetSel == VFO_SWEEP_SET_FROM)
+				{
+					vfoSweepSetSpan = (uint8_t)SAFE_MAX(0, SAFE_MIN(VFO_SWEEP_SPAN_WIDE, ((int)vfoSweepSetSpan + dir)));
+				}
+				break;
+			}
 			{
 				uint32_t *f = ((vfoSweepSetSel == VFO_SWEEP_SET_FROM) ? &vfoSweepSetLo : &vfoSweepSetHi);
 				int32_t nf = ((int32_t)*f + (dir * VFO_SWEEP_SET_KNOB_STEP));
@@ -3957,12 +4037,20 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 	if (KEYCHECK_PRESS(ev->keys, KEY_FRONT_DOWN))
 	{
 		vfoSweepSetSel = (uint8_t)((vfoSweepSetSel + 1) % VFO_SWEEP_SET_NUM);
+		if ((vfoSweepSetSel == VFO_SWEEP_SET_TO) && (vfoSweepSetRange == false))
+		{
+			vfoSweepSetSel++;   // «Центр»: рядок центру -- лише показ
+		}
 		vfoSweepSetTyped = 0;
 		freqEnterReset();
 	}
 	else if (KEYCHECK_PRESS(ev->keys, KEY_FRONT_UP))
 	{
 		vfoSweepSetSel = (uint8_t)((vfoSweepSetSel + (VFO_SWEEP_SET_NUM - 1)) % VFO_SWEEP_SET_NUM);
+		if ((vfoSweepSetSel == VFO_SWEEP_SET_TO) && (vfoSweepSetRange == false))
+		{
+			vfoSweepSetSel--;
+		}
 		vfoSweepSetTyped = 0;
 		freqEnterReset();
 	}
@@ -3980,7 +4068,7 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 		// KEY_WAITLONG), а menuGetKeypadKeyValue() шукає KEY_MOD_PRESS -- завжди 99, і цифри на залізі не діяли.
 		int keyval = (ev->keys.key - KEY_0);
 
-		if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && (keyval < 10) &&
+		if (((vfoSweepSetSel == VFO_SWEEP_SET_FROM) || (vfoSweepSetSel == VFO_SWEEP_SET_TO)) && vfoSweepSetRange && (keyval < 10) &&
 				(((vfoSweepSetTyped == 0) && (keyval == 0)) == false))   // як стоковий екран: частоти < 100 МГц нема
 		{
 			vfoSweepSettingsDigit(keyval);
@@ -4009,6 +4097,9 @@ static void vfoSweepSettingsKey(uiEvent_t *ev)
 	vfoSweepSettingsDraw();
 }
 
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))   /* за кодеком (запас до кодека) */
+#endif
 static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 {
 	switch (item)
@@ -4021,6 +4112,17 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 		case VFO_SWEEP_SET_TO:
 			{
 				uint32_t f = ((item == VFO_SWEEP_SET_FROM) ? vfoSweepSetLo : vfoSweepSetHi);
+
+				if (vfoSweepSetRange == false)
+				{
+					// «Центр»: ширина «1 МГц» / центр «144.800» -- значки ліворуч (vfoSweepSettingsRow)
+					if (item == VFO_SWEEP_SET_FROM)
+					{
+						vfoSweepWidthFmt(buffer, SCREEN_LINE_BUFFER_SIZE, vfoSweepSpanOf(vfoSweepSetSpan), false);
+						break;
+					}
+					f = currentChannelData->rxFreq;
+				}
 
 				if ((item == vfoSweepSetSel) && (vfoSweepSetTyped > 0))
 				{
@@ -4072,7 +4174,10 @@ static void vfoSweepSettingsRow(uint8_t i, int16_t y, bool focused, const char *
 
 	if ((i == VFO_SWEEP_SET_FROM) || (i == VFO_SWEEP_SET_TO))
 	{
-		displayDrawXBitmap(tx, y, ((i == VFO_SWEEP_SET_FROM) ? spsIconFrom : spsIconTo), SPS_ICON_W, SPS_ICON_H, (focused == false));
+		const uint8_t *icon = (vfoSweepSetRange ? ((i == VFO_SWEEP_SET_FROM) ? spsIconFrom : spsIconTo)
+				: ((i == VFO_SWEEP_SET_FROM) ? spsIconWidth : spsIconCentre));
+
+		displayDrawXBitmap(tx, y, icon, SPS_ICON_W, SPS_ICON_H, (focused == false));
 		tx = (int16_t)(tx + SPS_ICON_W + 4);
 	}
 	displayPrintCore(tx, y, buffer, FONT_SIZE_3, TEXT_ALIGN_LEFT, focused);

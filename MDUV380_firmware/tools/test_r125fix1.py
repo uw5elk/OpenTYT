@@ -57,7 +57,8 @@ SIG_CODE = "static int8_t vfoSweepSmeterCode(int dbm)"
 SIG_DRAW = "static void vfoSweepDrawSmeter(bool clear, bool render)"
 SIG_TICK = "static void vfoSweepSmeterTick(void)"
 SIG_SET = "static void vfoSweepSettingsDraw(void)"
-F = {s: func(VFO, s) for s in (SIG_CODE, SIG_DRAW, SIG_TICK, SIG_SET)}
+SIG_ROW = "static void vfoSweepSettingsRow(uint8_t i, int16_t y, bool focused, const char *buffer)"   # рядок зі значками (2026-12-27)
+F = {s: func(VFO, s) for s in (SIG_CODE, SIG_DRAW, SIG_TICK, SIG_SET, SIG_ROW)}
 
 a = VFO.index("// R125-FIX1: S-метр сигналу, що слухаємо")
 b = VFO.index("static uint16_t vfoSweepSmCnt = 0;\n") + len("static uint16_t vfoSweepSmCnt = 0;\n")
@@ -74,7 +75,12 @@ HARNESS = r'''
 #include <stdbool.h>
 #include <stdlib.h>
 #include "user_interface/languages/spectrum_ua.h"
+#include "user_interface/spectrum_icons.h"
 #define SCREEN_LINE_BUFFER_SIZE 17
+#define VFO_SWEEP_SET_MODE 0
+#define VFO_SWEEP_SET_FROM 1
+#define VFO_SWEEP_SET_TO 2
+static bool vfoSweepSetRange = false;
 #define DISPLAY_SIZE_X 160
 #define DISPLAY_SIZE_Y 128
 #define DISPLAY_Y_POS_TX_FREQ 96
@@ -104,6 +110,7 @@ static void displayFillRect(int x, int y, int w, int h, bool inv) { LOGF("F %%d 
 static void displayFillRoundRect(int x, int y, int w, int h, int r, bool inv) { }
 static void displayPrintCentered(int y, const char *t, int f) { LOGF("C %%d %%s\n", y, t); }
 static void displayPrintCore(int x, int y, const char *t, int f, int a, bool i) { LOGF("P %%d %%s\n", y, t); }
+static void displayDrawXBitmap(int x, int y, const uint8_t *b, int w, int h, bool i) { LOGF("X %%d %%d\n", x, y); }
 static void displayRenderRows(int a, int b) { LOGF("R %%d %%d\n", a, b); }
 static void displayThemeApply(int a, int b) { }
 static void displayThemeResetToDefault(void) { }
@@ -137,7 +144,7 @@ def build(funcs):
     t = tempfile.mkdtemp()
     c = os.path.join(t, "h.c")
     src = HARNESS % {"SMETER": SMETER_DEFS, "SETDEFS": SETDEFS, "VARS": SMVARS,
-                     "FUNCS": funcs[SIG_CODE] + "\n" + funcs[SIG_DRAW] + "\n" + funcs[SIG_TICK] + "\n" + funcs[SIG_SET]}
+                     "FUNCS": funcs[SIG_CODE] + "\n" + funcs[SIG_DRAW] + "\n" + funcs[SIG_TICK] + "\n" + funcs[SIG_ROW] + "\n" + funcs[SIG_SET]}
     with open(c, "w", encoding="cp1251", errors="replace") as f:
         f.write(src)
     r = subprocess.run(["gcc", "-std=gnu11", "-w", "-I", INC, "-o", os.path.join(t, "h"), c], capture_output=True)

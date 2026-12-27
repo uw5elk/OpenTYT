@@ -2861,17 +2861,30 @@ static int16_t efirSweepHeardChips(int16_t x)
 }
 #endif
 
-/* «Від-До» -- значком (його прохання 2026-12-27): залита фішка, значок кольором тла. Код -- за кодеком. */
+/* Огляд у шапці спектра значком (його прохання 2026-12-27): «Від-До» -- |↔|; «Центр» -- ←|→ і ширина («1М»). Залита фішка, значок і текст
+ * кольором тла. Код -- за кодеком. */
 #if defined(STM32F405xx)
 __attribute__((section(".sfr_test_text"), noinline))
 #endif
-static int16_t efirSweepRangeChip(void)
+static int16_t efirSweepModeChip(bool range)
 {
+	char w[8] = "";
+	int16_t cw;
+
+	if (range == false)
+	{
+		uiVFOModeSweepWidthText(w, sizeof(w));
+	}
+	cw = (int16_t)(SPS_ICON_W + 4 + (int16_t)(strlen(w) * 8));
 	displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG_HEADER_TEXT);
-	displayFillRoundRect(1, EFH_Y, (SPS_ICON_W + 4), EFH_H, 2, true);
+	displayFillRoundRect(1, EFH_Y, cw, EFH_H, 2, true);
 	displayThemeApply(THEME_ITEM_FG_CSS_SQL_VALUES, THEME_ITEM_BG);
-	displayDrawXBitmap(3, (EFH_Y + 1), spsIconRange, SPS_ICON_W, SPS_ICON_H, false);
-	return (int16_t)(1 + SPS_ICON_W + 4 + 1);
+	displayDrawXBitmap(3, (EFH_Y + 1), (range ? spsIconRange : spsIconWidth), SPS_ICON_W, SPS_ICON_H, false);
+	if (range == false)
+	{
+		displayPrintCore((int16_t)(3 + SPS_ICON_W), EFH_TEXT_Y, w, FONT_SIZE_3, TEXT_ALIGN_LEFT, true);
+	}
+	return (int16_t)(1 + cw + 1);
 }
 
 static void efirRenderSweepHeader(void)
@@ -2881,7 +2894,7 @@ static void efirRenderSweepHeader(void)
 
 	displayThemeApply(THEME_ITEM_FG_HEADER_TEXT, THEME_ITEM_BG_HEADER_TEXT);
 	displayFillRect(0, 0, DISPLAY_SIZE_X, EFIR_HEADER_H, true);
-	x = (uiVFOModeSweepRange(&lo, &hi) ? efirSweepRangeChip() : efirHeaderChip(1, EFIR_SWEEP_CENTRE, THEME_ITEM_FG_CSS_SQL_VALUES, true, false));
+	x = efirSweepModeChip(uiVFOModeSweepRange(&lo, &hi));
 	if (uiVFOModeSweepIsAutoScrolling())
 	{
 		char mark[6];
