@@ -57,6 +57,9 @@ extern Task_t hrc6000Task;
 #define PC_CALL_FLAG            0x03
 
 extern volatile int slotState;
+#if defined(YSF_AMS_ENABLED)
+extern volatile bool hrcSweepMonitor;   /* спектр слухає DMR: будь-який CC і TS, без фільтра TG */
+#endif
 extern volatile uint8_t DMR_frame_buffer[DMR_FRAME_BUFFER_SIZE];
 extern volatile bool updateLastHeard;
 extern volatile int dmrMonitorCapturedTS;

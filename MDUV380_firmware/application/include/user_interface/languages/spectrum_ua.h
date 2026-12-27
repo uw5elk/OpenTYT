@@ -22,6 +22,9 @@
 #define SPS_TAIL           "—лух. м≥н."
 #define SPS_MAX            "—лух. макс."
 #define SPS_SECONDS        "с"
+#define SPS_FILTER         "ћоди"      /* €к≥ моди слухати (2026-12-27) */
+#define SPS_ALL            "”с≥"
+#define SPS_SAVED          "«бережено канал"
 #define SPS_KHZ            "к√ц"   /* ширина огл€ду в режим≥ Ђ÷ентрї */
 #define SPS_MHZ            "ћ√ц"
 #define SPS_K_SHORT        "к"     /* те саме коротко -- у шапц≥ спектра */

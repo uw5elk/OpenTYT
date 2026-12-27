@@ -61,6 +61,9 @@
 #define SPS_TAIL           "Listen min"
 #define SPS_MAX            "Listen max"
 #define SPS_SECONDS        "s"
+#define SPS_FILTER         "Modes"
+#define SPS_ALL            "All"
+#define SPS_SAVED          "Saved: ch"
 #define SPS_KHZ            "kHz"
 #define SPS_MHZ            "MHz"
 #define SPS_K_SHORT        "k"
@@ -111,6 +114,11 @@ static void clearNuisance(void);
 #if defined(ENABLE_FAST_SCAN)
 static void vfoSweepStopListening(void);
 static void vfoSweepListenFm(uint32_t f);
+#if defined(YSF_AMS_ENABLED)
+static void vfoSweepInfoTick(void);
+static bool vfoSweepInfoDraw(void);
+static void vfoSweepSaveChannel(void);
+#endif
 static void vfoSweepDrawPeakMarker(void);
 static void vfoSweepThresholdStep(bool up);
 static void vfoSweepDrawLastFound(bool render);
@@ -282,8 +290,19 @@ static bool          vfoSweepListenCssOff = false;       // FM VFO з RX-суб�
 #if defined(YSF_AMS_ENABLED)
 static bool          vfoSweepListenDetect = false;       // автовизначення мод: слухаємо модемом YSF (чип -- цифра, FM звучить через AMS)
 static bool          vfoSweepListenWasFm = false;        // до прослуховування VFO був FM: повернути аналоговий режим
-static bool          vfoSweepListenFmPending = false;    // розпізнавання скінчилось не на YSF: на наступному тіку -- слухати FM, як раніше
+static uint8_t       vfoSweepListenPending = 0;          // розпізнавання скінчилось: SWEEP_HEARD_FM / _DMR -- слухати так, коли модем звільнить чип
+static bool          vfoSweepListenDmr = false;          // слухаємо DMR (будь-який CC і TS, hrcSweepMonitor)
 static uint32_t      vfoSweepDetectStartMs = 0;
+static uint16_t      vfoSweepToneHz10 = 0;               // тон CTCSS сигналу FM (з розпізнавання), Гц x 10
+static uint8_t       vfoSweepCfgFilter = 0;              // які моди слухати: 0 -- усі, SWEEP_HEARD_FM / _DMR / _YSF -- лише її (блок 20, байт 3)
+static uint8_t       vfoSweepSetFilter = 0;
+static uint16_t      vfoSweepSavedIdx = 0;               // «Збережено: канал N» -- у рядку відомостей ~2,5 с
+static uint32_t      vfoSweepSavedMs = 0;
+static uint32_t      vfoSweepInfoSig = 0;                // що зараз у рядку відомостей (0 -- звичайний вміст)
+#define VFO_SWEEP_HT_NONE 0U
+#define VFO_SWEEP_HT_HOLD 1U
+#define VFO_SWEEP_HT_SKIP 2U
+#define VFO_SWEEP_SAVED_MS 2500U
 #define VFO_SWEEP_DETECT_MS 1000U   // скільки модем YSF розпізнає моду; не YSF -- далі звичайний FM зі звуком (wx10: звуку не було)
 #endif
 static uint32_t      vfoSweepLastFoundFreq = 0;
@@ -474,7 +493,7 @@ static int32_t  vfoSweepSmSum = 0;
 static uint16_t vfoSweepSmCnt = 0;
 //
 // Налаштування з блока 20 (CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG, 4 Б): [0] версія 1; [1] біти 0-3 -- індекс мін., 4-7 -- макс.;
-// [2] біт 0 -- «Від–До»; [3] резерв 0. Нема блока / інша версія / індекс поза межами -- типові (= поведінка R123).
+// [2] біт 0 -- «Від–До»; [3] біти 0-1 -- які моди слухати (0 -- усі, 1 FM, 2 DMR, 3 YSF; стара прошивка пише 0). Нема блока / інша версія / індекс поза межами -- типові (= поведінка R123).
 #define VFO_SWEEP_CFG_VERSION      1
 #define VFO_SWEEP_CFG_LEN          4
 #define VFO_SWEEP_CFG_FLAG_RANGE   0x01
@@ -492,7 +511,12 @@ static uint8_t  vfoSweepRangeN = 1;            // вимірів на стовп
 #define VFO_SWEEP_SET_TO           2
 #define VFO_SWEEP_SET_TAIL         3
 #define VFO_SWEEP_SET_MAX          4
+#if defined(YSF_AMS_ENABLED)
+#define VFO_SWEEP_SET_FILTER       5        // «Моди»: усі / FM / DMR / YSF (2026-12-27)
+#define VFO_SWEEP_SET_NUM          6
+#else
 #define VFO_SWEEP_SET_NUM          5
+#endif
 #define VFO_SWEEP_SET_DIGITS       6        // кГц: «145500» = 145,500 МГц (як половина 12 цифр екрана скану VFO)
 #define VFO_SWEEP_SET_KNOB_STEP    10000    // 10 Гц: ручка на «Від»/«До» -- +-100 кГц
 static bool     vfoSweepSetOpen = false;
@@ -1874,6 +1898,16 @@ static void handleEvent(uiEvent_t *ev)
 
 	if (uiDataGlobal.Scan.active && (ev->events & KEY_EVENT))
 	{
+#if defined(YSF_AMS_ENABLED)
+		// SK2 + зелена, поки спектр слухає: знайдену частоту з модою -- у новий канал (2026-12-27)
+		if ((screenOperationMode[nonVolatileSettings.currentVFONumber] == VFO_SCREEN_OPERATION_SWEEP) && BUTTONCHECK_DOWN(ev, BUTTON_SK2) &&
+				(ev->keys.key == KEY_GREEN))
+		{
+			vfoSweepSaveChannel();
+			keyboardReset();
+			return;
+		}
+#endif
 		if (BUTTONCHECK_DOWN(ev, BUTTON_SK2) == 0)
 		{
 #if defined(ENABLE_FAST_SCAN)
@@ -3824,12 +3858,17 @@ bool uiVFOModeSweepRange(uint32_t *lo, uint32_t *hi)
 }
 
 /* ---- блок 20 ---- */
-static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool range)
+static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool range, uint8_t filter)
 {
 	raw[0] = VFO_SWEEP_CFG_VERSION;
 	raw[1] = (uint8_t)((tail & 0x0F) | ((maxIdx & 0x0F) << 4));
 	raw[2] = (range ? VFO_SWEEP_CFG_FLAG_RANGE : 0);
+#if defined(YSF_AMS_ENABLED)
+	raw[3] = (uint8_t)(filter & 0x03);
+#else
 	raw[3] = 0;
+	(void)filter;
+#endif
 }
 
 static void vfoSweepCfgLoad(void)
@@ -3839,6 +3878,9 @@ static void vfoSweepCfgLoad(void)
 	vfoSweepCfgTail = VFO_SWEEP_TAIL_DEFAULT;
 	vfoSweepCfgMax = VFO_SWEEP_MAX_DEFAULT;
 	vfoSweepCfgRange = false;
+#if defined(YSF_AMS_ENABLED)
+	vfoSweepCfgFilter = 0;
+#endif
 
 	if (codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG, raw, VFO_SWEEP_CFG_LEN) && (raw[0] == VFO_SWEEP_CFG_VERSION))
 	{
@@ -3848,6 +3890,9 @@ static void vfoSweepCfgLoad(void)
 		vfoSweepCfgTail = ((tail < VFO_SWEEP_TAIL_NUM) ? tail : VFO_SWEEP_TAIL_DEFAULT);   // поза межами -- типове
 		vfoSweepCfgMax = ((maxIdx < VFO_SWEEP_MAX_NUM) ? maxIdx : VFO_SWEEP_MAX_DEFAULT);
 		vfoSweepCfgRange = ((raw[2] & VFO_SWEEP_CFG_FLAG_RANGE) != 0);
+#if defined(YSF_AMS_ENABLED)
+		vfoSweepCfgFilter = (uint8_t)(raw[3] & 0x03);
+#endif
 	}
 }
 
@@ -3857,11 +3902,15 @@ static bool vfoSweepCfgSave(void)
 	uint8_t raw[VFO_SWEEP_CFG_LEN];
 	uint8_t old[VFO_SWEEP_CFG_LEN];
 
-	vfoSweepCfgBuild(raw, vfoSweepCfgTail, vfoSweepCfgMax, vfoSweepCfgRange);
+#if defined(YSF_AMS_ENABLED)
+	vfoSweepCfgBuild(raw, vfoSweepCfgTail, vfoSweepCfgMax, vfoSweepCfgRange, vfoSweepCfgFilter);
+#else
+	vfoSweepCfgBuild(raw, vfoSweepCfgTail, vfoSweepCfgMax, vfoSweepCfgRange, 0);
+#endif
 
 	if (codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_SPECTRUM_CFG, old, VFO_SWEEP_CFG_LEN) == false)
 	{
-		vfoSweepCfgBuild(old, VFO_SWEEP_TAIL_DEFAULT, VFO_SWEEP_MAX_DEFAULT, false);
+		vfoSweepCfgBuild(old, VFO_SWEEP_TAIL_DEFAULT, VFO_SWEEP_MAX_DEFAULT, false, 0);
 	}
 
 	if (memcmp(old, raw, VFO_SWEEP_CFG_LEN) == 0)
@@ -3895,6 +3944,9 @@ static void vfoSweepSettingsOpen(void)
 	vfoSweepSetMax = vfoSweepCfgMax;
 	vfoSweepSetRange = vfoSweepCfgRange;
 	vfoSweepSetSpan = vfoSweepSpanIdx();
+#if defined(YSF_AMS_ENABLED)
+	vfoSweepSetFilter = vfoSweepCfgFilter;
+#endif
 	freqEnterReset();
 	headerRowIsDirty = true;   // мода сигналу (FM/DMR/YSF) у шапці -- лише поки слухаємо
 	vfoSweepSettingsDraw();
@@ -3941,6 +3993,9 @@ static bool vfoSweepSettingsApply(void)
 	vfoSweepCfgTail = vfoSweepSetTail;
 	vfoSweepCfgMax = vfoSweepSetMax;
 	vfoSweepCfgRange = vfoSweepSetRange;
+#if defined(YSF_AMS_ENABLED)
+	vfoSweepCfgFilter = vfoSweepSetFilter;
+#endif
 	if (vfoSweepSetRange == false)
 	{
 		vfoSweepSpanApply(vfoSweepSetSpan);
@@ -4033,6 +4088,11 @@ static void vfoSweepSettingsChange(int dir)
 				vfoSweepSetMax--;
 			}
 			break;
+#if defined(YSF_AMS_ENABLED)
+		case VFO_SWEEP_SET_FILTER:
+			vfoSweepSetFilter = (uint8_t)((vfoSweepSetFilter + ((dir > 0) ? 1U : 3U)) % 4U);   /* усі -> FM -> DMR -> YSF -> усі */
+			break;
+#endif
 		default:
 			break;
 	}
@@ -4158,6 +4218,15 @@ static void vfoSweepSettingsItemText(uint8_t item, char *buffer)
 				}
 			}
 			break;
+#if defined(YSF_AMS_ENABLED)
+		case VFO_SWEEP_SET_FILTER:
+			{
+				static const char *const FILT[4] = { SPS_ALL, "FM", "DMR", "YSF" };
+
+				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s:%s", SPS_FILTER, FILT[vfoSweepSetFilter & 3U]);
+			}
+			break;
+#endif
 		default:   // VFO_SWEEP_SET_MAX
 			if (VFO_SWEEP_MAX_S[vfoSweepSetMax] == 0)
 			{
@@ -4200,6 +4269,7 @@ static void vfoSweepSettingsRow(uint8_t i, int16_t y, bool focused, const char *
 #define VFO_SWEEP_SET_TITLE_Y      VFO_SWEEP_GRAPH_START_Y
 #define VFO_SWEEP_SET_ITEM_Y       (VFO_SWEEP_GRAPH_START_Y + 10)
 #define VFO_SWEEP_SET_HINT_Y       (DISPLAY_SIZE_Y - 8)
+#define VFO_SWEEP_SET_ROWS         5        // рядків пунктів на екрані (між назвою і підказкою)
 static void vfoSweepSettingsDraw(void)
 {
 	char buffer[SCREEN_LINE_BUFFER_SIZE];
@@ -4216,9 +4286,12 @@ static void vfoSweepSettingsDraw(void)
 	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "VFO %c", (char)('A' + nonVolatileSettings.currentVFONumber));
 	displayPrintCentered((VFO_SWEEP_SET_TITLE_Y + 1), buffer, FONT_SIZE_1);
 
-	for (uint8_t i = 0; i < VFO_SWEEP_SET_NUM; i++)
+	/* 2026-12-27: пунктів може бути більше, ніж рядків (6-й -- «Моди»): список прокручується за вибраним пунктом */
+	const uint8_t first = ((vfoSweepSetSel >= VFO_SWEEP_SET_ROWS) ? (uint8_t)(vfoSweepSetSel - (VFO_SWEEP_SET_ROWS - 1)) : 0U);
+
+	for (uint8_t i = first; (i < VFO_SWEEP_SET_NUM) && (i < (first + VFO_SWEEP_SET_ROWS)); i++)
 	{
-		int16_t y = (int16_t)(VFO_SWEEP_SET_ITEM_Y + (i * MENU_ENTRY_HEIGHT));
+		int16_t y = (int16_t)(VFO_SWEEP_SET_ITEM_Y + ((i - first) * MENU_ENTRY_HEIGHT));
 		bool focused = (i == vfoSweepSetSel);
 
 		vfoSweepSettingsItemText(i, buffer);
@@ -4276,6 +4349,12 @@ static void vfoSweepDrawCursorFreq(void)
 	char buffer[SCREEN_LINE_BUFFER_SIZE];
 	uint32_t f = (uiDataGlobal.reverseRepeaterVFO ? currentChannelData->txFreq : currentChannelData->rxFreq);
 
+#if defined(YSF_AMS_ENABLED)
+	if (vfoSweepInfoDraw())
+	{
+		return;   /* слухаємо: на місці частоти VFO -- відомості про сигнал */
+	}
+#endif
 	displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
 	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u.%05u", (unsigned)(f / 100000U), (unsigned)(f % 100000U));
 	displayThemeApply(THEME_ITEM_FG_RX_FREQ, THEME_ITEM_BG);
@@ -4352,15 +4431,23 @@ __attribute__((section(".sfr_test_text"), noinline))
 #endif
 static bool vfoSweepListenStopDetect(void)
 {
-	if ((vfoSweepListenDetect == false) && (vfoSweepListenFmPending == false))
+	if ((vfoSweepListenDetect == false) && (vfoSweepListenPending == 0U) && (vfoSweepListenDmr == false))
 	{
 		return false;
 	}
 	/* Аналіз 2026-12-27: кінець прослуховування між розпізнаванням і FM (чекаємо, поки модем звільнить чип) теж повертає VFO в аналог --
 	 * інакше VFO FM лишався б у цифрі */
 	vfoSweepListenDetect = false;
-	vfoSweepListenFmPending = false;
+	vfoSweepListenPending = 0U;
 	ysfDetectSet(false);   /* модем звільнить чип на наступному тіку (на час спектра -- і на VFO YSF) */
+	if (vfoSweepListenDmr)
+	{
+		/* DMR: фільтри -- знову з налаштувань, CC -- той, що в VFO (слухаючи, чип підлаштовувався під сигнал) */
+		vfoSweepListenDmr = false;
+		hrcSweepMonitor = false;
+		trxSetDMRColourCode(currentChannelData->txColor);
+		HRC6000ClearColorCodeSynchronisation();
+	}
 	if (vfoSweepListenWasFm)
 	{
 		vfoSweepListenWasFm = false;
@@ -4370,56 +4457,281 @@ static bool vfoSweepListenStopDetect(void)
 	return true;
 }
 
-/* Розпізнана мода -- у шапку; остання відома лишається, доки слухаємо цю частоту. */
+/* Слухати DMR (2026-12-27, його «так»): чип уже в цифрі після розпізнавання; будь-який CC (підлаштується сам) і обидва TS, без фільтра TG.
+ * Звук, світлодіод і останні абоненти -- звичайний DMR. */
 #if defined(STM32F405xx)
 __attribute__((section(".sfr_test_text"), noinline))
 #endif
-static bool vfoSweepHeardTick(void)
+static void vfoSweepListenDmrStart(void)
+{
+	vfoSweepListenDmr = true;
+	hrcSweepMonitor = true;
+	HRC6000ClearColorCodeSynchronisation();
+	trxSetFrequency(vfoSweepListenFreq, currentChannelData->txFreq, DMR_MODE_AUTO);
+}
+
+/* Розпізнана мода -- у шапку; остання відома лишається, доки слухаємо цю частоту. Повертає VFO_SWEEP_HT_*: HOLD -- слухати далі незалежно
+ * від рівня, SKIP -- ця мода не потрібна (фільтр мод), іти далі. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static uint8_t vfoSweepHeardTick(void)
 {
 	uint8_t dt = 0;
 	uint8_t m;
+	uint8_t h;
 
 	if (vfoSweepListenDetect)
 	{
+		const bool detecting = ((ticksGetMillis() - vfoSweepDetectStartMs) < VFO_SWEEP_DETECT_MS);
+
 		if ((m = ysfModemDetect(&dt)) != YSF_DET_NONE)
 		{
 			uiVFOModeSweepHeardSet(m, dt);
 		}
-		/* Його відгук на wx10: «спектр не відтворює звук». FM через AMS у модемі грає лише за шумодавом типових налаштувань і з
-		 * затримкою -- слабкий сигнал, на якому огляд зупинився, був тихим. Тож модем лише розпізнає (до VFO_SWEEP_DETECT_MS): YSF --
-		 * лишається в модемі (звук DN/VW); інакше -- чип назад в аналог, а на наступному тіку (модем уже звільнив чип) -- звичайне
-		 * прослуховування FM з відкритим звуком, як до розпізнавання. Мода в шапці: DMR, якщо бачили sync DMR, інакше FM. */
-		if ((uiVFOModeSweepHeard(&dt) != SWEEP_HEARD_YSF) && ((ticksGetMillis() - vfoSweepDetectStartMs) >= VFO_SWEEP_DETECT_MS))
+		h = uiVFOModeSweepHeard(&dt);
+		if ((h == SWEEP_HEARD_YSF) || ((h != SWEEP_HEARD_DMR) && detecting))
 		{
-			m = ((uiVFOModeSweepHeard(&dt) == SWEEP_HEARD_DMR) ? SWEEP_HEARD_DMR : SWEEP_HEARD_FM);
-			vfoSweepListenDetect = false;
-			ysfDetectSet(false);   /* аналог -- лише коли модем звільнить чип (нижче) */
-			vfoSweepListenFmPending = true;
-			uiVFOModeSweepHeardSet(m, 0);
-			return true;
+			if ((h == SWEEP_HEARD_YSF) && (vfoSweepCfgFilter != 0U) && (vfoSweepCfgFilter != SWEEP_HEARD_YSF))
+			{
+				return VFO_SWEEP_HT_SKIP;
+			}
+			/* wx11 на рації: рівень на цифровому шляху чипа нижчий за поріг огляду (той міряли в аналозі) -- прослуховування кінчалося
+			 * раніше за розпізнавання. Тож поки модем розпізнає, і поки йде виклик YSF, прослуховування тримається незалежно від рівня. */
+			return ((detecting || ysfRxCall()->active) ? VFO_SWEEP_HT_HOLD : VFO_SWEEP_HT_NONE);
 		}
-		/* wx11 на рації: FM тихо, YSF звучить, але екран мигає. Рівень на цифровому шляху чипа нижчий за поріг огляду (той міряли в
-		 * аналозі): прослуховування кінчалося за хвостом 0,8 с -- раніше за секунду розпізнавання (FM так і не вмикався), а YSF
-		 * зупинявся й одразу знову ставав на той самий сигнал (шапка, перебудова -- миготіння). Тож поки модем розпізнає, і поки
-		 * йде виклик YSF, прослуховування тримається незалежно від рівня. */
-		return (((ticksGetMillis() - vfoSweepDetectStartMs) < VFO_SWEEP_DETECT_MS) || ysfRxCall()->active);
+		/* DMR (одразу, як модем побачив sync) або за секунду нічого цифрового -- FM. Модем вимикається; FM чи DMR -- коли звільнить чип. */
+		m = ((h == SWEEP_HEARD_DMR) ? SWEEP_HEARD_DMR : SWEEP_HEARD_FM);
+		if ((vfoSweepCfgFilter != 0U) && (vfoSweepCfgFilter != m))
+		{
+			return VFO_SWEEP_HT_SKIP;
+		}
+		vfoSweepToneHz10 = ((m == SWEEP_HEARD_FM) ? ysfModemToneHz10() : 0U);   /* тон -- поки модем ще слухає */
+		vfoSweepListenDetect = false;
+		ysfDetectSet(false);
+		vfoSweepListenPending = m;
+		uiVFOModeSweepHeardSet(m, 0);
+		return VFO_SWEEP_HT_HOLD;
 	}
-	if (vfoSweepListenFmPending)
+	if (vfoSweepListenPending != 0U)
 	{
 		if (ysfModemHolding())
 		{
-			return true;   /* модем ще не звільнив чип -- чекаємо (тік -- 25 мс) */
+			return VFO_SWEEP_HT_HOLD;   /* модем ще не звільнив чип -- чекаємо (тік -- 25 мс) */
 		}
-		vfoSweepListenFmPending = false;
+		m = vfoSweepListenPending;
+		vfoSweepListenPending = 0U;
+		if (m == SWEEP_HEARD_DMR)
+		{
+			vfoSweepListenDmrStart();
+			return VFO_SWEEP_HT_HOLD;
+		}
 		if (vfoSweepListenWasFm)
 		{
 			vfoSweepListenWasFm = false;
 			trxSetModeAndBandwidth(RADIO_MODE_ANALOG, (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_BW_25K) != 0));
 		}
 		vfoSweepListenFm(vfoSweepListenFreq);   /* звичайне FM: свій хвіст, рівень -- в аналозі */
+		return VFO_SWEEP_HT_HOLD;
+	}
+	if (vfoSweepListenDmr)
+	{
+		if (slotState != DMR_STATE_IDLE)
+		{
+			uiVFOModeSweepHeardSet(SWEEP_HEARD_DMR, (uint8_t)(trxGetDMRColourCode() + 1U));   /* CC сигналу -- у шапку («CC1») */
+			return VFO_SWEEP_HT_HOLD;   /* рівень у цифрі низький -- тримає сам DMR */
+		}
+		return VFO_SWEEP_HT_NONE;
+	}
+	return VFO_SWEEP_HT_NONE;
+}
+
+/* Рядок відомостей (на місці частоти VFO / S-метра, лише поки слухаємо; 2026-12-27): DMR -- позивний (або ID), TG/PC і TS; YSF -- позивний
+ * і DG-ID; FM -- тон CTCSS, якщо знайшовся; ~2,5 с після збереження -- «Збережено канал N». false -- звичайний вміст рядка. */
+#define VFO_SWEEP_INFO_LEN 22
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static bool vfoSweepInfoText(char *b)
+{
+	uint8_t dt = 0;
+	uint8_t h;
+
+	if ((vfoSweepSavedIdx != 0U) && ((ticksGetMillis() - vfoSweepSavedMs) < VFO_SWEEP_SAVED_MS))
+	{
+		snprintf(b, VFO_SWEEP_INFO_LEN, "%s %u", SPS_SAVED, (unsigned)vfoSweepSavedIdx);
+		return true;
+	}
+	if (vfoSweepListening == false)
+	{
+		return false;
+	}
+	h = uiVFOModeSweepHeard(&dt);
+	if (vfoSweepListenDmr && (LinkHead != NULL) && (LinkHead->id != 0U) && (LH_ITEM_IS_YSF(LinkHead) == false) &&
+			((int32_t)(LinkHead->time - vfoSweepListenStartMs) >= 0))
+	{
+		char name[9];
+		uint32_t tg = LinkHead->talkGroupOrPcId;
+		int n = 0;
+
+		while ((n < 8) && (LinkHead->contact[n] > ' ') && (strncmp(LinkHead->contact, "ID:", 3) != 0))
+		{
+			name[n] = LinkHead->contact[n];   /* позивний -- до першого пробілу */
+			n++;
+		}
+		name[n] = 0;
+		if (n == 0)
+		{
+			snprintf(name, sizeof(name), "%u", (unsigned)(LinkHead->id % 100000000U));
+		}
+		snprintf(b, VFO_SWEEP_INFO_LEN, "%s %s%u TS%u", name, (((tg >> 24) == PC_CALL_FLAG) ? "PC" : "TG"), (unsigned)(tg & 0x00FFFFFFU),
+				(unsigned)(LinkHead->receivedTS + 1U));
+		if (strlen(b) > 20U)
+		{
+			snprintf(b, VFO_SWEEP_INFO_LEN, "%s %s%u", name, (((tg >> 24) == PC_CALL_FLAG) ? "PC" : "TG"), (unsigned)(tg & 0x00FFFFFFU));
+		}
+		return true;
+	}
+	if ((h == SWEEP_HEARD_YSF) && (ysfRxCall()->call[0] != 0))
+	{
+		snprintf(b, VFO_SWEEP_INFO_LEN, "%s DG%u", ysfRxCall()->call, (unsigned)ysfRxCall()->dgid);
+		return true;
+	}
+	if ((h == SWEEP_HEARD_FM) && (vfoSweepToneHz10 != 0U))
+	{
+		snprintf(b, VFO_SWEEP_INFO_LEN, "CTCSS %u.%u", (unsigned)(vfoSweepToneHz10 / 10U), (unsigned)(vfoSweepToneHz10 % 10U));
 		return true;
 	}
 	return false;
+}
+
+/* Намалювати відомості в рядку; false -- відомостей нема (рядок -- звичайний). */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static bool vfoSweepInfoDraw(void)
+{
+	char b[VFO_SWEEP_INFO_LEN];
+
+	if (vfoSweepInfoText(b) == false)
+	{
+		return false;
+	}
+	displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
+	displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
+	displayPrintCentered(DISPLAY_Y_POS_TX_FREQ, b, FONT_SIZE_3);
+	displayThemeResetToDefault();
+	return true;
+}
+
+/* Перемалювати рядок, лише коли відомості змінились. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepInfoTick(void)
+{
+	char b[VFO_SWEEP_INFO_LEN];
+	uint32_t sig = 0;
+
+	if (vfoSweepInfoText(b))
+	{
+		for (const char *c = b; *c; c++)
+		{
+			sig = ((sig * 33U) + (uint8_t)*c);
+		}
+		sig |= 1U;
+	}
+	if (sig == vfoSweepInfoSig)
+	{
+		return;
+	}
+	vfoSweepInfoSig = sig;
+	if (vfoSweepInfoDraw() == false)
+	{
+		if (vfoSweepRangeActive)
+		{
+			vfoSweepDrawSmeter(false, false);
+		}
+		else
+		{
+			vfoSweepDrawCursorFreq();
+		}
+	}
+	displayRenderRows((DISPLAY_Y_POS_TX_FREQ / 8), ((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT + 7) / 8));
+}
+
+/* SK2 + зелена, поки слухаємо (2026-12-27, його «так»): частота -- у перший вільний канал з модою, яку визначив спектр (DMR: CC і TS
+ * сигналу; YSF: DG-ID 0; FM: тон CTCSS, якщо знайшовся). Решта -- як у VFO. Канал -- у «Всіх каналах»; зони не змінюються. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void vfoSweepSaveChannel(void)
+{
+	CodeplugChannel_t ch;
+	char name[17];
+	uint8_t dt = 0;
+	uint8_t h = uiVFOModeSweepHeard(&dt);
+	int idx;
+
+	for (idx = CODEPLUG_CHANNELS_MIN; idx <= CODEPLUG_CHANNELS_MAX; idx++)
+	{
+		if (codeplugAllChannelsIndexIsInUse(idx) == false)
+		{
+			break;
+		}
+	}
+	if ((vfoSweepListening == false) || (idx > CODEPLUG_CHANNELS_MAX))
+	{
+		soundSetMelody(MELODY_ERROR_BEEP);
+		return;
+	}
+
+	memcpy(&ch, currentChannelData, sizeof(ch));
+	ch.rxFreq = vfoSweepListenFreq;
+	ch.txFreq = vfoSweepListenFreq;
+	ch.NOT_IN_CODEPLUG_flag = 0;
+	if (h == SWEEP_HEARD_YSF)
+	{
+		ysfChannelSet(&ch, true);
+	}
+	else
+	{
+		ysfChannelSet(&ch, false);
+		if (h == SWEEP_HEARD_DMR)
+		{
+			ch.chMode = RADIO_MODE_DIGITAL;
+			ch.txColor = trxGetDMRColourCode();
+			codeplugChannelSetFlag(&ch, CHANNEL_FLAG_TIMESLOT_TWO,
+					(((LinkHead != NULL) && (LH_ITEM_IS_YSF(LinkHead) == false) && ((int32_t)(LinkHead->time - vfoSweepListenStartMs) >= 0)) ?
+							(LinkHead->receivedTS != 0U) : (trxGetDMRTimeSlot() != 0)) ? 1 : 0);
+		}
+		else
+		{
+			h = SWEEP_HEARD_FM;
+			ch.chMode = RADIO_MODE_ANALOG;
+			ch.rxTone = ((vfoSweepToneHz10 != 0U) ? vfoSweepToneHz10 : CODEPLUG_CSS_TONE_NONE);
+			ch.txTone = ch.rxTone;
+		}
+	}
+	snprintf(name, sizeof(name), "%s %u.%03u", ((h == SWEEP_HEARD_DMR) ? "DMR" : ((h == SWEEP_HEARD_YSF) ? "YSF" : "FM")),
+			(unsigned)(vfoSweepListenFreq / 100000U), (unsigned)((vfoSweepListenFreq % 100000U) / 100U));
+	memset(ch.name, 0xFF, sizeof(ch.name));
+	memcpy(ch.name, name, strlen(name));
+
+	if (codeplugChannelSaveDataForIndex(idx, &ch) == false)
+	{
+		soundSetMelody(MELODY_ERROR_BEEP);
+		return;
+	}
+	codeplugAllChannelsIndexSetUsed(idx);
+	if ((currentZone.NOT_IN_CODEPLUGDATA_indexNumber != 0xDEADBEEF) && CODEPLUG_ZONE_IS_ALLCHANNELS(currentZone))
+	{
+		currentZone.NOT_IN_CODEPLUGDATA_numChannelsInZone++;   /* «Усі канали» -- новий канал одразу в списку */
+	}
+	vfoSweepSavedIdx = (uint16_t)idx;
+	vfoSweepSavedMs = ticksGetMillis();
+	soundSetMelody(MELODY_ACK_BEEP);
+	vfoSweepInfoTick();
 }
 #endif
 
@@ -4440,7 +4752,8 @@ static void vfoSweepStartListening(uint32_t f)
 	vfoSweepSmNextMs = ticksGetMillis();
 
 #if defined(YSF_AMS_ENABLED)
-	vfoSweepListenFmPending = false;
+	vfoSweepListenPending = 0U;
+	vfoSweepToneHz10 = 0U;
 	if (vfoSweepListenStartDetect(f))   /* автовизначення мод: модем YSF розпізнає (YSF, DMR); не YSF -- далі FM (vfoSweepHeardTick) */
 	{
 		return;
@@ -4721,7 +5034,22 @@ static void vfoSweepListenTick(uint8_t level)
 
 	vfoSweepSmeterTick();   // R125-FIX1: S-метр у «Від–До» (середнє за ~300 мс)
 #if defined(YSF_AMS_ENABLED)
-	hold = vfoSweepHeardTick();   /* розпізнавання / виклик YSF -- слухати далі незалежно від рівня */
+	{
+		uint8_t ht = vfoSweepHeardTick();   /* розпізнавання / виклик YSF / DMR -- слухати далі незалежно від рівня */
+
+		if (ht == VFO_SWEEP_HT_SKIP)
+		{
+			const uint32_t entry = vfoSweepSignalEntry(vfoSweepListenFreq);   /* фільтр мод: ця мода не потрібна -- пропуск до кінця проходу */
+
+			vfoSweepSkip = entry;
+			vfoSweepStopListening();
+			vfoSweepDrawLastFound(true);
+			vfoSweepInfoTick();
+			return;
+		}
+		hold = (ht == VFO_SWEEP_HT_HOLD);
+		vfoSweepInfoTick();
+	}
 #endif
 
 	if ((level >= vfoSweepThreshold) || hold)
@@ -4836,6 +5164,13 @@ static void vfoSweepDrawSmeter(bool clear, bool render)
 
 	displayFillRect(0, DISPLAY_Y_POS_TX_FREQ, DISPLAY_SIZE_X, FONT_SIZE_3_HEIGHT, true);
 
+#if defined(YSF_AMS_ENABLED)
+	if (vfoSweepInfoDraw())
+	{
+		/* слухаємо: на місці S-метра -- відомості про сигнал */
+	}
+	else
+#endif
 	if (vfoSweepSmCode != VFO_SWEEP_SM_NONE)
 	{
 		if (vfoSweepSmCode <= 9)
@@ -4928,6 +5263,9 @@ static void vfoSweepStopListening(void)
 		}
 
 		ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME_ACTIVE);   // дати приймачу встояти перед наступним виміром
+#if defined(YSF_AMS_ENABLED)
+		vfoSweepInfoTick();   // відомості про сигнал -- геть (лишається хіба «Збережено»)
+#endif
 	}
 }
 
@@ -6879,6 +7217,12 @@ static void sweepScanStep(void)
 		return;   // R125: екран налаштувань -- огляд стоїть
 	}
 
+#if defined(YSF_AMS_ENABLED)
+	if ((vfoSweepListening == false) && (vfoSweepInfoSig != 0U))
+	{
+		vfoSweepInfoTick();   // «Збережено канал N» після кінця прослуховування -- зникне за 2,5 с
+	}
+#endif
 	if (vfoSweepListening)
 	{
 		// R120-SPECTRUM: слухаємо -- огляд стоїть; рівень раз на VFO_SWEEP_STEP_TIME (вимір і хвіст -- vfoSweepListenTick)

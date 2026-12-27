@@ -65,7 +65,7 @@ b = VFO.index("static uint16_t vfoSweepSmCnt = 0;\n") + len("static uint16_t vfo
 SMVARS = VFO[a:b]
 SMETER_DEFS = "\n".join(l for l in GLOB.splitlines() if re.match(r"#define SMETER_S(\d|9_\d)+\s", l))
 SETDEFS = "\n".join(l.split("//")[0] for l in VFO.splitlines()
-                    if re.match(r"#define VFO_SWEEP_SET_(TITLE_Y|ITEM_Y|HINT_Y)\s", l)) \
+                    if re.match(r"#define VFO_SWEEP_SET_(TITLE_Y|ITEM_Y|HINT_Y|ROWS)\s", l)) \
     + "\n#define VFO_SWEEP_SET_NUM 5"
 
 HARNESS = r'''

@@ -2831,6 +2831,12 @@ YSF_FAR bool ysfModemHolding(void)
 	return (s.inYsf != 0u);
 }
 
+/* Спектр: тон CTCSS, знайдений під час розпізнавання (той самий пошук, що вирізає тон ретранслятора під C4FM). */
+YSF_FAR uint16_t ysfModemToneHz10(void)
+{
+	return (((s.inYsf != 0u) && (s.magic == RX_MAGIC) && (s.toneIdx != 0u)) ? ysfToneHz10(&rxw()->demod.tone) : 0u);
+}
+
 /* Спектр: що чути на сигналі -- YSF_DET_YSF (з dt виклику), YSF_DET_DMR (sync DMR двічі, останній -- недавно), YSF_DET_FM (AMS грає FM), 0 -- ще невідомо. */
 YSF_FAR uint8_t ysfModemDetect(uint8_t *dt)
 {

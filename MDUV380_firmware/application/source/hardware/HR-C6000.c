@@ -128,6 +128,15 @@ static void hrc6000SfrRptRestoreCc(void);
 
 #define CC_HOLD_TIME                     5000 // 5 second
 #define TS_SYNC_STARTUP_TIMEOUT          2500 // 2.5 seconds timeout while synchronizing timeslot
+#if defined(YSF_AMS_ENABLED)
+/* Спектр слухає DMR (2026-12-27): будь-який CC і TS, без фільтра TG -- значення налаштувань не чіпаються (лише читаються інакше) */
+volatile bool hrcSweepMonitor = false;
+#define HRC_CCTS_FILTER (hrcSweepMonitor ? 0U : nonVolatileSettings.dmrCcTsFilter)
+#define HRC_DEST_FILTER (hrcSweepMonitor ? DMR_DESTINATION_FILTER_NONE : nonVolatileSettings.dmrDestinationFilter)
+#else
+#define HRC_CCTS_FILTER nonVolatileSettings.dmrCcTsFilter
+#define HRC_DEST_FILTER nonVolatileSettings.dmrDestinationFilter
+#endif
 #define TS_SYNC_SCAN_TIMEOUT       (360 + 30) // 1 superframe + 1 TS timeout, for timeslot sync while scanning
 
 #define TS_DISAGREE_THRESHOLD               3
@@ -549,7 +558,11 @@ static inline bool hrc6000CrcIsValid(void)
 
 static int hrc6000GetTSTimeoutValue(void)
 {
-	if (uiDataGlobal.Scan.active)
+	if (uiDataGlobal.Scan.active
+#if defined(YSF_AMS_ENABLED)
+			&& (hrcSweepMonitor == false)   /* спектр слухає DMR: синхронізація TS -- як на звичайному прийомі */
+#endif
+			)
 	{
 		if ((uiDataGlobal.Scan.state == SCAN_STATE_SHORT_PAUSED) || (uiDataGlobal.Scan.state == SCAN_STATE_SCANNING))
 		{
@@ -573,7 +586,7 @@ static inline bool hrc6000CheckTimeSlotFilter(void)
 	}
 	else
 	{
-		if (nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN)
+		if (HRC_CCTS_FILTER & DMR_TS_FILTER_PATTERN)
 		{
 			int currentTS = (((hrc.tsAgreed == TS_IS_LOCKED) && (hrc.tsLockedTS != -1)) ? hrc.tsLockedTS : trxGetDMRTimeSlot());
 
@@ -604,7 +617,7 @@ bool HRC6000CheckTalkGroupFilter(void)
 		if((nonVolatileSettings.privateCalls != 0) || ((trxTalkGroupOrPcId >> 24) == PC_CALL_FLAG))
 		{
 			// Monitor all private calls if DMR filter = None. Only allow private call to this radio in other cases.
-			if((nonVolatileSettings.dmrDestinationFilter == DMR_DESTINATION_FILTER_NONE) || (hrc.receivedTgOrPcId == (trxDMRID | (PC_CALL_FLAG << 24))))
+			if((HRC_DEST_FILTER == DMR_DESTINATION_FILTER_NONE) || (hrc.receivedTgOrPcId == (trxDMRID | (PC_CALL_FLAG << 24))))
 			{
 				return true;
 			}
@@ -622,7 +635,7 @@ bool HRC6000CheckTalkGroupFilter(void)
 	}
 
 
-	switch(nonVolatileSettings.dmrDestinationFilter)
+	switch(HRC_DEST_FILTER)
 	{
 		case DMR_DESTINATION_FILTER_TG:
 			return ((trxTalkGroupOrPcId & 0x00FFFFFF) == hrc.receivedTgOrPcId);
@@ -1355,7 +1368,7 @@ static inline void hrc6000SysReceivedDataInt(void)
 					(slotState == DMR_STATE_RX_1) // We are only listening on DMR_STATE_RX_1, in both DMO and RMO
 					&& HRC6000CheckTalkGroupFilter() && hrc6000CheckColourCodeFilter())
 			{
-				bool ccLocked = (((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) == 0) ? (hrc.lastRxColorCodeCount == CC_PROBE_LOCKED) : true);
+				bool ccLocked = (((HRC_CCTS_FILTER & DMR_CC_FILTER_PATTERN) == 0) ? (hrc.lastRxColorCodeCount == CC_PROBE_LOCKED) : true);
 
 				// We just got a valid audio, while in Monitor Mode, hence, we need to
 				// (re)send the QSO info
@@ -1577,7 +1590,7 @@ void hrc6000SysInterruptHandler(void)
 
 	if (hrc.transmissionEnabled == false)
 	{
-		if ((hrc.ccHold == false) && ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) == 0) && reg52Result)
+		if ((hrc.ccHold == false) && ((HRC_CCTS_FILTER & DMR_CC_FILTER_PATTERN) == 0) && reg52Result)
 		{
 			if (trxGetSNRMargindBm(RADIO_DEVICE_PRIMARY) >= 5) // Minimum SNR Margin
 			{
@@ -3507,11 +3520,11 @@ static void hrc6000ManageCCHoldState(void)
 	{
 		hrc.ccHoldReleaseTickTime = m;
 
-		if ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) && (hrc.ccHold == false))
+		if ((HRC_CCTS_FILTER & DMR_CC_FILTER_PATTERN) && (hrc.ccHold == false))
 		{
 			hrc.ccHold = true;
 		}
-		else if((hrc.transmissionEnabled == false) && ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) == 0) && hrc.ccHold)
+		else if((hrc.transmissionEnabled == false) && ((HRC_CCTS_FILTER & DMR_CC_FILTER_PATTERN) == 0) && hrc.ccHold)
 		{
 			if (slotState == DMR_STATE_IDLE)
 			{
@@ -3948,7 +3961,7 @@ static void hrc6000Tick(void)
 			hrc.dmrMonitorCapturedTimeout = hrc6000GetTSTimeoutValue();
 
 			// We're still receiving something, maybe from the other TS, hence start to dance between both TS.
-			if (((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) == 0) &&
+			if (((HRC_CCTS_FILTER & DMR_TS_FILTER_PATTERN) == 0) &&
 					((slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2)))
 			{
 				hrc.skipOneTS = true;
@@ -4120,7 +4133,7 @@ void HRC6000ResyncTimeSlot(void)
 		{
 			// If we are in RMO mode, without TS filtering, and currently receiving, toggles the active TS.
 			if ((currentRadioDevice->trxDMRModeRx == DMR_MODE_RMO) && (dmrMonitorCapturedTS != -1) && (hrc.dmrMonitorCapturedTimeout > 0) &&
-					((nonVolatileSettings.dmrCcTsFilter & DMR_TS_FILTER_PATTERN) == 0) &&
+					((HRC_CCTS_FILTER & DMR_TS_FILTER_PATTERN) == 0) &&
 					((slotState == DMR_STATE_RX_1) || (slotState == DMR_STATE_RX_2)))
 			{
 				hrc.skipOneTS = true;
@@ -4167,7 +4180,7 @@ void HRC6000ClearColorCodeSynchronisation(void)
 {
 	if (hrc.transmissionEnabled == false)
 	{
-		hrc.ccHold = ((nonVolatileSettings.dmrCcTsFilter & DMR_CC_FILTER_PATTERN) != 0);
+		hrc.ccHold = ((HRC_CCTS_FILTER & DMR_CC_FILTER_PATTERN) != 0);
 		hrc.lastRxColorCode = 0xFF;
 		hrc.lastRxColorCodeCount = 0;
 		hrc.ccHoldTimer = 0;

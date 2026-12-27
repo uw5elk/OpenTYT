@@ -2856,6 +2856,13 @@ static int16_t efirSweepHeardChips(int16_t x)
 		{
 			x = efirHeaderChip(x, ((dt == YSF_DT_VW) ? "VW" : "DN"), THEME_ITEM_FG_RSSI_BAR, false, false);
 		}
+		else if ((m == SWEEP_HEARD_DMR) && (dt != 0U) && (dt <= 16U))
+		{
+			char cc[5];   /* DMR: CC сигналу (dt = CC + 1; 2026-12-27) */
+
+			snprintf(cc, sizeof(cc), "CC%u", (unsigned)(dt - 1U));
+			x = efirHeaderChip(x, cc, THEME_ITEM_FG_RSSI_BAR, false, false);
+		}
 	}
 	return x;
 }

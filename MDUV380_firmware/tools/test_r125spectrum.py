@@ -74,7 +74,7 @@ SIGS = ["static uint8_t vfoSweepSubSamples(void)", "static int vfoSweepSubStep(v
         "static uint32_t vfoSweepSignalEntry(uint32_t centre)", "static void vfoSweepBlockAdd(uint32_t f)", "static void vfoSweepBlockClear(void)",
         "static void vfoSweepNoiseReset(void)", "static void vfoSweepNoiseAddColumn(uint8_t mean)",
         "static bool vfoScanLimitsNormalise(int *fLower, int *fUpper)", "static bool vfoSweepRangeValid(uint32_t lo, uint32_t hi)",
-        "static void vfoSweepRangeSetup(void)", "static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool range)",
+        "static void vfoSweepRangeSetup(void)", "static void vfoSweepCfgBuild(uint8_t *raw, uint8_t tail, uint8_t maxIdx, bool range, uint8_t filter)",
         "static void vfoSweepCfgLoad(void)", "static bool vfoSweepCfgSave(void)", "static void vfoSweepTune(uint32_t f)",
         "static bool vfoSweepFreqAllowed(uint32_t f, uint32_t ref)", "static bool vfoSweepRefineKOk(int k)", "static void vfoSweepRefineTuneK(int k)",
         "static uint8_t vfoSweepRefineDrop(void)", "static bool vfoSweepRefineBelow(uint8_t level)", "static uint32_t vfoSweepSnapToStep(uint32_t c)",
