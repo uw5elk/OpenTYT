@@ -7374,11 +7374,18 @@ static void sweepScanStep(void)
 		if (ticksTimerHasExpired(&uiDataGlobal.Scan.timer))
 		{
 			ticksTimerStart(&uiDataGlobal.Scan.timer, VFO_SWEEP_STEP_TIME);
-#if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
-			radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
-#else
-			radioReadRSSIAndNoise();
+#if defined(YSF_AMS_ENABLED)
+			/* wx13 на рації: у DMR звук іноді спотворювався. Стоковий прийом DMR читає рівень лише зрідка й посередині таймслота
+			 * (applicationMain.c, readDMRRSSITimer), а тут читали кожні 25 мс. Поки йде виклик DMR, рівень не потрібен (тримає сам DMR). */
+			if ((vfoSweepListenDmr == false) || (slotState == DMR_STATE_IDLE))
 #endif
+			{
+#if defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017) || defined(PLATFORM_MD9600)
+				radioReadRSSIAndNoiseForBand(currentRadioDevice->trxCurrentBand[TRX_RX_FREQ_BAND]);
+#else
+				radioReadRSSIAndNoise();
+#endif
+			}
 			vfoSweepListenTick(radioDevices[RADIO_DEVICE_PRIMARY].trxRxSignal);
 		}
 		return;
