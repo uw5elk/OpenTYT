@@ -1838,9 +1838,16 @@ static YSF_FAR void rxProcess(void)
 		return;
 	}
 	fifoFeed();
-	while (s.rtail != s.rhead)
+	/* wx12e на рації (2026-12-27): у спектрі на FM-сигналі задача модема не верталася з цього циклу (розпізнавання шукає ще й sync DMR,
+	 * не встигає за копією -- черга не порожніє ніколи), тож не бачила, що розпізнавання скінчилось, і не віддавала чип: FM і DMR мовчали.
+	 * Тепер за один тік -- щонайбільше дві половини; решту переривання відкине саме (демодулятор знайде наступний sync). */
+	uint8_t budget = 2u;
+
+	while ((s.rtail != s.rhead) && (budget != 0u))
 	{
 		uint8_t *h = rxw()->ring[s.rtail % RX_HALVES];
+
+		budget--;
 		int16_t *x = (int16_t *)(void *)h;
 
 		uint32_t hits = 0u;
