@@ -131,6 +131,7 @@ static void hrc6000SfrRptRestoreCc(void);
 #if defined(YSF_AMS_ENABLED)
 /* Спектр слухає DMR (2026-12-27): будь-який CC і TS, без фільтра TG -- значення налаштувань не чіпаються (лише читаються інакше) */
 volatile bool hrcSweepMonitor = false;
+static void hrcSweepCcAdopt(void);
 #if defined(SWEEP_DIAG)
 volatile uint16_t hrcDiagProbeWrites = 0;   /* діагностика спектра: скільки разів пошук CC перезаписав CC чипа */
 volatile uint16_t hrcDiagLockLoss = 0;      /* ... і скільки разів підхоплений CC відпущено */
@@ -1598,6 +1599,17 @@ void hrc6000SysInterruptHandler(void)
 		{
 			if (trxGetSNRMargindBm(RADIO_DEVICE_PRIMARY) >= 5) // Minimum SNR Margin
 			{
+#if defined(YSF_AMS_ENABLED)
+				/* wx13d на рації (службовий рядок «p19 k0 i18 s0»): спектр слухає DMR на ретрансляторі, стоковий пошук CC перезаписує CC
+				 * знову й знову (у RMO кожен запис скидає синхронізацію, слот вертається в IDLE, пауза > 200 мс обнуляє лічильник) і ніколи не
+				 * підхоплює -- звук рвався. Спектру досить двох однакових прочитаних CC підряд: записати один раз і тримати. */
+				if (hrcSweepMonitor)
+				{
+					hrcSweepCcAdopt();
+				}
+				else
+#endif
+				{
 				uint32_t timeDiff = (ticksGetMillis() - hrc.lastRxColorCodeTime);
 
 				// Too much time has passed since last turn, reset hrc.lastRxColorCodeCount.
@@ -1650,6 +1662,7 @@ void hrc6000SysInterruptHandler(void)
 
 				hrc.lastRxColorCode = hrc.rxColorCode;
 				hrc.lastRxColorCodeTime = ticksGetMillis();
+				}
 			}
 		}
 	}
@@ -4262,6 +4275,42 @@ bool HRC6000IRQHandlerIsRunning(void)
 {
 	return hrc.inIRQHandler;
 }
+
+#if defined(YSF_AMS_ENABLED)
+/* Спектр слухає DMR: CC сигналу -- з двох однакових прочитаних підряд, записати один раз і тримати (див. виклик). Код за кодеком: рідко. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void hrcSweepCcAdopt(void)
+{
+	if (hrc.rxColorCode == hrc.lastRxColorCode)
+	{
+		if (trxGetDMRColourCode() != hrc.rxColorCode)
+		{
+#if defined(SWEEP_DIAG)
+			hrcDiagProbeWrites++;
+#endif
+			trxSetDMRColourCode(hrc.rxColorCode);
+			SPI0WritePageRegByte(0x04, 0x40, 0xC3);  // Enable DMR Tx, DMR Rx, Passive Timing, Normal mode
+			if (currentRadioDevice->trxDMRModeTx == DMR_MODE_RMO)
+			{
+				SPI0WritePageRegByte(0x04, 0x41, 0x20);
+				SPI0WritePageRegByte(0x04, 0x41, 0x00);
+				SPI0WritePageRegByte(0x04, 0x41, 0x20);
+				SPI0WritePageRegByte(0x04, 0x41, 0x50);
+			}
+			uint32_t m = ticksGetMillis();
+			while ((ticksGetMillis() - m) < 3);
+		}
+		hrc.ccHold = true;
+		headerRowIsDirty = true;
+		hrc.lastRxColorCodeCount = CC_PROBE_LOCKED;
+		hrc.ccHoldTimer = 0;
+	}
+	hrc.lastRxColorCode = hrc.rxColorCode;
+	hrc.lastRxColorCodeTime = ticksGetMillis();
+}
+#endif
 
 #if defined(YSF_AMS_ENABLED)
 /* wx12g на рації: на сильному сигналі DMR спектр іноді показував чужий CC -- то було значення, яке чип ще лише пробував (пошук CC
