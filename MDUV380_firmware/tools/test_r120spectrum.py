@@ -112,7 +112,7 @@ static int codeplugGetCSSType(uint16_t t) { return (t == 0xFFFF) ? CSS_TYPE_NONE
 static void trxSetRxCSS(int dev, uint16_t t) { (void)dev; css = t; }
 static void radioSetAudioPath(bool fm) { (void)fm; }
 static void audioAmpEnable(int c) { (void)c; amp = 1; }
-static void LedWrite(int l, int v) { (void)l; (void)v; }
+static void LedWrite(int l, int v) { (void)l; (void)v; } static void displayLightTrigger(bool k) { (void)k; }
 static void trxTerminateCheckAnalogSquelch(int d) { (void)d; amp = 0; }
 static int codeplugChannelGetFlag(chan_t *c, int f) { (void)c; (void)f; return 0; }
 static void vfoSweepDrawLastFound(bool r) { (void)r; }

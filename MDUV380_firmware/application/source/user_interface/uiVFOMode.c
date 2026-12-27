@@ -4800,6 +4800,7 @@ static void vfoSweepSaveChannel(void)
 static void vfoSweepStartListening(uint32_t f)
 {
 	vfoSweepListening = true;
+	displayLightTrigger(false);   // 2026-12-27, його прохання: знайшовся сигнал -- підсвітка вмикається (як прийом FM; за режимом підсвітки)
 #if defined(YSF_ENABLED)
 	uiVFOModeSweepHeardSet(SWEEP_HEARD_NONE, 0);   /* нова частота -- мода ще невідома */
 #endif
