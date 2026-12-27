@@ -22,6 +22,9 @@ void ysfModemLightTick(void);   /* головний цикл: прийом YSF �
 bool ysfModemRxBusy(void);
 enum { YSF_DET_NONE = 0, YSF_DET_FM, YSF_DET_DMR, YSF_DET_YSF };   /* ті самі числа, що SWEEP_HEARD_* у menuSystem.h */
 bool ysfModemHolding(void);
+#if defined(SWEEP_DIAG)
+void ysfModemDiag(char *b, unsigned n);   // діагностика спектра (пробна збірка)
+#endif
 uint16_t ysfModemToneHz10(void);   /* спектр: тон CTCSS сигналу, Гц x 10 (0 -- не знайдено) */   /* спектр: модем ще тримає чип (після ysfDetectSet(false) -- до звільнення) */
 uint8_t ysfModemDetect(uint8_t *dt);   /* спектр (ysfDetectOn): яку моду чути; dt -- YSF_DT_* для YSF_DET_YSF */       // іде прийом виклику YSF або догравання звуку (світлодіод тримає модем)
 bool ysfModemIsActive(void);     // чип зараз у режимі YSF (кодек і буфер кодера позичено)

@@ -468,6 +468,11 @@ static inline uint32_t nowMs(void)
 	return ticksGetMillis();
 }
 
+#if defined(SWEEP_DIAG)
+static volatile uint32_t diagTicks;   /* діагностика спектра: скільки разів працювала задача модема */
+static volatile uint8_t  diagLeave;   /* 1 -- leaveYsf чекає кінця переривання C6000, 2 -- leaveYsf пройшов */
+#endif
+
 static YSF_FAR void chipQuiet(void)
 {
 	interruptsDisableC6000Interrupts();
@@ -1942,6 +1947,9 @@ static YSF_FAR void leaveYsf(void)
 	{
 		finishTx();
 	}
+#if defined(SWEEP_DIAG)
+	diagLeave = 1;
+#endif
 	chipQuiet();
 	callClose();
 	s.magic = 0;
@@ -1963,6 +1971,9 @@ static YSF_FAR void leaveYsf(void)
 		interruptsEnableC6000Interrupts();
 	}
 	ecoBack();
+#if defined(SWEEP_DIAG)
+	diagLeave = 2;
+#endif
 }
 
 /* ---------- Передача ---------- */
@@ -2598,9 +2609,22 @@ YSF_FAR bool ysfModemIsrRfTx(void)
 
 /* ---------- Задача HR-C6000 (кожну 1 мс) ---------- */
 
+#if defined(SWEEP_DIAG)
+/* Діагностика спектра: «KKmYWdL» -- KK лічильник тіків задачі модема (стоїть -- задача не працює), m режим модема, Y канал YSF,
+ * W спектр (модем має бути вимкнений), d розпізнавання, L стан leaveYsf. */
+YSF_FAR void ysfModemDiag(char *b, unsigned n)
+{
+	snprintf(b, n, "%02u%u%c%c%c%u", (unsigned)(diagTicks % 100u), (unsigned)s.mode, (ysfIsCurrent() ? 'Y' : '-'), (ysfSweepOn() ? 'W' : '-'),
+			(ysfDetectOn() ? 'd' : '-'), (unsigned)diagLeave);
+}
+#endif
+
 YSF_FAR bool ysfModemTaskTick(void)
 {
 	const bool det = ysfDetectOn();
+#if defined(SWEEP_DIAG)
+	diagTicks++;
+#endif
 	/* розпізнавання в спектрі -- лише прийом: PTT -- звичайна передача VFO (модем звільняє чип) */
 	bool want = (((ysfIsCurrent() && (ysfSweepOn() == false)) || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
 			((det == false) || (trxTransmissionEnabled == false)));

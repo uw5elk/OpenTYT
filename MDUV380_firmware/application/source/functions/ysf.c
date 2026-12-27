@@ -14,6 +14,7 @@
 #include "applicationMain.h"               // headerRowIsDirty   // «Останні абоненти»: записи YSF
 
 static ysfCall_t s_call;
+static bool s_sweep;   /* спектр оглядає (ysfSweepSet) */
 static char      s_myCall[YSF_CALL_LEN + 1];
 static bool      s_myCallRead;
 
@@ -144,7 +145,10 @@ void ysfAmsFmSet(bool open)
 	if (s_amsFm != open)
 	{
 		s_amsFm = open;
-		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   /* екран -- одразу */
+		if (s_sweep == false)
+		{
+			uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   /* екран -- одразу */
+		}
 		headerRowIsDirty = true;
 	}
 }
@@ -276,7 +280,6 @@ bool ysfDetectOn(void)
 
 /* Спектр на VFO YSF (аналіз 2026-12-27): поки огляд перебудовує приймач, модем щоразу починав прийом з нуля (enterRx на кожну
  * частоту) і забирав задачу HR-C6000. Тепер на час спектра модем вимкнено; слухає він лише на зупинці (ysfDetectSet). */
-static bool s_sweep;
 
 #if defined(STM32F405xx)
 __attribute__((section(".sfr_test_text"), noinline))
@@ -345,7 +348,12 @@ void ysfRxSetCall(const char *call, uint8_t dgid, uint8_t dt, bool lateEntry)
 	{
 		lastHeardAddYsf(s_call.call, dgid);   /* «Останні абоненти» і «Ост. абонент» на екрані */
 	}
-	uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   // екран «Ефір» перемалює рядки абонента
+	if (s_sweep == false)
+	{
+		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;   // екран «Ефір» перемалює рядки абонента
+	}
+	/* спектр (wx12d, фото з рації: ~100 повних перемальовувань за виклик YSF -- миготіння): позивний і DG-ID малює рядок відомостей,
+	 * мода -- шапка; увесь екран не перемальовуємо */
 }
 
 void ysfRxSetPos(float lat, float lon)
@@ -356,7 +364,10 @@ void ysfRxSetPos(float lat, float lon)
 		s_call.lon = lon;
 		s_call.posValid = true;
 		lastHeardSetYsfPos(s_call.call, (double)lat, (double)lon);
-		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		if (s_sweep == false)
+		{
+			uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		}
 	}
 }
 
@@ -397,7 +408,10 @@ void ysfRxEndCall(void)
 	if (s_call.active)
 	{
 		s_call.active = false;
-		uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		if (s_sweep == false)
+		{
+			uiDataGlobal.displayQSOState = QSO_DISPLAY_DEFAULT_SCREEN;
+		}
 		headerRowIsDirty = true;
 	}
 }

@@ -4653,6 +4653,9 @@ static bool vfoSweepInfoDraw(void)
 		displayThemeApply(THEME_ITEM_FG_RSSI_BAR, THEME_ITEM_BG);
 		displayPrintAt(0, DISPLAY_Y_POS_TX_FREQ, l1, FONT_SIZE_1);
 		displayPrintAt(0, (DISPLAY_Y_POS_TX_FREQ + 8), l2, FONT_SIZE_1);
+		ysfModemDiag(l1, sizeof(l1));   /* задача модема -- посередині рядка меж огляду */
+		displayFillRect(VFO_SWEEP_TIME_X0, VFO_SWEEP_TIME_Y, VFO_SWEEP_TIME_W, 8, true);
+		displayPrintCentered(VFO_SWEEP_TIME_Y, l1, FONT_SIZE_1);
 		displayThemeResetToDefault();
 		(void)b;
 		return true;
@@ -4686,7 +4689,7 @@ static void vfoSweepInfoTick(void)
 	vfoSweepDiagNextMs = (ticksGetMillis() + 250U);
 	vfoSweepInfoSig = 1U;
 	vfoSweepInfoDraw();
-	displayRenderRows((DISPLAY_Y_POS_TX_FREQ / 8), ((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT + 7) / 8));
+	displayRenderRows((VFO_SWEEP_TIME_Y / 8), ((DISPLAY_Y_POS_TX_FREQ + FONT_SIZE_3_HEIGHT + 7) / 8));
 	(void)b;
 	(void)sig;
 	return;
