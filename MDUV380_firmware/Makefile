@@ -161,6 +161,10 @@ endif
 ifeq ($(ENABLE_YSF_GM),1)
 DEFS += -DYSF_GM_ENABLED
 endif
+# Hotspot у YSF (2026-12-28, його прохання): MMDVMHost / Pi-Star передає й приймає кадри YSF через модем YSF рації
+ifeq ($(ENABLE_HOTSPOT_YSF),1)
+DEFS += -DHOTSPOT_YSF_ENABLED
+endif
 # Рівень звуку (2026-12-26, лише пробна збірка): середній рівень мови і пік останнього прийому, дБ від повної шкали -- замість частоти
 ifeq ($(ENABLE_YSF_LEVEL),1)
 DEFS += -DYSF_LEVEL

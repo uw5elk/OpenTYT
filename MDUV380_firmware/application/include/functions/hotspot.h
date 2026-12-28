@@ -105,6 +105,7 @@ enum HOTSPOT_COMMAND
 	MMDVM_DMR_START     = 0x1DU,
 	MMDVM_DMR_ABORT     = 0x1EU,
 	MMDVM_YSF_DATA      = 0x20U,
+	MMDVM_YSF_LOST      = 0x21U,
 	MMDVM_P25_HDR       = 0x30U,
 	MMDVM_P25_LDU       = 0x31U,
 	MMDVM_NXDN_DATA     = 0x40U,
@@ -174,4 +175,8 @@ extern uint32_t hotspotFreqTx;
 extern volatile MMDVM_STATE hotspotModemState;
 extern uint8_t hotspotPowerLevel;
 extern bool hotspotMmdvmHostIsConnected;
+#if defined(HOTSPOT_YSF_ENABLED)
+void hotspotYsfTick(void);           /* задача інтерфейсу: кадри YSF з ефіру -> USB, хто тримає чип (YSF чи DMR) */
+uint8_t hotspotModesEnabled(void);   /* біти режимів з SET_CONFIG MMDVMHost: 0x02 DMR, 0x04 YSF */
+#endif
 #endif

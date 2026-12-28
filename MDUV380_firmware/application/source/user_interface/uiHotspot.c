@@ -42,6 +42,9 @@
 #include "functions/rxPowerSaving.h"
 #include "user_interface/uiHotspot.h"
 #include "interfaces/gps.h"
+#if defined(HOTSPOT_YSF_ENABLED)
+#include "functions/ysf_modem.h"
+#endif
 // R135-HOTSPOT: новий екран і зміна потужності -- лише українська збірка з кольоровим екраном
 #if defined(LANGUAGE_BUILD_UKRAINIAN) && defined(HAS_COLOURS)
 #define HOTSPOT_UI_R135
@@ -106,6 +109,11 @@ typedef struct
 	uint32_t lastSrcId;    // останній виклик цієї сесії Hotspot (0 -- ще не було)
 	uint32_t lastTgOrPcId; // його група / ID приватного виклику з прапорцем у старшому байті
 	uint8_t shownPower;    // рівень потужності, намальований на екрані
+#endif
+#if defined(HOTSPOT_YSF_ENABLED)
+	char lastYsfCall[11]; // останній виклик YSF ("" -- був DMR або ще не було)
+	uint8_t ysfSeq;       // ysfModemHsCall()->seq, намальований на екрані
+	uint8_t ysfDir;       // напрям виклику YSF, намальований на екрані
 #endif
 } hostpotData_t;
 
@@ -191,6 +199,10 @@ menuStatus_t menuHotspotMode(uiEvent_t *ev, bool isFirstRun)
 #if defined(HOTSPOT_UI_R135)
 		hotspotData.lastSrcId = 0;
 		hotspotData.lastTgOrPcId = 0;
+#if defined(HOTSPOT_YSF_ENABLED)
+		hotspotData.lastYsfCall[0] = 0;
+		hotspotData.ysfDir = YSF_HS_DIR_NONE;
+#endif
 		hsuiStartScreen();
 #else
 		displayClearBuf();
@@ -226,6 +238,24 @@ menuStatus_t menuHotspotMode(uiEvent_t *ev, bool isFirstRun)
 			handleHotspotRequest();
 		}
 		hotspotStateMachine();
+#if defined(HOTSPOT_YSF_ENABLED)
+		hotspotYsfTick();
+		{
+			const ysfHsCall_t *yc = ysfModemHsCall();
+
+			if (yc->seq != hotspotData.ysfSeq)
+			{
+				hotspotData.ysfSeq = yc->seq;
+				if ((yc->dir == YSF_HS_DIR_NONE) && (hotspotData.ysfDir != YSF_HS_DIR_NONE) && (yc->call[0] != 0))
+				{
+					memcpy(hotspotData.lastYsfCall, yc->call, sizeof(hotspotData.lastYsfCall));   /* «Останній» -- цей виклик YSF */
+					hotspotData.lastSrcId = 0;
+				}
+				hotspotData.ysfDir = yc->dir;
+				uiHotspotUpdateScreen(hotspotCurrentRxCommandState);
+			}
+		}
+#endif
 
 		// CW beaconing
 		if (hotspotCwKeying)
@@ -292,6 +322,11 @@ void menuHotspotRestoreSettings(void)
 #define HSUI_W3                  8
 #define HSUI_W4                  16
 #define HSUI_TEXT_LEN            21 // 20 символів FONT_SIZE_3 (ширина екрана) + NUL
+#if defined(STM32F405xx)
+#define HS_UI_FAR __attribute__((section(".sfr_test_text"), noinline))   // код за кодеком
+#else
+#define HS_UI_FAR
+#endif
 
 static void hsuiColour(themeItem_t item)
 {
@@ -462,6 +497,21 @@ static void hsuiPowerAndCC(char *out, size_t outLen, const char *prefix, const c
 
 	hotspotData.shownPower = power;
 
+#if defined(HOTSPOT_YSF_ENABLED)
+	// Pi-Star увімкнув YSF: замість колірного коду -- «YSF» (лише YSF) або «CC 1+YSF» (обидва режими)
+	if (hotspotModesEnabled() & 0x04)
+	{
+		if (hotspotModesEnabled() & 0x02)
+		{
+			snprintf(out, outLen, "%sCC%u+YSF %s%s", prefix, trxGetDMRColourCode(), getPowerLevel(power), getPowerLevelUnit(power));   // інакше не вміщується
+		}
+		else
+		{
+			snprintf(out, outLen, "%sYSF%s%s%s", prefix, gap, getPowerLevel(power), getPowerLevelUnit(power));
+		}
+		return;
+	}
+#endif
 	snprintf(out, outLen, "%sCC%s%u%s%s%s", prefix, ((prefix[0] != 0) ? " " : ""), trxGetDMRColourCode(), gap, getPowerLevel(power), getPowerLevelUnit(power));
 }
 
@@ -503,6 +553,13 @@ static void hsuiIdleScreen(void)
 		hsuiPrintRight(151, 95, host, HSUI_W1, FONT_SIZE_1, THEME_ITEM_FG_CHANNEL_CONTACT);
 	}
 
+#if defined(HOTSPOT_YSF_ENABLED)
+	if ((hotspotData.lastSrcId == 0) && (hotspotData.lastYsfCall[0] != 0))
+	{
+		hsuiPrint(9, 106, hotspotData.lastYsfCall, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+		hsuiPrintRight(151, 106, "YSF", HSUI_W3, FONT_SIZE_3, THEME_ITEM_FG_CHANNEL_CONTACT);
+	}
+#endif
 	if (hotspotData.lastSrcId != 0)
 	{
 		char call[HSUI_TEXT_LEN];
@@ -641,6 +698,46 @@ static void hsuiCallScreen(bool fromRadio, uint32_t srcId, uint32_t tgOrPcId, bo
 	}
 }
 
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Виклик YSF: позивний великим, у рамці -- «YSF DN» / «YSF VW», унизу частота й потужність (як у DMR, лише без колірного коду). */
+static HS_UI_FAR void hsuiYsfCallScreen(const ysfHsCall_t *yc)
+{
+	const bool fromRadio = (yc->dir == YSF_HS_DIR_RF);
+	const themeItem_t stateColour = (fromRadio ? THEME_ITEM_FG_RSSI_BAR : THEME_ITEM_FG_WARNING_NOTIFICATION);
+	const uint32_t freq = (fromRadio ? hotspotFreqRx : hotspotFreqTx);
+	const uint8_t power = trxGetPowerLevel();
+	char buffer[SCREEN_LINE_BUFFER_SIZE];
+
+	hotspotData.shownPower = power;
+	hsuiHeader((fromRadio ? HSUI_TITLE_RF : HSUI_TITLE_NET), stateColour, THEME_ITEM_BG);
+
+	if (hotspotData.displayFWVersion)
+	{
+		hsuiVersionLine();
+	}
+	else if (yc->call[0] != 0)
+	{
+		if ((strlen(yc->call) * HSUI_W4) <= DISPLAY_SIZE_X)
+		{
+			hsuiPrintCentred(29, yc->call, FONT_SIZE_4, THEME_ITEM_FG_DEFAULT);
+		}
+		else
+		{
+			hsuiPrintCentred(37, yc->call, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+		}
+	}
+
+	hsuiColour(THEME_ITEM_FG_DECORATION);
+	displayDrawRect(4, 72, 152, 34, true);
+	hsuiPrintCentred(73, (yc->vw ? "YSF VW" : "YSF DN"), FONT_SIZE_4, stateColour);
+
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%c %u.%03u", (fromRadio ? 'R' : 'T'), (unsigned int)(freq / 100000), (unsigned int)((freq % 100000) / 100));
+	hsuiPrint(4, 110, buffer, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);
+	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%s%s", getPowerLevel(power), getPowerLevelUnit(power));
+	hsuiPrintRight(156, 110, buffer, HSUI_W3, FONT_SIZE_3, THEME_ITEM_FG_ZONE_NAME);
+}
+#endif
+
 // Перший екран режиму: від MMDVMHost / BlueDV ще нічого не прийшло.
 static void hsuiStartScreen(void)
 {
@@ -659,6 +756,17 @@ void uiHotspotUpdateScreen(uint8_t rxCommandState)
 	hotspotCurrentRxCommandState = rxCommandState;
 
 	displayClearBuf();
+
+#if defined(HOTSPOT_YSF_ENABLED)
+	if ((ysfModemHsCall()->dir != YSF_HS_DIR_NONE) && (hotspotCwKeying == false))
+	{
+		hsuiYsfCallScreen(ysfModemHsCall());
+		displayThemeResetToDefault();
+		displayRender();
+		displayLightTrigger(false);
+		return;
+	}
+#endif
 
 	if (trxTransmissionEnabled)
 	{
@@ -1097,6 +1205,9 @@ void hotspotExit(void)
 	}
 
 	trxDMRID = codeplugGetUserDMRID();
+#if defined(HOTSPOT_YSF_ENABLED)
+	ysfModemHotspot(YSF_HS_OFF);
+#endif
 	settingsUsbMode = USB_MODE_CPS;
 	hotspotMmdvmHostIsConnected = false;
 

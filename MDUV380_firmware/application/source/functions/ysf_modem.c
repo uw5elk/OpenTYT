@@ -258,6 +258,43 @@ typedef struct
 static ysfModem_t s;
 #define RX_MAGIC 0x59534631u   /* "YSF1" */
 
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Hotspot YSF (2026-12-28). Черги кадрів -- у буфері звуку / DMR-хотспота (audioAndHotspotDataBuffer): поки модем тримає чип, DMR-частина
+ * хотспота його не чіпає, а звуку в хотспоті нема (мікрофон і декодер не працюють). Передача: голова -- задача інтерфейсу (USB), хвіст --
+ * задача модема; прийом -- навпаки. Кожну чергу пише лише одна задача. */
+#define HS_TXQ_N        16u         /* 1,6 с мережі: хватає на нерівний темп Pi-Star */
+#define HS_RXQ_N        4u
+#define HS_TX_PREROLL   3u          /* стільки кадрів мережі -- і вмикаємо передачу */
+#define HS_TX_START_MS  150u        /* або менше, але вже стільки чекають */
+#define HS_TX_HANG_MS   360u        /* мережа мовчить так довго -- кінець передачі */
+#define HS_LOST_MS      350u        /* з ефіру нема кадрів так довго -- MMDVM_YSF_LOST */
+#define HS_DMR_MS       1000u       /* режим 2: останній sync DMR -- не давніше */
+typedef struct
+{
+	uint8_t tx[HS_TXQ_N][YSF_FRAME_BYTES];
+	uint8_t rx[HS_RXQ_N][YSF_FRAME_BYTES + 1u];   /* [0] -- YSF_HS_ITEM_* */
+} hsBuf_t;
+_Static_assert(sizeof(hsBuf_t) <= sizeof(audioAndHotspotDataBuffer), "hotspot ysf queues do not fit audioAndHotspotDataBuffer");
+static inline hsBuf_t *hsb(void)
+{
+	return (hsBuf_t *)(void *)&audioAndHotspotDataBuffer;
+}
+static struct
+{
+	volatile uint8_t mode;               /* YSF_HS_* */
+	volatile uint8_t txHead, txTail;
+	volatile uint8_t rxHead, rxTail;
+	uint8_t  rfOpen;                     /* з ефіру йде виклик (для LOST) */
+	volatile uint8_t txOn;               /* передаємо кадри мережі */
+	uint32_t rfLastMs;
+	volatile uint32_t txPutMs, txFirstMs;
+	ysfHsCall_t call;
+} hs;
+#define HS_ON() (hs.mode != YSF_HS_OFF)
+#else
+#define HS_ON() (false)
+#endif
+
 #if defined(ENABLE_CALL_REPLAY)
 /* Прийнятий голос -- у кільце «Переслухати» тими самими кадрами AMBE, що й DMR (по 3 в групі, 27 Б): звідти його бере
  * «Переслухати» і Parrot. */
@@ -992,7 +1029,7 @@ static YSF_FAR void amsHalf(void)
 	const uint32_t syncMs = ((s.fm == 2u) ? s.ficOkMs : s.anyFrameMs);
 
 	/* спектр (s.detect): FM модем не грає -- це робить звичайне прослуховування FM після розпізнавання (аналіз 2026-12-27) */
-	if (ysfChannelAms(currentChannelData) && (s.detect == 0u) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
+	if (ysfChannelAms(currentChannelData) && (s.detect == 0u) && (HS_ON() == false) && (s.callOpen == 0u) && ((nowMs() - syncMs) > AMS_NO_SYNC_MS) &&
 			(voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
 	{
 		want = trxCarrierDetected(RADIO_DEVICE_PRIMARY);
@@ -1663,6 +1700,107 @@ static YSF_FAR void wxProduce(void)
 }
 #endif
 
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Позивний з кадру (header / V/D1 FN 0 -- CSD1; V/D2 FN 1 -- DCH) у стан виклику хотспота для екрана. */
+static YSF_FAR void hsTakeCall(const uint8_t frame[YSF_FRAME_BYTES], const ysfFich_t *f, uint8_t dir)
+{
+	char call[YSF_CALLSIGN_LEN + 1];
+	bool changed = false;
+
+	call[0] = 0;
+	if ((f->fi == YSF_FI_HEADER) || ((f->fi == YSF_FI_COMMS) && (f->dt == YSF_DT_VD1) && (f->fn == 0u)))
+	{
+		if (ysfReadCsd(frame, 1, rxw()->csd, rxw()->surv))
+		{
+			memcpy(call, &rxw()->csd[10], YSF_CALLSIGN_LEN);
+			call[YSF_CALLSIGN_LEN] = 0;
+		}
+	}
+	else if ((f->fi == YSF_FI_COMMS) && (f->dt == YSF_DT_VD2) && (f->fn == 1u))
+	{
+		uint8_t dch[10];
+
+		if (ysfReadDch(frame, dch, rxw()->surv))
+		{
+			memcpy(call, dch, YSF_CALLSIGN_LEN);
+			call[YSF_CALLSIGN_LEN] = 0;
+		}
+	}
+	for (int i = YSF_CALLSIGN_LEN - 1; (i >= 0) && ((call[i] == ' ') || (call[i] == 0)); i--)
+	{
+		call[i] = 0;
+	}
+	if (hs.call.dir != dir)
+	{
+		hs.call.dir = dir;
+		hs.call.call[0] = 0;   /* новий виклик: старий позивний не показувати */
+		changed = true;
+	}
+	if ((call[0] != 0) && (call[0] != '*') && (strcmp(call, hs.call.call) != 0))
+	{
+		memcpy(hs.call.call, call, sizeof(hs.call.call));
+		changed = true;
+	}
+	if (hs.call.vw != (uint8_t)(f->dt == YSF_DT_VOICE_FR))
+	{
+		hs.call.vw = (uint8_t)(f->dt == YSF_DT_VOICE_FR);
+		changed = true;
+	}
+	if (f->fi == YSF_FI_TERMINATOR)
+	{
+		hs.call.dir = YSF_HS_DIR_NONE;   /* позивний лишається -- «Останній» на екрані */
+		changed = true;
+	}
+	if (changed)
+	{
+		hs.call.seq++;
+	}
+}
+
+static YSF_FAR void hsRxPut(uint8_t kind, const uint8_t *frame)
+{
+	uint8_t next = (uint8_t)((hs.rxHead + 1u) % HS_RXQ_N);
+
+	if (next == hs.rxTail)
+	{
+		return;   /* USB не встигає -- кадр губиться (MMDVMHost це переживе) */
+	}
+	hsb()->rx[hs.rxHead][0] = kind;
+	if (frame != NULL)
+	{
+		memcpy(&hsb()->rx[hs.rxHead][1], frame, YSF_FRAME_BYTES);
+	}
+	__DMB();
+	hs.rxHead = next;
+}
+
+/* Кадр з ефіру в хотспоті: MMDVMHost (без звуку, без фільтра DG-ID -- групи розбирає Pi-Star) */
+static YSF_FAR void hsOnFrame(const uint8_t frame[YSF_FRAME_BYTES], const ysfFich_t *f)
+{
+	hsRxPut(YSF_HS_ITEM_DATA, frame);
+	hs.rfOpen = (uint8_t)((f->fi != YSF_FI_TERMINATOR) ? 1u : 0u);
+	hs.rfLastMs = nowMs();
+	hsTakeCall(frame, f, YSF_HS_DIR_RF);
+}
+
+/* Тік прийому в хотспоті: сигнал з ефіру зник без термінатора -- MMDVM_YSF_LOST. */
+static YSF_FAR void hsRxTick(void)
+{
+	if (hs.rfOpen && ((nowMs() - hs.rfLastMs) > HS_LOST_MS))
+	{
+		hs.rfOpen = 0;
+		hsRxPut(YSF_HS_ITEM_LOST, NULL);
+		hs.call.dir = YSF_HS_DIR_NONE;
+		hs.call.seq++;
+	}
+}
+
+static inline uint8_t hsTxCount(void)
+{
+	return (uint8_t)((hs.txHead + HS_TXQ_N - hs.txTail) % HS_TXQ_N);
+}
+#endif
+
 static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, void *ctx)
 {
 	ysfFich_t f;
@@ -1682,6 +1820,13 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 	}
 #if defined(YSF_AMS_ENABLED)
 	s.ficOkMs = s.anyFrameMs;   /* FICH цілий: справжній YSF */
+#endif
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (HS_ON())
+	{
+		hsOnFrame(frame, &f);
+		return;
+	}
 #endif
 #if defined(WIRESX_ENABLED)
 	if (f.dt == YSF_DT_DATA_FR)
@@ -1883,7 +2028,11 @@ static YSF_FAR void rxProcess(void)
 		}
 		s.toneIdx = (uint8_t)(ysfToneGet(&rxw()->demod.tone) + 1);
 #if defined(YSF_AMS_ENABLED)
-		if (s.detect && (rxw()->demod.dmrSyncs != s.dmrSeen))
+		if ((s.detect
+#if defined(HOTSPOT_YSF_ENABLED)
+				|| (hs.mode == YSF_HS_YSF_DMR)
+#endif
+				) && (rxw()->demod.dmrSyncs != s.dmrSeen))
 		{
 			s.dmrSeen = rxw()->demod.dmrSyncs;
 			s.dmrMs = nowMs();
@@ -1921,6 +2070,12 @@ static YSF_FAR void enterRx(void)
 	ysfDemodInit(&rxw()->demod);
 #if defined(YSF_AMS_ENABLED)
 	rxw()->demod.dmrScan = s.detect;   /* спектр: шукати й sync DMR */
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (hs.mode == YSF_HS_YSF_DMR)
+	{
+		rxw()->demod.dmrScan = 1;      /* хотспот YSF + DMR: почули DMR -- чип віддаємо DMR-хотспоту */
+	}
+#endif
 	s.dmrSeen = 0;
 #endif
 	if ((s.toneIdx != 0u) && (s.freqRx == currentRadioDevice->currentRxFrequency))
@@ -2333,6 +2488,38 @@ static YSF_FAR void vwProduce(uint8_t f[YSF_FRAME_BYTES])
 }
 #endif
 
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Передача хотспота: кадри мережі з черги -- у кільце передачі (вони вже готові: sync, FICH, голос). Мережа замовкла -- кінець. */
+static YSF_FAR void hsProduce(void)
+{
+	if (s.framesMade == 0u)
+	{
+		uint8_t f[YSF_FRAME_BYTES];
+
+		memset(f, IDLE_BYTE, YSF_FRAME_BYTES);   /* преамбула: приймач встигає зловити синхронізацію */
+		pushFrame(f);
+	}
+	while ((hsTxCount() != 0u) && ringHasRoom())
+	{
+		const uint8_t *q = hsb()->tx[hs.txTail];
+		ysfFich_t fi;
+		int ge;
+
+		pushFrame(q);
+		if (ysfReadFich(q, &fi, &ge))
+		{
+			hsTakeCall(q, &fi, YSF_HS_DIR_NET);
+		}
+		__DMB();
+		hs.txTail = (uint8_t)((hs.txTail + 1u) % HS_TXQ_N);
+	}
+	if ((hsTxCount() == 0u) && ((nowMs() - hs.txPutMs) > HS_TX_HANG_MS))
+	{
+		s.termMade = 1;   /* кільце догорить, далі -- прийом */
+	}
+}
+#endif
+
 static YSF_FAR void produce(void)
 {
 	uint8_t f[YSF_FRAME_BYTES];
@@ -2341,6 +2528,13 @@ static YSF_FAR void produce(void)
 	{
 		return;
 	}
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (hs.txOn)
+	{
+		hsProduce();
+		return;
+	}
+#endif
 #if defined(WIRESX_ENABLED)
 	if (wx.st == YSF_WX_SENDING)
 	{
@@ -2432,8 +2626,11 @@ static YSF_FAR void startTx(void)
 	chipQuiet();
 	callClose();
 	s.magic = 0;
-	codecInitInternalBuffers();      /* кодеру -- його таблиці (на прийомі там були наші буфери) */
-	soundInit();
+	if (HS_ON() == false)
+	{
+		codecInitInternalBuffers();      /* кодеру -- його таблиці (на прийомі там були наші буфери) */
+		soundInit();
+	}
 
 	ridMake(s.rid);
 	s.dgTx = ysfChannelDgTx(currentChannelData);
@@ -2475,6 +2672,12 @@ static YSF_FAR void startTx(void)
 		s.vw = 0;
 	}
 #endif
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (hs.txOn)
+	{
+		s.vw = 0;   /* кадри мережі вже закодовані */
+	}
+#endif
 	if (s.vw)
 	{
 		vwEncInit();
@@ -2511,7 +2714,7 @@ static YSF_FAR void startTx(void)
 	wr(PAGE_SYS, R_INT_CLEAR, 0xFF);
 	s.lastIrqMs = nowMs();
 	s.mode = M_TX;
-	if (1
+	if ((HS_ON() == false)
 #if defined(PARROT_ENABLED)
 			&& (pr.st != PR_TX)
 #endif
@@ -2540,6 +2743,17 @@ static YSF_FAR void finishTx(void)
 	trxIsTransmitting = false;
 	trxActivateRx(false);                 /* частота прийому, LNA, калібрування HR-C6000 */
 	s.mode = M_OFF;
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (hs.txOn)
+	{
+		hs.txOn = 0;
+		if (hs.call.dir == YSF_HS_DIR_NET)
+		{
+			hs.call.dir = YSF_HS_DIR_NONE;
+			hs.call.seq++;
+		}
+	}
+#endif
 #if defined(PARROT_ENABLED)
 	pr.st = PR_IDLE;
 #endif
@@ -2635,6 +2849,18 @@ YSF_FAR bool ysfModemTaskTick(void)
 	/* розпізнавання в спектрі -- лише прийом: PTT -- звичайна передача VFO (модем звільняє чип) */
 	bool want = (((ysfIsCurrent() && (ysfSweepOn() == false)) || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
 			((det == false) || (trxTransmissionEnabled == false)));
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (settingsUsbMode == USB_MODE_HOTSPOT)
+	{
+		/* хотспот: модем працює, поки MMDVMHost хоче YSF; CW ID (FM) і DMR-хотспот чип забирають */
+		want = (HS_ON() && (trxGetMode() == RADIO_MODE_DIGITAL));
+	}
+	else if (HS_ON())
+	{
+		hs.mode = YSF_HS_OFF;   /* хотспот закрито, а режим лишився: скинути */
+		hs.txOn = 0;
+	}
+#endif
 
 	if (want == false)
 	{
@@ -2688,6 +2914,57 @@ YSF_FAR bool ysfModemTaskTick(void)
 		return true;
 	}
 
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (HS_ON())
+	{
+		switch (s.mode)
+		{
+			case M_OFF:
+				enterRx();
+				break;
+			case M_RX:
+			{
+				uint8_t n = hsTxCount();
+
+				if ((n != 0u) && (hs.rfOpen == 0u) &&
+						((n >= HS_TX_PREROLL) || ((nowMs() - hs.txFirstMs) > HS_TX_START_MS)))
+				{
+					hs.txOn = 1;
+					startTx();
+					break;
+				}
+				if ((currentRadioDevice->currentRxFrequency != s.freqRx) || (s.magic != RX_MAGIC))
+				{
+					enterRx();
+					break;
+				}
+				rxProcess();
+				hsRxTick();
+				if ((nowMs() - s.lastIrqMs) > WATCH_MS)
+				{
+					chipQuiet();
+					copyOn();
+					s.lastIrqMs = nowMs();
+					interruptsEnableC6000Interrupts();
+				}
+				break;
+			}
+			case M_TX:
+				produce();
+				if ((nowMs() - s.lastIrqMs) > WATCH_MS)
+				{
+					finishTx();
+				}
+				break;
+			case M_TX_DONE:
+				finishTx();
+				break;
+			default:
+				break;
+		}
+		return true;
+	}
+#endif
 	switch (s.mode)
 	{
 		case M_OFF:
@@ -2930,4 +3207,90 @@ bool ysfModemParrotIsTransmitting(void)
 	return false;
 #endif
 }
+#if defined(HOTSPOT_YSF_ENABLED)
+/* ---------- Hotspot YSF: API для hotspot.c (задача інтерфейсу) ---------- */
+YSF_FAR void ysfModemHotspot(uint8_t mode)
+{
+	if (hs.mode == mode)
+	{
+		return;
+	}
+	hs.mode = YSF_HS_OFF;   /* поки міняємо -- модем черги не чіпає */
+	__DMB();
+	hs.txHead = hs.txTail = 0;
+	hs.rxHead = hs.rxTail = 0;
+	hs.rfOpen = 0;
+	hs.call.dir = YSF_HS_DIR_NONE;
+	hs.call.seq++;
+	s.magic = 0;            /* прийом з нуля (пошук sync DMR -- за новим режимом) */
+	__DMB();
+	hs.mode = mode;
+}
+
+YSF_FAR uint8_t ysfModemHotspotMode(void)
+{
+	return hs.mode;
+}
+
+YSF_FAR bool ysfModemHsTxPut(const uint8_t *frame120)
+{
+	uint8_t next = (uint8_t)((hs.txHead + 1u) % HS_TXQ_N);
+
+	if ((HS_ON() == false) || (next == hs.txTail))
+	{
+		return false;
+	}
+	if (hsTxCount() == 0u)
+	{
+		hs.txFirstMs = nowMs();
+	}
+	memcpy(hsb()->tx[hs.txHead], frame120, YSF_FRAME_BYTES);
+	__DMB();
+	hs.txHead = next;
+	hs.txPutMs = nowMs();
+	return true;
+}
+
+YSF_FAR uint8_t ysfModemHsTxSpace(void)
+{
+	return (uint8_t)((HS_TXQ_N - 1u) - hsTxCount());
+}
+
+YSF_FAR uint8_t ysfModemHsRxGet(uint8_t *frame120)
+{
+	uint8_t kind;
+
+	if (hs.rxTail == hs.rxHead)
+	{
+		return 0u;
+	}
+	kind = hsb()->rx[hs.rxTail][0];
+	if (kind == YSF_HS_ITEM_DATA)
+	{
+		memcpy(frame120, &hsb()->rx[hs.rxTail][1], YSF_FRAME_BYTES);
+	}
+	__DMB();
+	hs.rxTail = (uint8_t)((hs.rxTail + 1u) % HS_RXQ_N);
+	return kind;
+}
+
+YSF_FAR bool ysfModemHsTransmitting(void)
+{
+	return (hs.txOn != 0u);
+}
+
+YSF_FAR bool ysfModemHsDmrHeard(void)
+{
+#if defined(YSF_AMS_ENABLED)
+	return ((hs.mode == YSF_HS_YSF_DMR) && (s.inYsf != 0u) && (s.dmrSeen >= 2u) && ((nowMs() - s.dmrMs) <= HS_DMR_MS));
+#else
+	return false;
+#endif
+}
+
+YSF_FAR const ysfHsCall_t *ysfModemHsCall(void)
+{
+	return &hs.call;
+}
+#endif
 #endif

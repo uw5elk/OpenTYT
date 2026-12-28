@@ -106,6 +106,20 @@ uint8_t UserTxBufferFS[APP_TX_DATA_SIZE];
 /* USER CODE BEGIN PRIVATE_VARIABLES */
 volatile static uint32_t s_receivingBufferOffset = 0;
 volatile static int32_t s_recvCount = 0;
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Hotspot YSF (2026-12-28): кадр YSF від MMDVMHost -- 124 Б, а пакет USB FS -- до 64 Б, тож кадр приходить кількома пакетами.
+ * Кадри до 64 Б (DMR тощо) -- як і були: один пакет -- один кадр. Довгий кадр складаємо за його довжиною (байт 1). */
+static volatile uint8_t s_hsPendRemain = 0;
+
+static void hsStoreByte(uint8_t b)
+{
+	com_requestbuffer[comRecvMMDVMIndexIn++] = b;
+	if (comRecvMMDVMIndexIn >= COM_REQUESTBUFFER_SIZE)
+	{
+		comRecvMMDVMIndexIn = 0;
+	}
+}
+#endif
 
 /* USER CODE END PRIVATE_VARIABLES */
 
@@ -174,6 +188,9 @@ static int8_t CDC_Init_FS(void)
   s_recvCount = 0;
   s_receivingBufferOffset = 0;
   comRecvMMDVMIndexIn = comRecvMMDVMIndexOut = 0;
+#if defined(HOTSPOT_YSF_ENABLED)
+  s_hsPendRemain = 0;
+#endif
 
   return (USBD_OK);
   /* USER CODE END 3 */
@@ -287,6 +304,39 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 	{
 		if (settingsUsbMode == USB_MODE_HOTSPOT)
 		{
+#if defined(HOTSPOT_YSF_ENABLED)
+			if (s_hsPendRemain != 0)
+			{
+				/* продовження довгого кадру */
+				uint8_t n = ((uint32_t)recvSize < s_hsPendRemain) ? (uint8_t)recvSize : s_hsPendRemain;
+
+				for (uint8_t i = 0; i < n; i++)
+				{
+					hsStoreByte(Buf[i]);
+				}
+				s_hsPendRemain -= n;
+				if (s_hsPendRemain == 0)
+				{
+					comRecvMMDVMFrameCount++;
+				}
+				USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
+				USBD_CDC_ReceivePacket(&hUsbDeviceFS);
+				return (USBD_OK);
+			}
+			if ((Buf[0] == MMDVM_FRAME_START) && (recvSize >= 3) && ((uint32_t)Buf[1] > (uint32_t)recvSize) && (Buf[1] <= 130))
+			{
+				/* початок довгого кадру: довжина -- з кадру */
+				hsStoreByte(Buf[1] + 1);
+				for (uint8_t i = 0; i < (uint8_t)recvSize; i++)
+				{
+					hsStoreByte(Buf[i]);
+				}
+				s_hsPendRemain = (uint8_t)(Buf[1] - recvSize);
+				USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
+				USBD_CDC_ReceivePacket(&hUsbDeviceFS);
+				return (USBD_OK);
+			}
+#endif
 			if (Buf[0] == MMDVM_FRAME_START)
 			{
 				if (recvSize >= 3) // The shortest MMDVMHost frame length is 3U

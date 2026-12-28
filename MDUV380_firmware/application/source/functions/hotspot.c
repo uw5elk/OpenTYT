@@ -54,6 +54,17 @@
 #include "user_interface/uiHotspot.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
 #include "hardware/radioHardwareInterface.h"
+#if defined(HOTSPOT_YSF_ENABLED)
+#include "functions/ysf_modem.h"
+#define HS_YSF_FAR __attribute__((section(".sfr_test_text"), noinline))
+/* Біти режимів у SET_CONFIG (data[1]) і GET_STATUS (buf[3]) протоколу MMDVM */
+#define HS_MODE_BIT_DMR 0x02U
+#define HS_MODE_BIT_YSF 0x04U
+static uint8_t hsModes = HS_MODE_BIT_DMR;   /* що ввімкнено в MMDVMHost (Pi-Star): до SET_CONFIG -- лише DMR, як раніше */
+static uint32_t hsDmrHoldMs;                 /* режим YSF + DMR: коли віддали чип DMR (почули sync DMR) */
+static uint8_t hsYsfNetFrame(const uint8_t *frame, uint8_t length);
+static void hsYsfArbitrate(void);
+#endif
 #endif
 
 #define MMDVM_HEADER_LENGTH 4
@@ -1075,11 +1086,20 @@ static void getStatus(void)
 	buf[1]  = 13;
 	buf[2]  = MMDVM_GET_STATUS;
 	buf[3]  = (0x02 | 0x20); // DMR and POCSAG enabled
+#if defined(HOTSPOT_YSF_ENABLED)
+	buf[3] |= HS_MODE_BIT_YSF; // і YSF (модем YSF рації)
+#endif
 	buf[4]  = hotspotModemState;
 	buf[5]  = ( ((hotspotState == HOTSPOT_STATE_TX_START_BUFFERING) ||
 				(hotspotState == HOTSPOT_STATE_TRANSMITTING) ||
 				(hotspotState == HOTSPOT_STATE_TX_SHUTDOWN)) ||
 				hotspotCwKeying ) ? 0x01 : 0x00;
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (ysfModemHsTransmitting())
+	{
+		buf[5] |= 0x01;
+	}
+#endif
 
 	if (hasRXOverflow())
 	{
@@ -1097,6 +1117,12 @@ static void getStatus(void)
 	buf[8]  = (HOTSPOT_BUFFER_COUNT - wavbuffer_count); // DMR space
 
 	buf[9]  = 0; // No YSF space
+#if defined(HOTSPOT_YSF_ENABLED)
+	if (hsModes & HS_MODE_BIT_YSF)
+	{
+		buf[9] = ysfModemHsTxSpace(); // вільних кадрів у черзі передачі YSF
+	}
+#endif
 	buf[10] = 0; // No P25 space
 	buf[11] = 0; // no NXDN space
 	buf[12] = 1; // virtual space for POCSAG
@@ -1127,6 +1153,9 @@ static uint8_t setConfig(const uint8_t *data, uint8_t length)
 
 	hotspotTxDelay = tempTXDelay;
 
+#if defined(HOTSPOT_YSF_ENABLED)
+	hsModes = data[1];
+#endif
 	// Only supported mode are DMR, CWID, POCSAG and IDLE
 	switch (data[3])
 	{
@@ -1135,6 +1164,14 @@ static uint8_t setConfig(const uint8_t *data, uint8_t length)
 		case STATE_CWID:
 		case STATE_POCSAG:
 			break;
+#if defined(HOTSPOT_YSF_ENABLED)
+		case STATE_YSF:
+			if (data[1] & HS_MODE_BIT_YSF)
+			{
+				break;
+			}
+			return 4;
+#endif
 
 		default:
 			return 4;
@@ -1194,6 +1231,14 @@ static uint8_t setMode(const uint8_t *data, uint8_t length)
 		case STATE_CWID:
 		case STATE_POCSAG:
 			break;
+#if defined(HOTSPOT_YSF_ENABLED)
+		case STATE_YSF:
+			if (hsModes & HS_MODE_BIT_YSF)
+			{
+				break;
+			}
+			return 4;
+#endif
 
 		default:
 			return 4;
@@ -1603,7 +1648,20 @@ void handleHotspotRequest(void)
 			case MMDVM_DSTAR_HEADER:
 			case MMDVM_DSTAR_DATA:
 			case MMDVM_DSTAR_EOT:
+#if defined(HOTSPOT_YSF_ENABLED)
+				sendNAK(currentFrame[2], err);
+				break;
+
 			case MMDVM_YSF_DATA:
+				err = hsYsfNetFrame(currentFrame, frameLength);
+				if (err != 0)
+				{
+					sendNAK(currentFrame[2], err);   // як MMDVM: кадри даних без ACK, лише NAK при помилці
+				}
+				break;
+#else
+			case MMDVM_YSF_DATA:
+#endif
 			case MMDVM_P25_HDR:
 			case MMDVM_P25_LDU:
 			case MMDVM_NXDN_DATA:
@@ -2750,4 +2808,88 @@ void hotspotInit(void)
 
 	HRC6000ResetTimeSlotDetection();
 	mmdvmHostLastActiveTime = ticksGetMillis();
+#if defined(HOTSPOT_YSF_ENABLED)
+	hsModes = HS_MODE_BIT_DMR;
+	hsDmrHoldMs = 0;
+	ysfModemHotspot(YSF_HS_OFF);
+#endif
 }
+
+#if defined(HOTSPOT_YSF_ENABLED)
+/* ---------- Hotspot YSF (2026-12-28) ---------- */
+HS_YSF_FAR uint8_t hotspotModesEnabled(void)
+{
+	return hsModes;
+}
+
+/* Хто тримає чип: модем YSF (режим 1 -- лише YSF, 2 -- YSF і пошук sync DMR) чи DMR-хотспот (YSF_HS_OFF). */
+HS_YSF_FAR static void hsYsfArbitrate(void)
+{
+	uint8_t want = YSF_HS_OFF;
+	const bool dmr = ((hsModes & HS_MODE_BIT_DMR) != 0);
+
+	if ((hsModes & HS_MODE_BIT_YSF) && hotspotMmdvmHostIsConnected && (hotspotCwKeying == false) &&
+			((hotspotModemState == STATE_IDLE) || (hotspotModemState == STATE_YSF) || (dmr == false)))
+	{
+		want = (dmr ? YSF_HS_YSF_DMR : YSF_HS_YSF);
+
+		if (dmr && (hotspotModemState == STATE_IDLE))
+		{
+			if (ysfModemHsDmrHeard())
+			{
+				hsDmrHoldMs = ticksGetMillis();   /* на частоті DMR: чип -- DMR-хотспоту (вхід із запізненням, як Late Entry) */
+			}
+			if ((hsDmrHoldMs != 0) && ((ticksGetMillis() - hsDmrHoldMs) < 3000U))
+			{
+				want = YSF_HS_OFF;
+			}
+		}
+	}
+	ysfModemHotspot(want);
+}
+
+/* Кадр мережі (MMDVMHost -> рація): [E0][len][0x20][0x00][120 Б кадру з sync]. */
+HS_YSF_FAR static uint8_t hsYsfNetFrame(const uint8_t *frame, uint8_t length)
+{
+	if ((hsModes & HS_MODE_BIT_YSF) == 0)
+	{
+		return 4;
+	}
+	if ((length < (4 + 120)) || ((hotspotModemState != STATE_IDLE) && (hotspotModemState != STATE_YSF)))
+	{
+		return 4;
+	}
+	if (hotspotModemState == STATE_IDLE)
+	{
+		hotspotModemState = STATE_YSF;   /* як MMDVM: кадр YSF у стані IDLE вмикає YSF */
+	}
+	hsDmrHoldMs = 0;
+	hsYsfArbitrate();
+	return (ysfModemHsTxPut(&frame[4]) ? 0 : 5);
+}
+
+/* Задача інтерфейсу: хто тримає чип; кадри з ефіру -> MMDVMHost. */
+HS_YSF_FAR void hotspotYsfTick(void)
+{
+	uint8_t buf[4 + 120];
+	uint8_t kind;
+
+	hsYsfArbitrate();
+	while ((kind = ysfModemHsRxGet(&buf[4])) != 0)
+	{
+		buf[0] = MMDVM_FRAME_START;
+		buf[2] = MMDVM_YSF_DATA;
+		if (kind == YSF_HS_ITEM_DATA)
+		{
+			buf[1] = 4 + 120;
+			buf[3] = 0x01;               /* прапорець модема перед кадром */
+		}
+		else
+		{
+			buf[1] = 3;
+			buf[2] = MMDVM_YSF_LOST;
+		}
+		enqueueUSBData(buf, buf[1]);
+	}
+}
+#endif

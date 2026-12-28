@@ -53,6 +53,29 @@ void ysfVwReplaySilence(void);
 void ysfVwReplayEnd(void);
 bool ysfVwReplayActive(void);
 #endif
+#if defined(HOTSPOT_YSF_ENABLED)
+/* Hotspot YSF (2026-12-28): модем YSF працює для MMDVMHost / Pi-Star замість каналу. Режим: 0 -- вимкнено (DMR-хотспот як був),
+ * 1 -- лише YSF, 2 -- YSF і пошук sync DMR (хотспот сам перемикається на DMR). Черги кадрів -- у буфері DMR-хотспота (поки модем
+ * YSF тримає чип, DMR-частина хотспота його не чіпає). Прийом: кадр, що прийшов з ефіру, -- MMDVMHost; передача: кадри мережі. */
+enum { YSF_HS_OFF = 0, YSF_HS_YSF, YSF_HS_YSF_DMR };
+enum { YSF_HS_ITEM_DATA = 1, YSF_HS_ITEM_LOST };
+enum { YSF_HS_DIR_NONE = 0, YSF_HS_DIR_RF, YSF_HS_DIR_NET };
+typedef struct
+{
+	char    call[11];   /* позивний абонента (до 10 знаків), "" -- ще невідомий */
+	uint8_t dir;        /* YSF_HS_DIR_*: зараз виклик з рації (у мережу) чи з мережі (в ефір) */
+	uint8_t vw;         /* 1 -- VW (повна швидкість), 0 -- DN / дані */
+	uint8_t seq;        /* змінюється з кожною зміною -- екран перемальовує */
+} ysfHsCall_t;
+void ysfModemHotspot(uint8_t mode);
+uint8_t ysfModemHotspotMode(void);
+bool ysfModemHsTxPut(const uint8_t *frame120);   /* кадр мережі на передачу; false -- черга повна */
+uint8_t ysfModemHsTxSpace(void);                 /* скільки кадрів ще вміститься (для GET_STATUS) */
+uint8_t ysfModemHsRxGet(uint8_t *frame120);      /* YSF_HS_ITEM_*; 0 -- черга порожня */
+bool ysfModemHsTransmitting(void);
+bool ysfModemHsDmrHeard(void);                   /* режим 2: на частоті DMR -- віддати чип DMR-хотспоту */
+const ysfHsCall_t *ysfModemHsCall(void);
+#endif
 #if defined(YSF_DIAG)
 bool ysfModemDiagText(char *buf, int len);   // лічильники звуку прийому за останній виклик (діагностична збірка)
 #endif
