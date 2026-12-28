@@ -140,6 +140,16 @@ static GMU_FAR void drawRow(int y, const LinkItem_t *it, bool sel, uint32_t now)
 
 	fmtAgo(ago, sizeof(ago), (now - it->time));
 	snprintf(buf, sizeof(buf), haveDist ? "DG-ID %u  %s" : "DG-ID %u  %s \xE1""\xE5""\xE7"" \xEF""\xEE""\xE7""\xE8""\xF6""\xB3""\xBF""", (unsigned)(it->talkGroupOrPcId & 0xFFU), ago);
+	/* аудит 2026-12-28: «DG-ID 99  12 хв без позиції» -- 27 знаків по 6 px з x 4 не влазить у 160: спершу один пробіл після DG-ID,
+	 * а якщо й так задовго (години) -- без «без позиції» */
+	if (((strlen(buf) * 6U) + 4U) > W)
+	{
+		snprintf(buf, sizeof(buf), haveDist ? "DG-ID %u %s" : "DG-ID %u %s \xE1""\xE5""\xE7"" \xEF""\xEE""\xE7""\xE8""\xF6""\xB3""\xBF""", (unsigned)(it->talkGroupOrPcId & 0xFFU), ago);
+		if (((strlen(buf) * 6U) + 4U) > W)
+		{
+			snprintf(buf, sizeof(buf), "DG-ID %u %s", (unsigned)(it->talkGroupOrPcId & 0xFFU), ago);
+		}
+	}
 	displayThemeApply(fgInfo, bg);
 	displayPrintCore(4, (int16_t)(y + 15), buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 }

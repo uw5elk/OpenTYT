@@ -1360,9 +1360,14 @@ static uint8_t setQSOInfo(const uint8_t *data, uint8_t length)
 		char buf[26]; // MMDVMHost use an array of 25
 		char *pBuf = buf;
 		char *pIface;
+		uint8_t n = (uint8_t)(length - MMDVM_HEADER_LENGTH);
 
-		memcpy(&buf, (char *)(data + MMDVM_HEADER_LENGTH), (length - MMDVM_HEADER_LENGTH));
-		buf[(length - MMDVM_HEADER_LENGTH)] = 0;
+		if (n > (sizeof(buf) - 1))
+		{
+			n = (uint8_t)(sizeof(buf) - 1);   // аудит 2026-12-28: довжину задає хост; довгий кадр USB (Hotspot YSF) доходить цілим -- до 126 Б
+		}
+		memcpy(&buf, (char *)(data + MMDVM_HEADER_LENGTH), n);
+		buf[n] = 0;
 
 		// Get rid of the interface name as it could be too large to fit in the screen.
 		if ((pIface = strchr(pBuf, ':')) != NULL)

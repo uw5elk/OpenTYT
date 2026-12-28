@@ -1312,7 +1312,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 
 						if (rightSideUnitsStr != NULL)
 						{
-							strncat(rightSideVar, rightSideUnitsStr, SCREEN_LINE_BUFFER_SIZE);
+							strncat(rightSideVar, rightSideUnitsStr, (SCREEN_LINE_BUFFER_SIZE - 1) - strlen(rightSideVar));   // аудит 2026-12-28: межа -- залишок буфера, а не його розмір
 						}
 					}
 
@@ -1335,7 +1335,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 				{
 					if (rightSideUnitsStr != NULL)
 					{
-						strncat(buf, rightSideUnitsStr, SCREEN_LINE_BUFFER_SIZE);
+						strncat(buf, rightSideUnitsStr, (SCREEN_LINE_BUFFER_SIZE - 1) - strlen(buf));
 					}
 
 					switch(mNum)

@@ -201,7 +201,15 @@ static WXU_FAR void card(void)
 	{
 		iconRgb(IC(s_link), 2, 23, RGB_GREEN);
 		displayThemeApply(THEME_ITEM_FG_CHANNEL_NAME, THEME_ITEM_BG);
-		efirFontPrint(23, W - 1, 17, w.room, EFIR_FONT_20, false);
+		if (((strlen(w.room) * (size_t)efirFonts[EFIR_FONT_20].w) <= (size_t)(W - 1 - 23)) && efirFontCanDraw(w.room))
+		{
+			efirFontPrint(23, W - 1, 17, w.room, EFIR_FONT_20, false);
+		}
+		else
+		{
+			/* аудит 2026-12-28: назва кімнати -- до 16 знаків, а шрифт 10x20 вміщує 13: довша -- 8x16 (16 знаків до x 151), як у списку кімнат */
+			displayPrintCore(23, 19, w.room, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+		}
 	}
 	else if (w.have)
 	{
