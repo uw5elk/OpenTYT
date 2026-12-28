@@ -8,7 +8,7 @@
  * Передача: HR-C6000 у physical layer (0x10 = 0x66, своя синхронізація 0x40 = 0xE3); на кожне переривання слота
  * (30 мс) у половину RAM передачі пишеться 36 байт = 144 символи наступного слота. Голос -- codecEncodeBlock (кадр
  * DMR) -> ysfAmbe72To49 -> VCH.
- * Обидва шляхи перевірено на рації в етапі 0 (ysf_probe.c): Pi-Star декодує передачу з BER 0,2 %, запис прийому
+ * Обидва шляхи перевірено на рації в етапі 0 (стенд ysf_probe.c, прибрано 2026-12-28): Pi-Star декодує передачу з BER 0,2 %, запис прийому
  * декодується повністю.
  *
  * Пам'ять: нової RAM майже немає. На прийомі кільце копії, стан демодулятора і робоча пам'ять Viterbi лежать
@@ -27,9 +27,6 @@
 
 #if defined(YSF_ENABLED)
 #include <string.h>
-#if defined(YSF_LEVEL)
-#include "functions/audio_level.h"
-#endif
 #include <stdio.h>
 #include "main.h"
 #include "FreeRTOS.h"
@@ -57,9 +54,6 @@
 #include "functions/callReplay.h"
 #endif
 #include "functions/parrot.h"
-#if defined(YSF_DIAG)
-#include "ysf_testvoice.h"
-#endif
 #if defined(YSF_VW_ENABLED)
 #include "../imbe/imbe.h"          /* VW: повношвидкісний кодек (RadioFoundry, MIT/ISC) */
 #include "../imbe/imbe_frame.h"
@@ -349,44 +343,7 @@ static struct
 } wx;
 #endif
 
-#if defined(YSF_DIAG)
-/* Діагностика звуку прийому (лише збірка ENABLE_YSF_DIAG=1): лічильники за останній виклик, видно на екрані каналу.
- * Режим за DG-ID передачі каналу: 1 -- у FIFO лише нулі (той самий ритм), 2 -- FIFO вимкнено (динамік увімкнено),
- * 3 -- замість голосу рівний тон 1 кГц (той самий ритм), 4 -- подача за оцінкою рівня, як у ysf1-fix4,
- * 5 -- тон у 32 рази тихіше, 6 -- голос у 4 рази голосніше, 7 -- голос у зсунутому коді, 8 -- знак і модуль.
- * 5, 7 і 8 перевіряють, як чип розуміє відліки: тихий тон має бути ледь чутним, а не гучним хрипом.
- * 9 -- голос, але декодування без переривань (як у DMR). У будь-якому режимі кадри йдуть і в «Переслухати».
- * 10 -- замість прийнятого голосу по колу 4 с чистого голосу із запису етапу 0 (ysf_testvoice.h). */
-static struct
-{
-	uint16_t underruns;      /* FIFO спорожнів, поки був голос */
-	uint16_t fullHits;       /* чип сказав «повний», хоча оцінка мала місце */
-	uint16_t writes;         /* записів по 32 відліки */
-	uint32_t gapMaxCyc;      /* найдовша пауза між підживленнями FIFO */
-	uint32_t decMaxCyc;      /* найдовший codecDecode одного кадру AMBE */
-	uint32_t isrMaxCyc;      /* найдовше переривання копії */
-	uint32_t lastFeedCyc;
-	uint32_t firstWrMs, lastWrMs;
-	uint16_t peak;           /* найбільший |відлік| голосу з декодера за виклик */
-	uint64_t cycSum;         /* такти між записами (без довгих пауз) */
-	uint32_t cycN;           /* скільки таких проміжків */
-	uint16_t dropped;        /* кадрів AMBE не декодовано: усі буфери звуку зайняті */
-	uint8_t  maxBufs;        /* найбільше зайнятих буферів звуку (з 30) */
-	uint32_t vch;            /* блоків голосу (VCH) за виклик */
-	uint32_t vote;           /* з них трійок біт, виправлених голосуванням */
-	uint16_t lost;           /* пропущених кадрів за номером FN */
-	uint8_t  lastFn, haveFn;
-	float    evmSum;         /* сума EVM кадрів голосу */
-	uint32_t evmN;   /* перший і останній запис у FIFO -- темп, з яким чип забирає звук */
-	uint32_t clip;           /* відліків копії в насиченні за виклик */
-	uint32_t samp;           /* відліків копії за виклик */
-	uint8_t  mode;
-	uint8_t  valid;
-} d;
-#define DIAG(x) do { x; } while (0)
-#else
 #define DIAG(x) do { } while (0)
-#endif
 
 static inline ysfRxWork_t *rxw(void)
 {
@@ -505,10 +462,6 @@ static inline uint32_t nowMs(void)
 	return ticksGetMillis();
 }
 
-#if defined(SWEEP_DIAG)
-static volatile uint32_t diagTicks;   /* діагностика спектра: скільки разів працювала задача модема */
-static volatile uint8_t  diagLeave;   /* 1 -- leaveYsf чекає кінця переривання C6000, 2 -- leaveYsf пройшов */
-#endif
 
 static YSF_FAR void chipQuiet(void)
 {
@@ -659,49 +612,11 @@ static YSF_FAR void fifoEnable(bool on)
 	s.pcmHead = 0;
 	s.pcmTail = 0;
 	s.fifoCyc = DWT->CYCCNT;
-#if defined(YSF_DIAG)
-	if (on)
-	{
-		memset(&d, 0, sizeof(d));
-		d.valid = 1;
-		d.lastFeedCyc = s.fifoCyc;
-		d.mode = ysfChannelDgTx(currentChannelData);
-	}
-#endif
 	taskEXIT_CRITICAL();
 	wr(PAGE_SYS, R_PROMPT_CTL, on ? (uint8_t)(v | 0x02u) : (uint8_t)(v & ~0x02u));
-#if defined(YSF_DIAG)
-	if (on && (d.mode == 2u))
-	{
-		wr(PAGE_SYS, R_PROMPT_CTL, v);   /* режим 2: FIFO не вмикати */
-	}
-#endif
 	s.fifoOn = on ? 1u : 0u;
 }
 
-#if defined(YSF_DIAG)
-/* Скільки відліків у FIFO зараз: FIFO спорожнюється 8000 відліків на секунду, рахуємо за тактами процесора. */
-static YSF_FAR void fifoLevelUpdate(void)
-{
-	const uint32_t cycPerSample = SystemCoreClock / 8000u;
-	uint32_t now = DWT->CYCCNT;
-
-	s.fifoAcc += now - s.fifoCyc;
-	s.fifoCyc = now;
-	uint32_t n = s.fifoAcc / cycPerSample;
-	s.fifoAcc -= n * cycPerSample;
-	if (n >= s.fifoLvl)
-	{
-		DIAG(if ((n > s.fifoLvl) && s.fifoPrimed && (s.draining == 0u)) { d.underruns++; });
-		s.fifoLvl = 0;
-		s.fifoAcc = 0;     /* порожній -- далі рахувати від нуля */
-	}
-	else
-	{
-		s.fifoLvl = (uint8_t)(s.fifoLvl - n);
-	}
-}
-#endif
 
 /* Наступні 32 відліки з буферів codecDecode (80 відліків, little endian) у b, big endian; буфер звільняється,
  * коли прочитано весь. Лише задача. */
@@ -729,53 +644,11 @@ static YSF_FAR void pcmTake(uint8_t b[FIFO_CHUNK * 2])
 
 			v = (int16_t)((x > 32767) ? 32767 : ((x < -32768) ? -32768 : x));
 		}
-#if defined(YSF_LEVEL)
-		audioLevelSample(v);   /* до ручки гучності -- рівні режимів порівнянні за будь-якої ручки */
-#endif
 #if defined(VOLUME_LOW)
 		/* Ручка внизу: те саме цифрове ослаблення, що в DMR (soundRefillData, «Мін.гучність», до -36 дБ у мінімумі). Без нього YSF у мінімумі
 		 * гучніший за DMR -- лише регістр 0x37. Рампа -- без клацань при повороті. */
 		s.vlGain = vlRamp(s.vlGain, volumeLowDmrGainQ15);
 		v = vlApply(v, s.vlGain);
-#endif
-#if defined(YSF_DIAG)
-		{
-			uint16_t a = (uint16_t)((v < 0) ? -(int32_t)v : v);
-
-			if (a > d.peak)
-			{
-				d.peak = a;
-			}
-		}
-		if (d.mode == 1u)
-		{
-			v = 0;   /* режим 1: той самий ритм, але тиша */
-		}
-		else if ((d.mode == 3u) || (d.mode == 5u))
-		{
-			static const int16_t tone1k[8] = { 0, 5657, 8000, 5657, 0, -5657, -8000, -5657 };
-			static uint8_t ph;
-
-			v = tone1k[ph++ & 7u];   /* режим 3: тон 1 кГц тим самим шляхом */
-			if (d.mode == 5u)
-			{
-				v = (int16_t)(v / 32);   /* режим 5: той самий тон у 32 рази тихіше (+-250) */
-			}
-		}
-		else if (d.mode == 6u)
-		{
-			int32_t x = (int32_t)v * 4;   /* режим 6: голос голосніше в 4 рази, як підсилює DMR */
-
-			v = (int16_t)((x > 32767) ? 32767 : ((x < -32768) ? -32768 : x));
-		}
-		else if (d.mode == 7u)
-		{
-			v = (int16_t)((uint16_t)v ^ 0x8000u);   /* режим 7: голос у зсунутому коді (без знаку) */
-		}
-		else if (d.mode == 8u)
-		{
-			v = (int16_t)((v < 0) ? (0x8000u | (uint16_t)(-v)) : (uint16_t)v);   /* режим 8: знак і модуль */
-		}
 #endif
 		b[2 * i] = (uint8_t)((uint16_t)v >> 8);
 		b[2 * i + 1] = (uint8_t)v;
@@ -821,35 +694,6 @@ static YSF_FAR void fifoFeed(void)
 /* Записати наступні 32 відліки з кільця у FIFO чипа. Лише з переривань. */
 static YSF_FAR void fifoWriteChunk(void)
 {
-#if defined(YSF_DIAG)
-	uint32_t now = DWT->CYCCNT;
-	TickType_t ms = xTaskGetTickCountFromISR();
-
-	if (d.writes == 0u)
-	{
-		d.firstWrMs = ms;
-	}
-	else
-	{
-		uint32_t dt = now - d.lastFeedCyc;
-
-		if (dt > d.gapMaxCyc)
-		{
-			d.gapMaxCyc = dt;   /* пауза між записами, без очікування запасу на старті */
-		}
-		if (dt < (SystemCoreClock / 20u))
-		{
-			d.cycSum += dt;     /* темп чипа за тактами процесора: тік FreeRTOS губить такти, поки йде читання копії */
-			d.cycN++;
-		}
-	}
-	d.lastFeedCyc = now;
-	d.lastWrMs = ms;
-	if (d.writes < 0xFFFFu)
-	{
-		d.writes++;
-	}
-#endif
 	wrBurst(PAGE_VOCODER, 0x00, rxw()->pcm[s.pcmTail % PCM_CHUNKS], FIFO_CHUNK * 2u);
 	s.pcmTail = (uint8_t)(s.pcmTail + 1u);
 }
@@ -863,38 +707,6 @@ static YSF_FAR void fifoPush(void)
 	{
 		return;
 	}
-#if defined(YSF_DIAG)
-	if (d.mode == 2u)
-	{
-		return;
-	}
-	if (d.mode == 4u)
-	{
-		/* режим 4: стара подача ysf1-fix4 -- за нашою оцінкою рівня FIFO */
-		fifoLevelUpdate();
-		while ((s.fifoLvl + FIFO_CHUNK) <= FIFO_DEPTH)
-		{
-			if (s.pcmTail == s.pcmHead)
-			{
-				if ((s.draining == 0u) && (s.fifoLvl == 0u))
-				{
-					s.fifoPrimed = 0;
-				}
-				return;
-			}
-			if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
-			{
-				d.fullHits++;
-				s.fifoLvl = FIFO_DEPTH;
-				s.fifoAcc = 0;
-				return;
-			}
-			fifoWriteChunk();
-			s.fifoLvl = (uint8_t)(s.fifoLvl + FIFO_CHUNK);
-		}
-		return;
-	}
-#endif
 	for (uint32_t k = 0; k < (FIFO_DEPTH / FIFO_CHUNK); k++)
 	{
 		if (rd(PAGE_SYS, R_PROMPT_STAT) & 0x01u)
@@ -1064,9 +876,6 @@ static YSF_FAR void amsHalf(void)
 				LedWrite(LED_GREEN, 1);
 				ysfAmsFmSet(true);
 				s.gainQ8 = YSF_GAIN_FM;
-#if defined(YSF_LEVEL)
-				audioLevelStart("FM");
-#endif
 			}
 			break;
 		default:
@@ -1135,9 +944,6 @@ static YSF_FAR void callOpenOrUpdate(const char *call, uint8_t dgid, uint8_t dt,
 	if (s.callOpen == 0)
 	{
 		s.callOpen = 1;
-#if defined(YSF_LEVEL)
-		audioLevelStart((dt == YSF_DT_VOICE_FR) ? "VW" : "DN");
-#endif
 #if defined(YSF_AMS_ENABLED)
 		amsDrop();   /* виклик YSF -- FM, що набрався чи грав, геть (буфери звуку чистить soundInit нижче) */
 #endif
@@ -1205,31 +1011,13 @@ static YSF_FAR void playVch(const uint8_t *frame, bool vd1)
 		uint8_t p[7];
 		uint8_t ambe[9];
 
-#if defined(YSF_DIAG)
-		{
-			int fx = ysfReadVch(frame, b, p);
-
-			d.vch++;
-			d.vote += (uint32_t)fx;
-			if (d.mode == 10u)
-			{
-				/* режим 10: замість прийнятого -- чистий голос із запису етапу 0, тим самим ритмом */
-				static uint16_t tv;
-
-				memcpy(p, ysfTestVoice[tv], 7);
-				tv = (uint16_t)((tv + 1u) % YSF_TEST_VOICE_N);
-			}
-		}
-#endif
 		if (vd1)
 		{
 			memcpy(ambe, &frame[30 + (18 * b) + 9], 9);
 		}
 		else
 		{
-#if !defined(YSF_DIAG)
 			(void)ysfReadVch(frame, b, p);
-#endif
 			ysfAmbe49To72(p, ambe);
 		}
 #if defined(ENABLE_CALL_REPLAY)
@@ -1251,22 +1039,7 @@ static YSF_FAR void playVch(const uint8_t *frame, bool vd1)
 		DIAG(if ((WAV_BUFFER_COUNT - wavbuffer_count) < 2) { d.dropped++; });
 		if ((WAV_BUFFER_COUNT - wavbuffer_count) >= 2)
 		{
-#if defined(YSF_DIAG)
-			uint32_t c0 = DWT->CYCCNT;
-			bool crit = (d.mode == 9u);
-
-			if (crit)
-			{
-				taskENTER_CRITICAL();   /* режим 9: декодувати без переривань, як DMR */
-			}
-#endif
 			codecDecode(ambe, 1);
-#if defined(YSF_DIAG)
-			if (crit)
-			{
-				taskEXIT_CRITICAL();
-			}
-#endif
 			DIAG(if ((DWT->CYCCNT - c0) > d.decMaxCyc) { d.decMaxCyc = DWT->CYCCNT - c0; });
 			DIAG(if (wavbuffer_count > d.maxBufs) { d.maxBufs = (uint8_t)wavbuffer_count; });
 		}
@@ -1895,24 +1668,6 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 #endif
 			if (f.dt == YSF_DT_VD2)
 			{
-#if defined(YSF_DIAG)
-				if (d.valid)
-				{
-					if (d.haveFn && (f.ft > 0u))
-					{
-						uint8_t exp = (uint8_t)((d.lastFn + 1u) % (f.ft + 1u));
-
-						if (f.fn != exp)
-						{
-							d.lost += (uint16_t)((f.fn + (f.ft + 1u) - exp) % (f.ft + 1u));
-						}
-					}
-					d.lastFn = f.fn;
-					d.haveFn = 1;
-					d.evmSum += evm;
-					d.evmN++;
-				}
-#endif
 #if defined(YSF_VW_ENABLED)
 				vwRelease();
 #endif
@@ -1945,13 +1700,6 @@ static YSF_FAR void onFrame(const uint8_t frame[120], float evm, bool fromLock, 
 /* АРП копії на кожну половину (32 мс) */
 static YSF_FAR void agcHalf(uint32_t hits, int32_t peak)
 {
-#if defined(YSF_DIAG)
-	if (s.callOpen)
-	{
-		d.clip += hits;
-		d.samp += HALF_SAMPLES;
-	}
-#endif
 	if (hits >= AGC_HITS)
 	{
 		s.agcQuiet = 0;
@@ -2109,9 +1857,6 @@ static YSF_FAR void leaveYsf(void)
 	{
 		finishTx();
 	}
-#if defined(SWEEP_DIAG)
-	diagLeave = 1;
-#endif
 	chipQuiet();
 	callClose();
 	s.magic = 0;
@@ -2133,9 +1878,6 @@ static YSF_FAR void leaveYsf(void)
 		interruptsEnableC6000Interrupts();
 	}
 	ecoBack();
-#if defined(SWEEP_DIAG)
-	diagLeave = 2;
-#endif
 }
 
 /* ---------- Передача ---------- */
@@ -2792,9 +2534,6 @@ YSF_FAR bool ysfModemIsrSys(void)
 	}
 	if ((s.mode == M_RX) && (flags & 0x02u))
 	{
-#if defined(YSF_DIAG)
-		uint32_t c0 = DWT->CYCCNT;
-#endif
 		fifoPush();   /* спершу звук: читання половини триває 2,3 мс, тік на цей час стоїть */
 		takeHalf();
 		DIAG(if (s.fifoOn && ((DWT->CYCCNT - c0) > d.isrMaxCyc)) { d.isrMaxCyc = DWT->CYCCNT - c0; });
@@ -2830,22 +2569,10 @@ YSF_FAR bool ysfModemIsrRfTx(void)
 
 /* ---------- Задача HR-C6000 (кожну 1 мс) ---------- */
 
-#if defined(SWEEP_DIAG)
-/* Діагностика спектра: «KKmYWdL» -- KK лічильник тіків задачі модема (стоїть -- задача не працює), m режим модема, Y канал YSF,
- * W спектр (модем має бути вимкнений), d розпізнавання, L стан leaveYsf. */
-YSF_FAR void ysfModemDiag(char *b, unsigned n)
-{
-	snprintf(b, n, "%02u%u%c%c%c%u", (unsigned)(diagTicks % 100u), (unsigned)s.mode, (ysfIsCurrent() ? 'Y' : '-'), (ysfSweepOn() ? 'W' : '-'),
-			(ysfDetectOn() ? 'd' : '-'), (unsigned)diagLeave);
-}
-#endif
 
 YSF_FAR bool ysfModemTaskTick(void)
 {
 	const bool det = ysfDetectOn();
-#if defined(SWEEP_DIAG)
-	diagTicks++;
-#endif
 	/* розпізнавання в спектрі -- лише прийом: PTT -- звичайна передача VFO (модем звільняє чип) */
 	bool want = (((ysfIsCurrent() && (ysfSweepOn() == false)) || det) && (settingsUsbMode != USB_MODE_HOTSPOT) && (trxGetMode() == RADIO_MODE_DIGITAL) &&
 			((det == false) || (trxTransmissionEnabled == false)));
@@ -3059,65 +2786,6 @@ YSF_FAR bool ysfModemTaskTick(void)
 	return true;
 }
 
-#if defined(YSF_DIAG)
-/* «U0 K0 B14 R8000»: скільки разів у чипа було місце, а голосу в запасі не було; скільки кадрів AMBE викинуто,
- * бо всі буфери звуку зайняті; найбільше зайнятих буферів (з 30); з яким темпом чип забирав звук (відліків на
- * секунду, за тактами процесора). Попереду -- режим,
- * якщо не звичайний (Z -- нулі, X -- FIFO вимкнено, T -- тон, E -- стара подача, у ній ще F, Q -- тихий тон, L -- голосніше, C -- без переривань,
- * O -- зсунутий код, S -- знак і модуль). false -- ще не було виклику. */
-bool ysfModemDiagText(char *buf, int len)
-{
-	if (d.valid == 0u)
-	{
-		return false;
-	}
-	uint32_t k = SystemCoreClock / 10000u;   /* тактів на 0,1 мс */
-	uint32_t g = d.gapMaxCyc / k, dc = d.decMaxCyc / k;
-	uint32_t span = d.lastWrMs - d.firstWrMs, rate = 0;
-	static const char pre[11][2] = { "", "Z", "X", "T", "E", "Q", "L", "O", "S", "C", "V" };
-
-	(void)span;
-	if ((d.cycN > 50u) && (d.cycSum > 0u))
-	{
-		rate = (uint32_t)(((uint64_t)d.cycN * FIFO_CHUNK * SystemCoreClock) / d.cycSum);
-	}
-	if (d.mode == 4u)
-	{
-		snprintf(buf, (size_t)len, "EU%u F%u G%lu.%lu R%lu", (unsigned)d.underruns, (unsigned)d.fullHits,
-				(unsigned long)(g / 10u), (unsigned long)(g % 10u), (unsigned long)rate);
-	}
-	else
-	{
-		(void)dc;
-		(void)g;
-		/* E -- виправлені трійки на 1000 (0,1 ‰), L -- пропущені кадри, M -- середній EVM, % */
-		uint32_t e = (d.vch > 0u) ? (uint32_t)(((uint64_t)d.vote * 10000u) / ((uint64_t)d.vch * 27u)) : 0u;
-		uint32_t m = (d.evmN > 0u) ? (uint32_t)((d.evmSum * 100.0f) / (float)d.evmN + 0.5f) : 0u;
-
-		(void)rate;
-		/* S -- відліки копії в насиченні, ‰; G -- коефіцієнт 0x3E зараз (АРП) */
-		uint32_t sc = (d.samp > 0u) ? (uint32_t)(((uint64_t)d.clip * 1000u) / d.samp) : 0u;
-
-		snprintf(buf, (size_t)len, "%sE%lu L%u M%lu S%lu G%u", pre[(d.mode < 11u) ? d.mode : 0u],
-				(unsigned long)((e + 5u) / 10u), (unsigned)d.lost, (unsigned long)m, (unsigned long)sc, (unsigned)s.g3e);
-		if (s.toneIdx != 0u)
-		{
-			/* T -- знайдений тон CTCSS ретранслятора, Гц (S тоді не показуємо: місця мало, насичення вже виправлено) */
-			uint16_t hz10 = (s.magic == RX_MAGIC) ? ysfToneHz10(&rxw()->demod.tone) : 0u;
-
-			snprintf(buf, (size_t)len, "%sE%lu L%u M%lu G%u T%u", pre[(d.mode < 11u) ? d.mode : 0u],
-					(unsigned long)((e + 5u) / 10u), (unsigned)d.lost, (unsigned long)m, (unsigned)s.g3e, (unsigned)((hz10 + 5u) / 10u));
-		}
-		if (d.underruns)
-		{
-			size_t l = strlen(buf);
-
-			snprintf(buf + l, (size_t)len - l, " U%u", (unsigned)d.underruns);
-		}
-	}
-	return true;
-}
-#endif
 
 /* Прийом YSF (DN / VW / FM через AMS) будить підсвітку, як FM у trx.c: динамік щойно ввімкнено на RF. З головного циклу. */
 YSF_FAR void ysfModemLightTick(void)

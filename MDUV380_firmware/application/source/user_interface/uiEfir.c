@@ -20,9 +20,6 @@
  * Той самий стиль на інших екранах (2026-12-23): VFO -- ввід частоти, межі скану, скан (рядки A..інфо свої, efirSetVfoExtra);
  * «Подвійний прийом» = Dual Watch -- дві картки (efirDwCard); шапки «Подвійного прийому» і спектра -- у uiUtilities.c.
  */
-#if defined(YSF_LEVEL)
-#include "functions/audio_level.h"
-#endif
 #include "user_interface/uiEfir.h"
 #include "user_interface/efirFont.h"
 
@@ -1032,21 +1029,6 @@ static void drawState(void)
 		snprintf(line, sizeof(line), EFIR_SQL_LEVEL_FMT, (5 * (squelchSetting() - 1)));   // щойно змінений SQL -- замість спливаючого вікна
 		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
 	}
-#if defined(YSF_LEVEL)
-	else if (audioLevelText(line, sizeof(line)))
-	{
-		colour = THEME_ITEM_FG_CSS_SQL_VALUES;   // пробна збірка: рівень звуку прийому (DN / VW / FM / DMR) -- наживо й після, на місці часу прийому
-	}
-	else if ((s_rxStartMs != 0U) && (trxGetMode() == RADIO_MODE_DIGITAL)
-#if defined(YSF_ENABLED)
-			&& (ysfIsCurrent() == false)
-#endif
-			)
-	{
-		audioLevelDmrDiag(line, sizeof(line));   // пробна збірка: DMR чути, а рівня ще нема -- чи доходять відліки і який пік
-		colour = THEME_ITEM_FG_CSS_SQL_VALUES;
-	}
-#endif
 	else if (s_qso && s_tail[0])
 	{
 		copyText(line, s_tail);                                        // виклик: хвіст TA / імені, «=> TG»
@@ -1770,12 +1752,6 @@ void efirFinish(bool qso)
 			{
 				copyText(info, ysfMyCall());
 			}
-#if defined(YSF_DIAG)
-			else if (ysfModemDiagText(info, sizeof(info)))
-			{
-				// діагностична збірка: лічильники звуку останнього виклику замість частоти
-			}
-#endif
 			else
 			{
 				fmtFreq(f, sizeof(f), rx, 5);

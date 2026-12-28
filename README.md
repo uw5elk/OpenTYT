@@ -266,8 +266,8 @@ ENABLE_YSF_GM=1 ENABLE_KEY_HINTS=1 ENABLE_USB_DIAG=0` та інші; точни�
 | `ENABLE_YSF_AMS` | AMS: FM на YSF-каналі | потребує `ENABLE_YSF` | так |
 | `ENABLE_YSF_GM` | Group Monitor | потребує `ENABLE_YSF` | так |
 | `ENABLE_WIRESX` | WIRES-X (кімнати, custom-data блок 24) | потребує `ENABLE_YSF` | так |
+| `ENABLE_HOTSPOT_YSF` | Hotspot у YSF для MMDVMHost / Pi-Star | потребує `ENABLE_YSF` | так |
 | `ENABLE_KEY_HINTS` | підказки клавіш значками | — | так |
-| `ENABLE_SWEEP_DIAG` | службові рядки спектра | лише пробні збірки | ні |
 | `ENABLE_USB_DIAG` | діагностичні USB-команди | типово увімкнено; у користувацькій збірці `0` | ні (вимкнено) |
 | `ENABLE_APRS_IWDG` | апаратний сторож для «Режиму APRS» | лише лабораторна перевірка; типово вимкнено | ні |
 | `ENABLE_SMS_DIAG`, `ENABLE_WAKE_DIAG`, `ENABLE_MEM_DIAG`, `ENABLE_APRS_RX_PROBE`, `ENABLE_VOLUME_PROBE`, `DMR_AES_DIAG_*` | діагностика (екрани «Діагностика», журнал пробудження, проби) | `ENABLE_SMS_DIAG` і `ENABLE_WAKE_DIAG` потребують `ENABLE_AES` + `ENABLE_DMR_DATA`; не для користувацьких збірок; `ENABLE_SMS_DIAG` з повним набором `build-ukrainian` не лінкується (CCMRAM) -- див. `BUILD.md` | ні (окремі джоби) |

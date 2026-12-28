@@ -121,15 +121,6 @@ endif
 # Без прапорця збірка байт-у-байт як була. НЕ для ефіру й НЕ для користувачів.
 # CLEAN-7: SFR_TEST=1 -- стенд (усі проби, лічильники, USB 0xB8): -DSFR_ENABLED -DSFR_BENCH.
 # ENABLE_SFR=1 -- лише робочий SFR-ретранслятор (плитка «Ретрансляція», REPEAT + COPY), без стенда: -DSFR_ENABLED.
-# YSF етап 0 (2026-12-24), лише стенд: запис «FM-копії» HR-C6000 на ПК і тестова передача YSF DN (USB 0xB9,
-# tools/ysf_probe.py). Код за кодеком (.sfr_test_text), тож потрібен ENABLE_RODATA_AFTER_CODEC=1. Без прапорця -- без змін.
-ifeq ($(ENABLE_YSF_PROBE),1)
-ifneq ($(ENABLE_RODATA_AFTER_CODEC),1)
-$(error ENABLE_YSF_PROBE=1 потребує ENABLE_RODATA_AFTER_CODEC=1)
-endif
-DEFS += -DENABLE_YSF_PROBE -DENABLE_RODATA_AFTER_CODEC_LD
-endif
-
 # YSF етап 1 (2026-12-24): режим каналу YSF (C4FM DN), DG-ID, прийом через FM-копію HR-C6000, передача physical layer.
 # Код -- після кодека (секція .sfr_test_text), тож потрібен ENABLE_RODATA_AFTER_CODEC=1. Без прапорця -- байт-у-байт як було.
 ifeq ($(ENABLE_YSF),1)
@@ -138,9 +129,7 @@ $(error ENABLE_YSF=1 потребує ENABLE_RODATA_AFTER_CODEC=1)
 endif
 ifeq ($(ENABLE_EFIR),1)
 DEFS += -DYSF_ENABLED -DENABLE_RODATA_AFTER_CODEC_LD
-ifeq ($(ENABLE_YSF_DIAG),1)
-DEFS += -DYSF_DIAG
-endif
+# Аудит 2026-12-28: стенд етапу 0 (ENABLE_YSF_PROBE) і пробні збірки ENABLE_YSF_DIAG, ENABLE_SWEEP_DIAG, ENABLE_YSF_LEVEL прибрано -- їхні питання закрито.
 # WIRES-X (2026-12-25): керування вузлом з рації -- інфо, підключення за номером, від'єднання (екран за довгим 0 на каналі YSF)
 ifeq ($(ENABLE_WIRESX),1)
 DEFS += -DWIRESX_ENABLED
@@ -153,10 +142,6 @@ endif
 ifeq ($(ENABLE_YSF_AMS),1)
 DEFS += -DYSF_AMS_ENABLED
 endif
-# Діагностика спектра (2026-12-27, лише пробні збірки): два службові рядки стану прослуховування на місці частоти VFO
-ifeq ($(ENABLE_SWEEP_DIAG),1)
-DEFS += -DSWEEP_DIAG
-endif
 # Group Monitor (2026-12-26): маяки учасників групи (FT1D тощо) -- в «Останніх абонентах» з позначкою GM і відстанню. Потрібен ENABLE_WIRESX (збирач даних)
 ifeq ($(ENABLE_YSF_GM),1)
 DEFS += -DYSF_GM_ENABLED
@@ -164,10 +149,6 @@ endif
 # Hotspot у YSF (2026-12-28, його прохання): MMDVMHost / Pi-Star передає й приймає кадри YSF через модем YSF рації
 ifeq ($(ENABLE_HOTSPOT_YSF),1)
 DEFS += -DHOTSPOT_YSF_ENABLED
-endif
-# Рівень звуку (2026-12-26, лише пробна збірка): середній рівень мови і пік останнього прийому, дБ від повної шкали -- замість частоти
-ifeq ($(ENABLE_YSF_LEVEL),1)
-DEFS += -DYSF_LEVEL
 endif
 else
 $(error ENABLE_YSF=1 потребує ENABLE_EFIR=1)

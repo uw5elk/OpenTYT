@@ -27,9 +27,6 @@
  * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  */
-#if defined(ENABLE_YSF_PROBE)
-#include "functions/ysf_probe.h"
-#endif
 #include "functions/calibration.h"
 #include "functions/ticks.h"
 #include "hardware/HR-C6000.h"
@@ -809,9 +806,6 @@ void trxSetTX(void)
 #endif
 #if defined(SFR_ENABLED)
 	sfrStopForTx();      // SFR-UI: своя передача -- без гачків повтору (розбір 22.12: з SFR PTT не передавав)
-#endif
-#if defined(ENABLE_YSF_PROBE)
-	ysfProbeStopForTx(); // YSF етап 0: своя передача -- проба зупиняється й відновлює DMR
 #endif
 	trxConfigurePA_DAC_ForFrequencyBand();
 

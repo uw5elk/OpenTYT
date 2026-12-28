@@ -27,9 +27,6 @@
  *
  */
 
-#if defined(ENABLE_YSF_PROBE)
-#include "functions/ysf_probe.h"
-#endif
 #if defined(YSF_ENABLED)
 #include "functions/ysf_modem.h"
 #endif
@@ -132,10 +129,6 @@ static void hrc6000SfrRptRestoreCc(void);
 /* Спектр слухає DMR (2026-12-27): будь-який CC і TS, без фільтра TG -- значення налаштувань не чіпаються (лише читаються інакше) */
 volatile bool hrcSweepMonitor = false;
 static void hrcSweepCcAdopt(void);
-#if defined(SWEEP_DIAG)
-volatile uint16_t hrcDiagProbeWrites = 0;   /* діагностика спектра: скільки разів пошук CC перезаписав CC чипа */
-volatile uint16_t hrcDiagLockLoss = 0;      /* ... і скільки разів підхоплений CC відпущено */
-#endif
 #define HRC_CCTS_FILTER (hrcSweepMonitor ? 0U : nonVolatileSettings.dmrCcTsFilter)
 #define HRC_DEST_FILTER (hrcSweepMonitor ? DMR_DESTINATION_FILTER_NONE : nonVolatileSettings.dmrDestinationFilter)
 #else
@@ -1578,12 +1571,6 @@ void hrc6000SysInterruptHandler(void)
 		return;
 	}
 #endif
-#if defined(ENABLE_YSF_PROBE)
-	if (ysfProbeIsrSys())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
-	{
-		return;
-	}
-#endif
 	uint8_t reg0x52;
 	bool reg82Result = (SPI0ReadPageRegByte(0x04, 0x82, &reg_0x82) == kStatus_Success); // Read Interrupt Flag Register1
 	bool reg52Result = (SPI0ReadPageRegByte(0x04, 0x52, &reg0x52) == kStatus_Success);  // Read Received CC and CACH
@@ -1626,9 +1613,6 @@ void hrc6000SysInterruptHandler(void)
 					{
 						if (hrc.lastRxColorCodeCount % 2) // Slow down calling trxSetDMRColourCode() otherwise the FW will crash
 						{
-#if defined(SWEEP_DIAG)
-							hrcDiagProbeWrites++;
-#endif
 							trxSetDMRColourCode(hrc.rxColorCode);
 							SPI0WritePageRegByte(0x04, 0x40, 0xC3);  // Enable DMR Tx, DMR Rx, Passive Timing, Normal mode
 
@@ -2279,12 +2263,6 @@ void hrc6000TimeslotInterruptHandler(void)
 {
 #if defined(YSF_ENABLED)
 	if (ysfModemIsrTimeslot())   // YSF: канал YSF, чип у прийомі/передачі C4FM
-	{
-		return;
-	}
-#endif
-#if defined(ENABLE_YSF_PROBE)
-	if (ysfProbeIsrTimeslot())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
 	{
 		return;
 	}
@@ -3080,12 +3058,6 @@ void hrc6000TxInterruptHandler(void)
 		return;
 	}
 #endif
-#if defined(ENABLE_YSF_PROBE)
-	if (ysfProbeIsrRfTx())   // YSF етап 0: поки чип у проби, DMR-обробник не працює
-	{
-		return;
-	}
-#endif
 #if defined(SFR_ENABLED)
 	uint32_t sfrA0 = 0;
 	bool sfrStart = false;
@@ -3559,9 +3531,6 @@ static void hrc6000ManageCCHoldState(void)
 
 				if (hrc.ccHoldTimer >= CC_HOLD_TIME)
 				{
-#if defined(SWEEP_DIAG)
-					hrcDiagLockLoss++;
-#endif
 					hrc.ccHold = false;
 					hrc.ccHoldTimer = 0;
 					hrc.lastRxColorCode = 0xFF;
@@ -4032,13 +4001,6 @@ static void hrc6000TaskFunction(void *data)
 				continue;
 			}
 #endif
-#if defined(ENABLE_YSF_PROBE)
-			if (ysfProbeTaskTick())   // YSF етап 0: чип у проби -- DMR-тік не кличемо
-			{
-				vTaskDelay((1U / portTICK_PERIOD_MS));
-				continue;
-			}
-#endif
 			// If DIGITAL mode is active, we must handle it ;-)
 			if (trxGetMode() == RADIO_MODE_DIGITAL)
 			{
@@ -4287,9 +4249,6 @@ static void hrcSweepCcAdopt(void)
 	{
 		if (trxGetDMRColourCode() != hrc.rxColorCode)
 		{
-#if defined(SWEEP_DIAG)
-			hrcDiagProbeWrites++;
-#endif
 			trxSetDMRColourCode(hrc.rxColorCode);
 			SPI0WritePageRegByte(0x04, 0x40, 0xC3);  // Enable DMR Tx, DMR Rx, Passive Timing, Normal mode
 			if (currentRadioDevice->trxDMRModeTx == DMR_MODE_RMO)

@@ -31,9 +31,6 @@
 #include "hardware/radioHardwareInterface.h"
 #include "functions/settings.h"
 #include "functions/sound.h"
-#if defined(YSF_LEVEL)
-#include "functions/audio_level.h"
-#endif
 #include "functions/voicePrompts.h"
 #include "functions/rxPowerSaving.h"
 #include "interfaces/interrupts.h"
@@ -415,12 +412,6 @@ bool soundRefillData(uint32_t bufNum)
 				}
 #else
 				i2s_Tx_Buffer[bufNum][j][2 * i] = (int16_t)(swapper.byte16 * dmrRxAgcGain);				// Only fill the Left Channel. Right Channel is not used by the HRC6000
-#endif
-#if defined(YSF_LEVEL)
-				if ((voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
-				{
-					audioLevelDmrSample((int16_t)(swapper.byte16 * dmrRxAgcGain));   /* пробна збірка: рівень DMR до ручки гучності (як YSF) -- ослаблення «Мін.гучність» не рахуємо */
-				}
 #endif
 
 				samp = abs(swapper.byte16);
