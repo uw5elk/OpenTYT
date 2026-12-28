@@ -474,7 +474,7 @@ static void updateScreen(bool isFirstRun)
 
 					if (rightSideUnitsStr != NULL)
 					{
-						strncat(rightSideVar, rightSideUnitsStr, SCREEN_LINE_BUFFER_SIZE);
+						strncat(rightSideVar, rightSideUnitsStr, (SCREEN_LINE_BUFFER_SIZE - 1) - strlen(rightSideVar));
 					}
 				}
 
@@ -497,7 +497,7 @@ static void updateScreen(bool isFirstRun)
 			{
 				if (rightSideUnitsStr != NULL)
 				{
-					strncat(buf, rightSideUnitsStr, SCREEN_LINE_BUFFER_SIZE);
+					strncat(buf, rightSideUnitsStr, (SCREEN_LINE_BUFFER_SIZE - 1) - strlen(buf));
 				}
 
 				menuDisplayEntry(i, mNum, buf, (strlen(leftSide) + 1), THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);

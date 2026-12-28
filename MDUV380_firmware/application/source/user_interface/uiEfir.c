@@ -1260,7 +1260,12 @@ bool efirShowVolume(void)
 	return true;
 }
 
-void efirDrawLower(void)
+#if defined(ENABLE_RODATA_AFTER_CODEC_LD)
+#define AUDIT_FAR __attribute__((section(".sfr_test_text"), noinline))   /* аудит 2026-12-28: велика функція інтерфейсу -- за кодеком (до кодека місця майже нема) */
+#else
+#define AUDIT_FAR
+#endif
+AUDIT_FAR void efirDrawLower(void)
 {
 	if (efirIsActive() == false)
 	{
@@ -1501,7 +1506,7 @@ bool efirShowSql(void)
 
 // ---------------------------------------------------------------- тіло
 
-void efirFinish(bool qso)
+AUDIT_FAR void efirFinish(bool qso)
 {
 	char info[EFIR_TEXT_LEN];
 	char hero[EFIR_TEXT_LEN];

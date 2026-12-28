@@ -1268,7 +1268,12 @@ void menuSatelliteAprsTxLabel(void)
 #endif // SATELLITE_UI_ENABLED
 
 
-menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
+#if defined(ENABLE_RODATA_AFTER_CODEC_LD)
+#define AUDIT_FAR __attribute__((section(".sfr_test_text"), noinline))   /* аудит 2026-12-28: велика функція інтерфейсу -- за кодеком (до кодека місця майже нема) */
+#else
+#define AUDIT_FAR
+#endif
+AUDIT_FAR menuStatus_t menuSatelliteScreen(uiEvent_t *ev, bool isFirstRun)
 {
 	if (isFirstRun)
 	{

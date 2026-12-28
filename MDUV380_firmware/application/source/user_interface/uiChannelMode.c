@@ -6389,7 +6389,12 @@ static void dwYsfParts(const CodeplugChannel_t *rec, bool active, const char *pw
 }
 #endif
 
-static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, bool selected, bool active, bool callerHere)
+#if defined(ENABLE_RODATA_AFTER_CODEC_LD)
+#define AUDIT_FAR __attribute__((section(".sfr_test_text"), noinline))   /* аудит 2026-12-28: велика функція інтерфейсу -- за кодеком (до кодека місця майже нема) */
+#else
+#define AUDIT_FAR
+#endif
+AUDIT_FAR static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, bool selected, bool active, bool callerHere)
 {
 	CodeplugChannel_t tmp;
 	const CodeplugChannel_t *rec = &tmp;
