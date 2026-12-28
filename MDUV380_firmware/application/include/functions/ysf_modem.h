@@ -64,7 +64,7 @@ typedef struct
 {
 	char    call[11];   /* позивний абонента (до 10 знаків), "" -- ще невідомий */
 	uint8_t dir;        /* YSF_HS_DIR_*: зараз виклик з рації (у мережу) чи з мережі (в ефір) */
-	uint8_t vw;         /* 1 -- VW (повна швидкість), 0 -- DN / дані */
+	uint8_t dt;         /* DT кадру: YSF_DT_VD2 / VD1 -- DN, YSF_DT_VOICE_FR -- VW, YSF_DT_DATA_FR -- дані (команди WIRES-X, маяки GM) */
 	uint8_t seq;        /* змінюється з кожною зміною -- екран перемальовує */
 } ysfHsCall_t;
 void ysfModemHotspot(uint8_t mode);

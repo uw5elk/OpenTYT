@@ -44,6 +44,7 @@
 #include "interfaces/gps.h"
 #if defined(HOTSPOT_YSF_ENABLED)
 #include "functions/ysf_modem.h"
+#include "functions/ysf_frame.h"
 #endif
 // R135-HOTSPOT: новий екран і зміна потужності -- лише українська збірка з кольоровим екраном
 #if defined(LANGUAGE_BUILD_UKRAINIAN) && defined(HAS_COLOURS)
@@ -729,7 +730,7 @@ static HS_UI_FAR void hsuiYsfCallScreen(const ysfHsCall_t *yc)
 
 	hsuiColour(THEME_ITEM_FG_DECORATION);
 	displayDrawRect(4, 72, 152, 34, true);
-	hsuiPrintCentred(73, (yc->vw ? "YSF VW" : "YSF DN"), FONT_SIZE_4, stateColour);
+	hsuiPrintCentred(73, ((yc->dt == YSF_DT_VOICE_FR) ? "YSF VW" : ((yc->dt == YSF_DT_DATA_FR) ? "YSF DATA" : "YSF DN")), FONT_SIZE_4, stateColour);
 
 	snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%c %u.%03u", (fromRadio ? 'R' : 'T'), (unsigned int)(freq / 100000), (unsigned int)((freq % 100000) / 100));
 	hsuiPrint(4, 110, buffer, FONT_SIZE_3, THEME_ITEM_FG_DEFAULT);

@@ -1741,9 +1741,9 @@ static YSF_FAR void hsTakeCall(const uint8_t frame[YSF_FRAME_BYTES], const ysfFi
 		memcpy(hs.call.call, call, sizeof(hs.call.call));
 		changed = true;
 	}
-	if (hs.call.vw != (uint8_t)(f->dt == YSF_DT_VOICE_FR))
+	if ((f->fi != YSF_FI_TERMINATOR) && (hs.call.dt != f->dt))
 	{
-		hs.call.vw = (uint8_t)(f->dt == YSF_DT_VOICE_FR);
+		hs.call.dt = f->dt;   /* дані (WIRES-X) теж ідуть хотспотом -- екран показує, що саме */
 		changed = true;
 	}
 	if (f->fi == YSF_FI_TERMINATOR)
