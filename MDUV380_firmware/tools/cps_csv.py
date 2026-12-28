@@ -867,7 +867,7 @@ def _build_columns():
         r.__setitem__(slice(O_LON2, O_LON2 + 1), parse_latlon(t, 180)[2:3]))
     d, e = _flag(O_FLAG1L, FL_USELOC)
     add("Use Location", "B", True, d, e)
-    add("RoamList", "B", True, _roamlist_dec, _roamlist_enc)
+    add("RoamList", "AD", True, _roamlist_dec, _roamlist_enc)   # аудит 2026-12-28: каналу YSF роумінг (DMR) ні до чого -- колонка порожня, імпорт її не читає
     add("DG-ID TX", "Y", True, _dgid_dec(O_CONTACT), _dgid_enc(O_CONTACT))          # YSF: DG-ID передачі
     add("DG-ID RX", "Y", True, _dgid_dec(O_CONTACT + 1), _dgid_enc(O_CONTACT + 1))  # YSF: DG-ID прийому (0 -- усі)
     add("YSF Voice", "Y", True, _ysf_voice_dec, _ysf_voice_enc)                    # YSF: голос передачі DN / VW (прийом розпізнає обидва)

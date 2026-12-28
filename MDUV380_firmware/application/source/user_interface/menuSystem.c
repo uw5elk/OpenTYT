@@ -1166,11 +1166,21 @@ void moveCursorRightInString(char *str, int *pos, int max, bool insert)
 
 void menuSystemMenuIncrement(int32_t *currentItem, int32_t numItems)
 {
+	if (numItems <= 0)   /* аудит 2026-12-28: порожній список (DTMF-контакти) -- без ділення на нуль */
+	{
+		*currentItem = 0;
+		return;
+	}
 	*currentItem = (*currentItem + 1) % numItems;
 }
 
 void menuSystemMenuDecrement(int32_t *currentItem, int32_t numItems)
 {
+	if (numItems <= 0)
+	{
+		*currentItem = 0;
+		return;
+	}
 	*currentItem = (*currentItem + numItems - 1) % numItems;
 }
 

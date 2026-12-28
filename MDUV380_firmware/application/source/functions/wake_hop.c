@@ -33,6 +33,9 @@
 #include "hardware/HR-C6000.h"
 #include "hardware/radioHardwareInterface.h"
 #include "functions/ticks.h"
+#if defined(YSF_ENABLED)
+#include "functions/ysf.h"   /* аудит 2026-12-28: канал YSF -- не ретранслятор DMR, роумінгу на ньому нема */
+#endif
 #if defined(ENABLE_WAKE_DIAG)
 #include "functions/wake_diag.h"
 #endif
@@ -158,6 +161,12 @@ static bool candidateIsOk(unsigned num, void *ctx)
 	}
 
 	codeplugChannelGetDataForIndex((int)num, &cand);
+#if defined(YSF_ENABLED)
+	if (ysfChannelIs(&cand))
+	{
+		return false;   /* аудит 2026-12-28: YSF-канал у тому самому списку -- не кандидат (група DMR з байтів DG-ID була б хибна) */
+	}
+#endif
 	fillChanInfo(&cand, &info);
 
 	return wakeHopCandidateOk(&info, &s_tried);
@@ -363,6 +372,9 @@ void wakeHopBegin(void)
 	if (wakeHopMayRoam(roamCfgIsEnabled(), roamCurrentList()) &&
 			(menuSystemGetRootMenuNumber() == UI_CHANNEL_MODE) &&
 			(trxGetMode() == RADIO_MODE_DIGITAL) &&
+#if defined(YSF_ENABLED)
+			(ysfIsCurrent() == false) &&   /* аудит 2026-12-28: на каналі YSF чип теж «цифровий», але роумінг DMR тут ні до чого */
+#endif
 			(settingsUsbMode != USB_MODE_HOTSPOT) &&
 			(uiDataGlobal.reverseRepeaterChannel == false) && (uiDataGlobal.talkaround == false) &&
 			(s_origNum >= CODEPLUG_CHANNELS_MIN) && (s_origNum <= CODEPLUG_CHANNELS_MAX))
