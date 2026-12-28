@@ -428,17 +428,19 @@ static WXU_FAR void drawRow(int y, const wxRoom_t *rm, bool sel, bool fav)
 	strncpy(buf, rm->name, WX_ROOM_NAME_LEN);
 	buf[WX_ROOM_NAME_LEN] = 0;
 	displayThemeApply(fgName, bg);
-	displayPrintCore(3, (int16_t)(y + 1), buf[0] ? buf : rm->id, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);
+	displayPrintCore(3, (int16_t)y, buf[0] ? buf : rm->id, FONT_SIZE_3, TEXT_ALIGN_LEFT, false);   /* аудит 2026-12-28: на 1 px вище (було y + 1) */
 
-	iconTheme(IC(s_hash), 4, y + 15, fgInfo);
+	/* аудит 2026-12-28: назва на 1 px вище, рядок номера й учасників на 1 px нижче -- хвости літер назви (y, g, p, j) шрифту 8x16
+	 * сягали рядка номера */
+	iconTheme(IC(s_hash), 4, y + 16, fgInfo);
 	displayThemeApply(fgInfo, bg);
-	displayPrintCore(14, (int16_t)(y + 15), rm->id, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+	displayPrintCore(14, (int16_t)(y + 16), rm->id, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 	if (rm->users[0])
 	{
 		users(buf, rm->users);
-		iconTheme(IC(s_person), 52, y + 15, sel ? THEME_ITEM_BG : THEME_ITEM_FG_CSS_SQL_VALUES);
+		iconTheme(IC(s_person), 52, y + 16, sel ? THEME_ITEM_BG : THEME_ITEM_FG_CSS_SQL_VALUES);
 		displayThemeApply(sel ? THEME_ITEM_BG : THEME_ITEM_FG_CSS_SQL_VALUES, bg);
-		displayPrintCore(62, (int16_t)(y + 15), buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
+		displayPrintCore(62, (int16_t)(y + 16), buf, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 	}
 	if (fav)
 	{
