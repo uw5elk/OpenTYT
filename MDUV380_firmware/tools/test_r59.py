@@ -111,6 +111,7 @@ def roam_world(on=(), lst=1):
         r[37] = 0
         r[51] &= ~0x04 & 0xFF              # без «лише прийом»
         r[38] = (r[38] & ~0x04) & 0xFF      # без «примусово DMO»
+        r[38] &= ~0x02 & 0xFF               # не YSF: сміттєвий біт 0x02 з tcsv.chan тепер позначає YSF-канал, а роумінг лише для FM і DMR (аудит 2026-12-28)
         img.set_channel_rec(n, bytes(r))
         img.set_channel_in_use(n, True)
     for n in on:
