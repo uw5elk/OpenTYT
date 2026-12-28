@@ -544,10 +544,21 @@ def rec_kind(r):
     return "Y" if is_ysf(r) else ("D" if r[O_MODE] != 0 else "A")
 
 
+def _type_kind(tl):
+    """Текст колонки «Channel Type» (уже casefold) -> 'A' / 'D' / 'Y' або None. Експорт пише Analogue / Digital / YSF (як CPS OpenGD77),
+    імпорт приймає ще й назви мод, як їх показує CPS: FM, DMR (його прохання 2026-12-28)."""
+    if tl in ("ysf", "c4fm"):
+        return "Y"
+    if tl.startswith("dig") or tl == "dmr":
+        return "D"
+    if tl.startswith("ana") or tl in ("fm", "nfm", "fmn"):
+        return "A"
+    return None
+
+
 def kind_of_type_text(t):
     """Текст колонки «Channel Type» -> 'A' / 'D' / 'Y'."""
-    tl = str(t).strip().casefold()
-    return "Y" if tl == "ysf" else ("D" if tl.startswith("dig") else "A")
+    return _type_kind(str(t).strip().casefold()) or "A"
 
 
 def _c_type_dec(r, c):
@@ -558,23 +569,24 @@ def _c_type_dec(r, c):
 
 def _c_type_enc(r, t, c):
     tl = t.strip().casefold()
-    if tl == "ysf":
+    k = _type_kind(tl)
+    if k == "Y":
         if not is_ysf(r):
             r[O_CONTACT] = r[O_CONTACT + 1] = 0     # DG-ID 0/0, а не колишній контакт DMR
             r[O_GROUP] = 0
         r[O_MODE] = 1
         r[O_FLAG1L] |= FL_YSF
-    elif tl.startswith("dig"):
+    elif k == "D":
         if is_ysf(r):
             r[O_CONTACT] = r[O_CONTACT + 1] = 0     # DG-ID не має стати контактом DMR
             r[O_GROUP] = 0                          # і біт GM -- списком прийому 1
         r[O_MODE] = 1
         r[O_FLAG1L] &= ~FL_YSF & 0xFF
-    elif tl.startswith("ana"):
+    elif k == "A":
         r[O_MODE] = 0
         r[O_FLAG1L] &= ~FL_YSF & 0xFF
     else:
-        raise ValueError("Channel Type: Analogue, Digital або YSF, а не %r" % t)
+        raise ValueError("Channel Type: FM, DMR або YSF (чи Analogue, Digital, як у CPS OpenGD77), а не %r" % t)
 
 
 def _dgid_dec(off):

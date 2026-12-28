@@ -174,6 +174,18 @@ def test_type_change(img):
           "Y5: FM -> YSF: тони каналу збережено")
     res = te.channel_edit(img, 5, {"Channel Type": "Analogue"}, DP)
     check(cc.rec_kind(res.image.channel_rec(5)) == "A", "Y5: YSF -> FM")
+    # Y5b: імпорт приймає назви мод, як їх показує CPS (FM / DMR / YSF), і старі Analogue / Digital; експорт -- як у CPS OpenGD77
+    for text, kind in (("FM", "A"), ("fm", "A"), ("DMR", "D"), ("dmr", "D"), ("YSF", "Y"), ("Analogue", "A"), ("Digital", "D")):
+        res = te.channel_edit(img, 5, {"Channel Type": text}, DP)
+        check(cc.rec_kind(res.image.channel_rec(5)) == kind and cc.kind_of_type_text(text) == kind, "Y5b: «%s» -> %s" % (text, kind))
+    res = te.channel_edit(img, 1, {"Channel Type": "DMR"}, DP)
+    check(te.channel_values(res.image, 1, DP)["Channel Type"] == "Digital", "Y5b: експорт DMR-каналу -- «Digital» (сумісність з OpenGD77)")
+    try:
+        te.channel_edit(img, 5, {"Channel Type": "AM"}, DP)
+        msg = ""
+    except te.TableEditError as e:
+        msg = str(e)
+    check("FM, DMR або YSF" in msg, "Y5b: невідомий тип -- відмова з підказкою FM / DMR / YSF: %r" % msg)
 
 
 def test_reorder_delete(img):
