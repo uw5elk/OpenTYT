@@ -6335,6 +6335,60 @@ static void dwMqDrawWindow(int16_t y, const char *l3, uint8_t win, uint8_t k)
 	displayPrintCore(DW_IN_L, (y + DW_ROW3_DY), w, FONT_SIZE_1, TEXT_ALIGN_LEFT, false);
 }
 
+#if defined(YSF_ENABLED) && defined(EFIR_ENABLED) && defined(DUAL_CHANNEL_ENABLED)
+/* «Подвійний прийом», картка YSF, рядок 3 після DG-ID: DN / VW (або режим абонента, FM через AMS), AMS, GM. Код -- за кодеком. */
+#if defined(STM32F405xx)
+__attribute__((section(".sfr_test_text"), noinline))
+#endif
+static void dwYsfParts(const CodeplugChannel_t *rec, bool active, const char *pw, const char *p0, char *p1, size_t p1Size, char *p2, size_t p2Size)
+{
+	(void)active;
+	(void)pw;
+	(void)p0;
+#if defined(YSF_VW_ENABLED)
+	/* Його прохання 2026-12-28: як у шапці -- голос передачі (DN / VW), а на прийомі -- режим абонента (або FM через AMS);
+	 * далі AMS і GM, коли ввімкнені. Рядок 3, як TS і CC на DMR; що не влазить -- відкидається з кінця. */
+	{
+		const ysfCall_t *rc = ysfRxCall();
+
+		if (active && rc->active && (rc->dt != YSF_DT_DATA))
+		{
+			snprintf(p1, p1Size, "%s", ((rc->dt == YSF_DT_VW) ? "VW" : "DN"));
+		}
+#if defined(YSF_AMS_ENABLED)
+		else if (active && ysfAmsFmOpen())
+		{
+			snprintf(p1, p1Size, "FM");
+		}
+#endif
+		else
+		{
+			snprintf(p1, p1Size, "%s", (ysfChannelVw(rec) ? "VW" : "DN"));
+		}
+	}
+#endif
+#if defined(YSF_AMS_ENABLED)
+	if (ysfChannelAms(rec))
+	{
+		snprintf(p2, p2Size, "AMS");
+	}
+#endif
+#if defined(YSF_GM_ENABLED)
+	if (ysfChannelGm(rec))
+	{
+		/* GM -- лише якщо влазить разом з рештою: інакше рядок 3 відкинув би й AMS */
+		size_t l = strlen(p2);
+		size_t room = (size_t)((DISPLAY_SIZE_X - ((int)strlen(pw) * 8) - 8) / 8);
+
+		if ((strlen(p0) + 1U + strlen(p1) + 1U + l + ((l != 0U) ? 1U : 0U) + 2U) <= room)
+		{
+			snprintf((p2 + l), (p2Size - l), "%sGM", ((l != 0U) ? " " : ""));
+		}
+	}
+#endif
+}
+#endif
+
 static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, bool selected, bool active, bool callerHere)
 {
 	CodeplugChannel_t tmp;
@@ -6544,6 +6598,7 @@ static void dualRenderRow(int16_t y, bool isB, uint16_t ch, uint8_t vfoType, boo
 				c.mode = "YSF";
 				snprintf(r2, sizeof(r2), "%u.%03u", (unsigned)(rec->rxFreq / 100000U), (unsigned)((rec->rxFreq % 100000U) / 100U));
 				snprintf(p0, sizeof(p0), "DG-ID %u", (unsigned)((callerHere && (LinkHead != NULL)) ? (LinkHead->talkGroupOrPcId & 0xFFU) : ysfChannelDgTx(rec)));
+				dwYsfParts(rec, active, pw, p0, p1, sizeof(p1), p2, sizeof(p2));
 			}
 			else
 #endif
